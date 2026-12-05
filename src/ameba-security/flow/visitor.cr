@@ -28,6 +28,7 @@ module Ameba::Security::Flow
     alias Callback = Crystal::ASTNode, Frame ->
 
     getter frame : Frame
+    @preceding_annotations = Array(Crystal::Annotation).new
 
     def self.walk(ast : Crystal::ASTNode, listener : Listener, helpers : HelperIndex? = nil) : Nil
       new(ast, helpers) { |node, frame| listener.on_node(node, frame) }
@@ -73,8 +74,32 @@ module Ameba::Security::Flow
       false
     end
 
+    private def enter(node : Crystal::Expressions) : Bool
+      annotations = Array(Crystal::Annotation).new
+      node.expressions.each do |expression|
+        annotations = annotate(expression, annotations)
+        expression.accept(self)
+        @preceding_annotations = Array(Crystal::Annotation).new
+      end
+      false
+    end
+
+    private def annotate(expression : Crystal::ASTNode, annotations : Array(Crystal::Annotation)) : Array(Crystal::Annotation)
+      return annotations << expression if expression.is_a?(Crystal::Annotation)
+
+      @preceding_annotations = annotations if definition?(expression)
+      Array(Crystal::Annotation).new
+    end
+
+    private def definition?(expression : Crystal::ASTNode) : Bool
+      expression = expression.exp if expression.is_a?(Crystal::VisibilityModifier)
+      expression.is_a?(Crystal::Def)
+    end
+
     private def enter(node : Crystal::Def) : Bool
-      within(Frame.new(node, helpers: @frame.helpers)) do
+      annotations = @preceding_annotations
+      @preceding_annotations = Array(Crystal::Annotation).new
+      within(Frame.new(node, helpers: @frame.helpers, annotations: annotations)) do
         declare_parameters(node.args, Binding::Kind::Parameter)
         declare_parameters([node.block_arg].compact, Binding::Kind::Parameter)
         node.body.accept(self)

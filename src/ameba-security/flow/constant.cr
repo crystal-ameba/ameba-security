@@ -18,7 +18,7 @@ module Ameba::Security::Flow
       case node
       when Crystal::Var then variable(node, frame, depth)
       when Crystal::Call
-        concatenation?(node) && all?([node.obj.as(Crystal::ASTNode), node.args.first], frame, depth)
+        Flow.concatenation?(node) && all?([node.obj.as(Crystal::ASTNode), node.args.first], frame, depth)
       else
         LITERALS.any? { |type| type === node } || composite(node, frame, depth)
       end
@@ -45,10 +45,6 @@ module Ameba::Security::Flow
       return true unless @visited.add?(binding)
 
       binding.assignments.all? { |assignment| check(assignment.value, assignment.frame, depth + 1) }
-    end
-
-    private def concatenation?(call : Crystal::Call) : Bool
-      call.name == "+" && !call.obj.nil? && call.args.size == 1
     end
 
     private def all?(nodes : Array(Crystal::ASTNode), frame : Frame, depth : Int32) : Bool

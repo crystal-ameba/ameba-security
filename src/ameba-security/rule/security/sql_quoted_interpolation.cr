@@ -1,3 +1,5 @@
+require "./request_data"
+
 module Ameba::Rule::Security
   # A rule that disallows values quoted by hand inside SQL strings.
   #
@@ -28,13 +30,17 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   Sanitizers: [quote, escape, escape_literal, escape_string, escape_identifier, quote_literal, quote_ident]
   #   IgnoredNames: [table_name, table, tables, columns, column]
+  #   ExtraSources: []
   # ```
   class SqlQuotedInterpolation < Base
+    include RequestData
+
     properties do
       since_version "0.1.0"
       description "Disallows values quoted by hand inside SQL strings"
       sanitizers ["quote", "escape", "escape_literal", "escape_string", "escape_identifier", "quote_literal", "quote_ident"] of String, as: Array(String)
       ignored_names ["table_name", "table", "tables", "columns", "column"] of String, as: Array(String)
+      extra_sources [] of String, as: Array(String)
     end
 
     PIECE_MSG    = "Value is quoted by hand inside SQL; bind it as a query parameter"
@@ -46,16 +52,23 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     @sanitizer_patterns : Flow::CallPatternSet?
 
+    @[YAML::Field(ignore: true)]
+    @request_tracer : Flow::Tracer?
+
     protected def examine(source : Source) : Nil
       return if migration?(source)
 
-      scan = Scan.new(sanitizer_patterns, ignored_names)
+      scan = Scan.new(sanitizer_patterns, ignored_names, request_tracer)
       Flow::Visitor.walk(source.ast, scan)
       scan.findings.each { |finding| report(source, finding.node, finding.message, finding.confidence) }
     end
 
     private def migration?(source : Source) : Bool
       folder_names(source).any?(&.in?(MIGRATION_FOLDERS))
+    end
+
+    private def request_tracer : Flow::Tracer
+      @request_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
     end
 
     private def sanitizer_patterns : Flow::CallPatternSet
@@ -95,14 +108,12 @@ module Ameba::Rule::Security
       QUOTED_ELEMENT   = 3
       LIST_BEFORE      = [QUOTE, QUOTE + WILDCARD]
       LIST_AFTER       = [QUOTE, WILDCARD + QUOTE]
-      REQUEST_SOURCES  = [Flow::RequestSource.new] of Flow::TaintSource
-      REQUEST_TRACER   = Flow::Tracer.new(REQUEST_SOURCES)
 
       @findings = [] of Finding
       @lists = [] of Crystal::Call
       @consumed = Set(UInt64).new
 
-      def initialize(@sanitizers : Flow::CallPatternSet, @ignored : Array(String))
+      def initialize(@sanitizers : Flow::CallPatternSet, @ignored : Array(String), @request_tracer : Flow::Tracer)
       end
 
       def on_node(node : Crystal::StringInterpolation, frame : Flow::Frame) : Nil
@@ -192,7 +203,7 @@ module Ameba::Rule::Security
       end
 
       private def untrusted_text?(node : Crystal::ASTNode, frame : Flow::Frame, & : Crystal::ASTNode, Bool -> Bool) : Bool
-        return true if REQUEST_TRACER.origin(node, frame)
+        return true if @request_tracer.origin(node, frame)
 
         typed_parameter?(node, frame) { |restriction, splat| yield restriction, splat }
       end

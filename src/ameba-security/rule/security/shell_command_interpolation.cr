@@ -1,3 +1,5 @@
+require "./request_data"
+
 module Ameba::Rule::Security
   # A rule that disallows interpolating values into shell commands.
   #
@@ -31,20 +33,22 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   ExtraSinks: []
+  #   ExtraSources: []
   #   Sanitizers: []
   # ```
   class ShellCommandInterpolation < Base
+    include RequestData
+
     properties do
       since_version "0.1.0"
       description "Disallows interpolating values into shell commands"
       extra_sinks [] of String, as: Array(String)
+      extra_sources [] of String, as: Array(String)
       sanitizers [] of String, as: Array(String)
     end
 
     MSG         = "Shell command contains interpolated values; pass the arguments as an array or wrap values in `Process.quote`"
     REQUEST_MSG = "Shell command contains request data; pass the arguments as an array or wrap values in `Process.quote`"
-
-    REQUEST_SOURCES = [Flow::RequestSource.new] of Flow::TaintSource
 
     SHELL_FUNCTIONS = Flow::CallPatternSet.new(%w[` system])
     PROCESS_CALLS   = Flow::CallPatternSet.new(%w[Process.run Process.new Process.exec])
@@ -115,35 +119,15 @@ module Ameba::Rule::Security
     end
 
     private def command_strings(command : Crystal::ASTNode, frame : Flow::Frame) : Array({Crystal::ASTNode, Flow::Frame})
-      return [{command, frame}] if composed?(command)
+      return [{command, frame}] if Flow.composed?(command)
       return Array({Crystal::ASTNode, Flow::Frame}).new unless command.is_a?(Crystal::Var)
 
       assignments = frame.lookup(command.name).try(&.assignments) || Array(Flow::Assignment).new
-      assignments.select { |assignment| composed?(assignment.value) }.map { |assignment| {assignment.value, assignment.frame} }
-    end
-
-    private def composed?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::StringInterpolation) || concatenation?(node)
-    end
-
-    private def concatenation?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::Call) && node.name == "+" && !node.obj.nil? && node.args.size == 1
+      assignments.select { |assignment| Flow.composed?(assignment.value) }.map { |assignment| {assignment.value, assignment.frame} }
     end
 
     private def unsafe_pieces(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
-      pieces(node).reject { |piece| safe?(piece, frame) }
-    end
-
-    private def pieces(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
-      case
-      when node.is_a?(Crystal::StringInterpolation)
-        node.expressions.flat_map { |expression| pieces(expression) }
-      when concatenation?(node)
-        call = node.as(Crystal::Call)
-        pieces(call.obj.as(Crystal::ASTNode)) + pieces(call.args.first)
-      else
-        [node]
-      end
+      Flow.pieces(node).reject { |piece| safe?(piece, frame) }
     end
 
     private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
@@ -172,7 +156,7 @@ module Ameba::Rule::Security
     end
 
     private def request_tracer : Flow::Tracer
-      @request_tracer ||= Flow::Tracer.new(REQUEST_SOURCES, sanitizer_patterns)
+      @request_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns)
     end
 
     private def sanitizer_patterns : Flow::CallPatternSet

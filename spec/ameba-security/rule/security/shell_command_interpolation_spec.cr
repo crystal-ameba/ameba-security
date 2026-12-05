@@ -11,6 +11,7 @@ module Ameba::Rule::Security
     sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Sanitizers: [Shell.escape]}")
     name_sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Sanitizers: ['#shell_escape']}")
     bare_sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Sanitizers: [shell_escape]}")
+    sourced = ShellCommandInterpolation.from_yaml("ExtraSources: [current_params, Input.value]")
 
     describe "backtick sinks" do
       it "flags interpolated backtick commands" do
@@ -761,6 +762,55 @@ module Ameba::Rule::Security
         expect_issue medium, <<-'CRYSTAL', msg: msg
           system("git #{url}")
                # ^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
+
+    describe "request sources" do
+      it "reports a routed parameter with high confidence" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          @[Route::GET("/clone")]
+          def clone(url : String)
+            system("git clone #{url}")
+                 # ^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report a parameter of a def without a route annotation at high confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def clone(url : String)
+            system("git clone #{url}")
+          end
+          CRYSTAL
+      end
+
+      it "does not report a numeric routed parameter at high confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          @[Route::GET("/clone")]
+          def clone(id : Int32)
+            system("git clone #{id}")
+          end
+          CRYSTAL
+      end
+
+      it "reports a value from ExtraSources with high confidence" do
+        expect_issue sourced, <<-'CRYSTAL', msg: request_msg
+          system("cd #{ctx.current_params["dir"]}")
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a type and name from ExtraSources" do
+        expect_issue sourced, <<-'CRYSTAL', msg: request_msg
+          system("cd #{Input.value}")
+               # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not treat the value as request data without ExtraSources" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          system("cd #{current_params["dir"]}")
           CRYSTAL
       end
     end

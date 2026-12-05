@@ -4,6 +4,15 @@ private def request_source?(expression : String) : Bool
   origin_of("sink(#{expression})").nil? ? false : true
 end
 
+private def routed(route : String, parameter : String = "name : String", body : String = "sink(name)") : String
+  "@[#{route}]\ndef show(#{parameter})\n  #{body}\nend"
+end
+
+private def extra_origin(code : String, *patterns : String) : String?
+  sources = [Flow::RequestSource.new(Flow::CallPatternSet.from_config(patterns.to_a))] of Flow::TaintSource
+  origin_of(code, sources)
+end
+
 module Ameba::Security::Flow
   describe RequestSource do
     describe "parameter roots" do
@@ -89,6 +98,130 @@ module Ameba::Security::Flow
           request_source?("#{root}.request").should be_false
           request_source?(root).should be_false
         end
+      end
+    end
+
+    describe "routed parameters" do
+      ["Route::GET(\"/files/:name\")", "Web::Get(\"/\")", "Api::Route(\"/\", methods: \"POST\")", "Route::WEBSOCKET(\"/\")", "Route(\"/\")", "Route"].each do |route|
+        it "matches a parameter under @[#{route}]" do
+          origin_of(routed(route)).should eq "name"
+        end
+      end
+
+      %w[get post put patch delete head options websocket route].each do |verb|
+        it "matches the verb #{verb} in capitalized and upper case" do
+          origin_of(routed("Web::#{verb.capitalize}(\"/\")")).should eq "name"
+          origin_of(routed("Web::#{verb.upcase}(\"/\")")).should eq "name"
+        end
+      end
+
+      it "matches when one of several annotations is a route" do
+        origin_of("@[Cached]\n@[Route::POST(\"/\")]\n@[Audited]\ndef show(name : String)\n  sink(name)\nend").should eq "name"
+      end
+
+      it "matches a routed def with a visibility modifier" do
+        origin_of("@[Route::GET(\"/\")]\nprivate def show(name : String)\n  sink(name)\nend").should eq "name"
+      end
+
+      it "matches an unrestricted parameter" do
+        origin_of(routed("Route::GET(\"/\")", "name")).should eq "name"
+      end
+
+      it "matches a parameter with a default value and a method of it" do
+        origin_of(routed("Route::GET(\"/\")", "name : String = \"x\"", "sink(name.strip)")).should eq "name"
+      end
+
+      [
+        "String", "::String", "String?", "String | Int64", "Array(String)", "Set(String)",
+        "Hash(String, String)", "Hash(String, Array(String))", "Tuple(String, Int32)",
+        "NamedTuple(url: String, verb: String)", "Array(String)?", "Int32 | String",
+      ].each do |restriction|
+        it "matches a parameter of type #{restriction}" do
+          origin_of(routed("Route::GET(\"/\")", "name : #{restriction}")).should eq "name"
+        end
+      end
+
+      [
+        "Int32", "Int32?", "Int32 | Nil", "Bool", "UUID", "Time", "Float64", "UploadedFile", "Models::User",
+        "JSON::Any", "IO", "Bytes", "Array(Int32)", "Hash(Symbol, Int32)", "NamedTuple(id: Int32)", "Array(Models::User)",
+      ].each do |restriction|
+        it "does not match a parameter of type #{restriction}" do
+          origin_of(routed("Route::GET(\"/\")", "name : #{restriction}")).should be_nil
+        end
+      end
+
+      it "matches a splat parameter of type String" do
+        origin_of(routed("Route::GET(\"/\")", "*name : String")).should eq "name"
+      end
+
+      it "does not match a splat parameter of another type" do
+        origin_of(routed("Route::GET(\"/\")", "*name : Int32")).should be_nil
+      end
+
+      it "does not match a parameter of a def without a route annotation" do
+        origin_of(routed("Cached")).should be_nil
+        origin_of("def show(name : String)\n  sink(name)\nend").should be_nil
+      end
+
+      it "does not match a name that merely contains a verb" do
+        origin_of(routed("Web::Getter(\"/\")")).should be_nil
+        origin_of(routed("Web::Outer::Cached")).should be_nil
+      end
+
+      it "does not match a local variable that is not a parameter" do
+        origin_of(routed("Route::GET(\"/\")", "id : Int32", "other = 1\n  sink(other)")).should be_nil
+      end
+
+      it "does not leak to the next def" do
+        code = "@[Route::GET(\"/\")]\ndef show(name : String)\n  name\nend\n\ndef other(name : String)\n  sink(name)\nend"
+        origin_of(code).should be_nil
+      end
+
+      it "matches inside a block and a proc of the routed def" do
+        origin_of(routed("Route::GET(\"/\")", body: "[1].each { sink(name) }")).should eq "name"
+        origin_of(routed("Route::GET(\"/\")", body: "-> { sink(name) }.call")).should eq "name"
+      end
+
+      it "does not match a block parameter that shadows the parameter" do
+        origin_of(routed("Route::GET(\"/\")", body: "[1].each { |name| sink(name) }")).should be_nil
+      end
+
+      it "follows a local derived from the parameter" do
+        origin_of(routed("Route::GET(\"/\")", body: "path = File.join(\"a\", name)\n  sink(path)")).should eq "name"
+      end
+    end
+
+    describe "extra sources" do
+      it "matches a bare name with and without a receiver" do
+        extra_origin("sink(current_params)", "current_params").should eq "current_params"
+        extra_origin("sink(ctx.current_params)", "current_params").should eq "ctx.current_params"
+        extra_origin("sink(current_params[\"a\"])", "current_params").should eq "current_params"
+      end
+
+      it "matches a call with arguments" do
+        extra_origin("sink(fetch_input(\"a\"))", "fetch_input").should eq "fetch_input(\"a\")"
+      end
+
+      it "matches a type and name" do
+        extra_origin("sink(Session.input)", "Session.input").should eq "Session.input"
+        extra_origin("sink(::Session.input)", "Session.input").should eq "::Session.input"
+        extra_origin("sink(other.input)", "Session.input").should be_nil
+      end
+
+      it "matches a name on any receiver with the hash form" do
+        extra_origin("sink(a.b.input)", "#input").should eq "a.b.input"
+      end
+
+      it "does not match other names" do
+        extra_origin("sink(other_params)", "current_params").should be_nil
+      end
+
+      it "keeps the built-in sources" do
+        extra_origin("sink(params[\"a\"])", "current_params").should eq "params[\"a\"]"
+      end
+
+      it "has no extra sources by default" do
+        origin_of("sink(current_params)").should be_nil
       end
     end
   end

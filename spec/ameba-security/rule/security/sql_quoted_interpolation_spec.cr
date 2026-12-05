@@ -7,6 +7,7 @@ module Ameba::Rule::Security
     list_may_msg = SqlQuotedInterpolation::LIST_MAY_MSG
     subject = SqlQuotedInterpolation.new
     medium = SqlQuotedInterpolation.from_yaml("MinConfidence: Medium")
+    sourced = SqlQuotedInterpolation.from_yaml("ExtraSources: [current_input]")
     sanitized = SqlQuotedInterpolation.from_yaml("Sanitizers: [Shield.wrap]")
     ignoring = SqlQuotedInterpolation.from_yaml("{IgnoredNames: [label], MinConfidence: Medium}")
 
@@ -606,6 +607,21 @@ module Ameba::Rule::Security
         expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           db.query("select id from users where name = '#{name}'")
                                                        # ^^^^ error: %{piece_msg}
+          CRYSTAL
+      end
+    end
+
+    describe "request sources" do
+      it "flags a value from ExtraSources" do
+        expect_issue sourced, <<-'CRYSTAL', piece_msg: piece_msg
+          db.query("select id from users where name = '#{ctx.current_input}'")
+                                                       # ^^^^^^^^^^^^^^^^^ error: %{piece_msg}
+          CRYSTAL
+      end
+
+      it "does not report the value at high confidence without ExtraSources" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          db.query("select id from users where name = '#{ctx.current_input}'")
           CRYSTAL
       end
     end

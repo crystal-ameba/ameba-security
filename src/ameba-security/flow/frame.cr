@@ -28,9 +28,10 @@ module Ameba::Security::Flow
     getter helpers : HelperIndex
     getter bindings = Hash(String, Binding).new
     getter enclosing = Array(Crystal::ASTNode).new
+    getter annotations : Array(Crystal::Annotation)
     @call_names : Set(String)?
 
-    def initialize(@node, @parent = nil, helpers : HelperIndex? = nil)
+    def initialize(@node, @parent = nil, helpers : HelperIndex? = nil, @annotations = Array(Crystal::Annotation).new)
       @helpers = helpers || parent.try(&.helpers) || HelperIndex.empty
     end
 

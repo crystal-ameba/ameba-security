@@ -1,0 +1,112 @@
+require "./request_data"
+
+module Ameba::Rule::Security
+  # A rule that disallows building a regular expression from an unescaped value.
+  #
+  # A value with pattern characters changes what the expression matches, and
+  # a hostile pattern can make matching very slow. A piece is accepted when it
+  # is a constant, a number, wrapped in `Regex.escape`, built with
+  # `Regex.union` or the `source` of another regex.
+  #
+  # A value that comes from request data has medium confidence and any other
+  # unsafe value has low confidence. This rule reports nothing by default.
+  #
+  # For example, this is considered invalid:
+  #
+  # ```
+  # Regex.new(params["q"])
+  # name.matches?(/^#{prefix}$/)
+  # ```
+  #
+  # And has to be written as the following:
+  #
+  # ```
+  # Regex.new(Regex.escape(params["q"]))
+  # name.matches?(/^#{Regex.escape(prefix)}$/)
+  # ```
+  #
+  # YAML configuration example:
+  #
+  # ```
+  # Security/RegexInterpolation:
+  #   Enabled: true
+  #   MinConfidence: High
+  #   ExtraSources: []
+  # ```
+  class RegexInterpolation < Base
+    include RequestData
+
+    properties do
+      since_version "0.1.0"
+      description "Disallows building a regular expression from an unescaped value"
+      extra_sources [] of String, as: Array(String)
+    end
+
+    REQUEST_MSG = "Request data is used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
+    MSG         = "Value is interpolated into a regular expression; wrap it in `Regex.escape` if it is meant as plain text"
+
+    SAFE_CALLS      = Flow::CallPatternSet.new(%w[Regex.escape Regex.union #source])
+    ESCAPE_CALLS    = Flow::CallPatternSet.new(%w[Regex.escape])
+    MAX_RESOLUTIONS = 8
+    PASS_THROUGH    = %w[join to_s downcase upcase strip]
+
+    @[YAML::Field(ignore: true)]
+    @tracer : Flow::Tracer?
+
+    def test(source, node : Crystal::StringInterpolation, frame : Flow::Frame)
+      return unless frame.enclosing.last?.is_a?(Crystal::RegexLiteral)
+
+      check(source, node, node, frame)
+    end
+
+    def test(source, node : Crystal::Call, frame : Flow::Frame)
+      return unless node.name == "new" && regex_class?(node.obj)
+      return unless argument = node.args.first?
+
+      check(source, argument, argument, frame)
+    end
+
+    private def regex_class?(node : Crystal::ASTNode?) : Bool
+      node.is_a?(Crystal::Path) && node.names.last? == "Regex"
+    end
+
+    private def check(source, location : Crystal::ASTNode, value : Crystal::ASTNode, frame : Flow::Frame) : Nil
+      unsafe = Flow.pieces(value).reject { |piece| safe?(piece, frame, MAX_RESOLUTIONS) }
+      return if unsafe.empty?
+
+      if unsafe.any? { |piece| tracer.origin(piece, frame) }
+        report(source, location, REQUEST_MSG, Confidence::Medium)
+      else
+        report(source, location, MSG, Confidence::Low)
+      end
+    end
+
+    private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame, budget : Int32) : Bool
+      return true if Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || SAFE_CALLS.matches?(piece)
+      return derived_from_constant?(piece, frame) unless piece.is_a?(Crystal::Var)
+      return false unless budget > 0
+
+      assignments = frame.lookup(piece.name).try(&.assignments)
+      return false if assignments.nil? || assignments.empty?
+
+      assignments.all? { |assignment| Flow.pieces(assignment.value).all? { |inner| safe?(inner, assignment.frame, budget - 1) } }
+    end
+
+    private def sources : Array(Flow::TaintSource)
+      [request_source] of Flow::TaintSource
+    end
+
+    private def derived_from_constant?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false unless piece.is_a?(Crystal::Call) && piece.name.in?(PASS_THROUGH) && piece.block.nil?
+
+      receiver = piece.obj
+      return false unless receiver && Flow.constant?(receiver, frame)
+
+      piece.args.all? { |argument| Flow.constant?(argument, frame) }
+    end
+
+    private def tracer : Flow::Tracer
+      @tracer ||= Flow::Tracer.new(sources, ESCAPE_CALLS)
+    end
+  end
+end

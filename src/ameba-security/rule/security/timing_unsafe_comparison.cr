@@ -1,3 +1,5 @@
+require "./request_data"
+
 module Ameba::Rule::Security
   # A rule that disallows comparing secrets with `==` or `!=`.
   #
@@ -44,8 +46,11 @@ module Ameba::Rule::Security
   #     - digest
   #     - nonce
   #   IgnoredPathPattern: lexer|parser|token|scanner|syntax
+  #   ExtraSources: []
   # ```
   class TimingUnsafeComparison < Base
+    include RequestData
+
     properties do
       since_version "0.1.0"
       description "Disallows comparing secrets with == or !="
@@ -53,6 +58,7 @@ module Ameba::Rule::Security
         token secret signature hmac csrf csrf_token api_key password password_hash digest nonce
       ], as: Array(String)
       ignored_path_pattern "lexer|parser|token|scanner|syntax"
+      extra_sources [] of String, as: Array(String)
     end
 
     MSG      = "This comparison may leak a secret through timing; use `Crypto::Subtle.constant_time_compare`"
@@ -76,11 +82,11 @@ module Ameba::Rule::Security
     METADATA_NAMES          = %w[method path host scheme version origin referer accept protocol]
     COMPARISON_OPERATOR_DEF = "=="
 
-    SOURCES = [Flow::RequestSource.new] of Flow::TaintSource
-    TRACER  = Flow::Tracer.new(SOURCES)
-
     @[YAML::Field(ignore: true)]
     @ignored_path_regex : Regex?
+
+    @[YAML::Field(ignore: true)]
+    @tracer : Flow::Tracer?
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless comparison?(node)
@@ -128,7 +134,7 @@ module Ameba::Rule::Security
     end
 
     private def request_against_secret?(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return false unless TRACER.origin(subject, frame) && TRACER.origin(other, frame).nil?
+      return false unless tracer.origin(subject, frame) && tracer.origin(other, frame).nil?
 
       secret_like?(other)
     end
@@ -257,6 +263,10 @@ module Ameba::Rule::Security
 
     private def ignored_path?(source) : Bool
       ignored_path_regex.matches?(source.path)
+    end
+
+    private def tracer : Flow::Tracer
+      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
     end
 
     private def ignored_path_regex : Regex

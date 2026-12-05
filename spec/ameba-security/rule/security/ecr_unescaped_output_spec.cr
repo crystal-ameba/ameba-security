@@ -6,6 +6,7 @@ module Ameba::Rule::Security
     low_msg = EcrUnescapedOutput::MSG_LOW
     subject = EcrUnescapedOutput.new
     medium = EcrUnescapedOutput.from_yaml("MinConfidence: Medium")
+    sourced = EcrUnescapedOutput.from_yaml("ExtraSources: [current_input]")
     low = EcrUnescapedOutput.from_yaml("MinConfidence: Low")
     escape_helpers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nEscapeHelpers: [clean]")
     safe_helpers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSafeHelpers: [markup]")
@@ -25,6 +26,34 @@ module Ameba::Rule::Security
           <% term = params["q"] %>
           <p><%= term %></p>
                # ^^^^ error: %{msg}
+          ECR
+      end
+
+      it "allows token names" do
+        expect_no_issues low, <<-ECR, path: path
+          <input name="csrf" value="<%= csrf_token %>">
+          <meta content="<%= form.token(context) %>">
+          ECR
+      end
+
+      it "allows an escaped value after a string transformation" do
+        expect_no_issues low, <<-ECR, path: path
+          <p><%= HTML.escape(item.title).strip.gsub("a", "b") %></p>
+          ECR
+      end
+
+      it "flags a string transformation with a dynamic argument" do
+        expect_issue low, <<-ECR, path: path, msg: low_msg
+          <p><%= HTML.escape(item.title).sub("a", other) %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags request data held by a local named like a token" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% token = params["token"] %>
+          <input value="<%= token %>">
+                          # ^^^^^ error: %{msg}
           ECR
       end
 
@@ -72,8 +101,8 @@ module Ameba::Rule::Security
 
       it "reports another value in an attribute at medium confidence" do
         expect_issue medium, <<-ECR, path: path, msg: msg
-          <a href="/x/<%= item.token %>">
-                        # ^^^^^^^^^^ error: %{msg}
+          <a href="/x/<%= item.slug %>">
+                        # ^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -340,6 +369,21 @@ module Ameba::Rule::Security
              # ^^^^^^^^^ error: %{msg}
                               # ^^^^^^^^^ error: %{msg}
         ECR
+    end
+
+    describe "request sources" do
+      it "flags a value from ExtraSources with high confidence" do
+        expect_issue sourced, <<-ECR, path: path, msg: msg
+          <p><%= ctx.current_input %></p>
+               # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "does not report the value at high confidence without ExtraSources" do
+        expect_no_issues subject, <<-ECR, path: path
+          <p><%= ctx.current_input %></p>
+          ECR
+      end
     end
   end
 end

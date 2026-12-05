@@ -11,6 +11,7 @@ module Ameba::Rule::Security
     extra = PathTraversal.from_yaml("ExtraSinks: [Storage.remove]")
     configured = PathTraversal.from_yaml("Sanitizers: [Paths.clean]")
     bare = PathTraversal.from_yaml("Sanitizers: [clean]")
+    sourced = PathTraversal.from_yaml("ExtraSources: [current_params]")
 
     describe "request data reaching a sink" do
       it "flags a joined request value" do
@@ -480,6 +481,58 @@ module Ameba::Rule::Security
             File.read(File.join("public", env.params.url["name"]))
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
+          CRYSTAL
+      end
+    end
+
+    describe "request sources" do
+      it "flags a routed parameter" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          @[Route::GET("/files/:name")]
+          def show(name : String)
+            File.read(File.join("public", name))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a routed parameter that has no type" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          @[Web::Post("/files")]
+          def create(name)
+            File.write(File.join("public", name), "x")
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not flag a numeric routed parameter" do
+        expect_no_issues medium_subject, <<-CRYSTAL
+          @[Route::GET("/files/:id")]
+          def show(id : Int32)
+            File.read(File.join("public", id.to_s))
+          end
+          CRYSTAL
+      end
+
+      it "does not flag a parameter of a def without a route annotation at high confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(name : String)
+            File.read(File.join("public", name))
+          end
+          CRYSTAL
+      end
+
+      it "flags a value from ExtraSources" do
+        expect_issue sourced, <<-CRYSTAL, msg: msg
+          x = File.read(File.join("public", current_params["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not treat the value as request data without ExtraSources" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = File.read(File.join("public", current_params["name"]))
           CRYSTAL
       end
     end

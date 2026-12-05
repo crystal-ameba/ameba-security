@@ -4,6 +4,10 @@ private def sink_binding(code : String, name : String) : Flow::Binding?
   frame_at_sink(code).lookup(name)
 end
 
+private def annotation_names(code : String) : Array(String)
+  frame_at_sink(code).root.annotations.map(&.path.to_s)
+end
+
 module Ameba::Security::Flow
   class CallNames
     include Listener
@@ -284,6 +288,83 @@ module Ameba::Security::Flow
       visit_flow(code) { |node, _| types << node.class.name.split("::").last }
       %w[Def Assign OpAssign StringInterpolation If Or And Unless Case Call].each do |type|
         types.should contain(type)
+      end
+    end
+
+    describe "annotations" do
+      it "exposes the annotations right above a def" do
+        code = <<-CRYSTAL
+          class Web
+            @[Route::GET("/")]
+            @[Cached]
+            def show
+              sink
+            end
+          end
+          CRYSTAL
+        annotation_names(code).should eq ["Route::GET", "Cached"]
+      end
+
+      it "exposes the annotations above a def with a visibility modifier" do
+        code = <<-CRYSTAL
+          @[Route::GET("/")]
+          private def show
+            sink
+          end
+          CRYSTAL
+        annotation_names(code).should eq ["Route::GET"]
+      end
+
+      it "is empty for a def without annotations" do
+        annotation_names("def show\n  sink\nend").should be_empty
+      end
+
+      it "is empty for the file frame, blocks and procs" do
+        frame_at_sink("@[Route::GET(\"/\")]\nclass Web\n  sink\nend").annotations.should be_empty
+        frame_at_sink("[1].each { sink }").annotations.should be_empty
+        frame_at_sink("-> { sink }").annotations.should be_empty
+      end
+
+      it "does not leak to the next def" do
+        code = <<-CRYSTAL
+          class Web
+            @[Route::GET("/")]
+            def show
+              1
+            end
+
+            def other
+              sink
+            end
+          end
+          CRYSTAL
+        annotation_names(code).should be_empty
+      end
+
+      it "does not pass an annotation of a class to its first def" do
+        code = <<-CRYSTAL
+          @[Route::GET("/")]
+          class Web
+            def show
+              sink
+            end
+          end
+          CRYSTAL
+        annotation_names(code).should be_empty
+      end
+
+      it "does not pass an annotation of another statement to the next def" do
+        code = <<-CRYSTAL
+          class Web
+            @[Route::GET("/")]
+            property name : String
+
+            def show
+              sink
+            end
+          end
+          CRYSTAL
+        annotation_names(code).should be_empty
       end
     end
 

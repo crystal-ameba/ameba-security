@@ -9,6 +9,7 @@ module Ameba::Rule::Security
     low = TimingUnsafeComparison.from_yaml("MinConfidence: Low")
     custom_names = TimingUnsafeComparison.from_yaml("MinConfidence: Low\nSecretNames: [pin]")
     custom_path = TimingUnsafeComparison.from_yaml("MinConfidence: Low\nIgnoredPathPattern: vendor")
+    sourced = TimingUnsafeComparison.from_yaml("ExtraSources: [current_input]")
 
     describe "keyed digests" do
       it "flags a digest call compared with a value" do
@@ -384,6 +385,33 @@ module Ameba::Rule::Security
       it "allows comparisons with no secret in them" do
         expect_no_issues low, <<-CRYSTAL
           bad = a == b
+          CRYSTAL
+      end
+    end
+
+    describe "request sources" do
+      it "flags a value from ExtraSources against an environment secret" do
+        expect_issue sourced, <<-CRYSTAL, msg: msg_high
+          auth = ctx.current_input
+          halt unless auth == ENV["HOOK_KEY"]
+                    # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not flag the value without ExtraSources" do
+        expect_no_issues subject, <<-CRYSTAL
+          auth = ctx.current_input
+          halt unless auth == ENV["HOOK_KEY"]
+          CRYSTAL
+      end
+
+      it "flags a routed parameter against an environment secret" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          @[Route::POST("/hook")]
+          def hook(auth : String)
+            halt unless auth == ENV["HOOK_KEY"]
+                      # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
           CRYSTAL
       end
     end

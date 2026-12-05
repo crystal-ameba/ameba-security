@@ -17,7 +17,16 @@ module Ameba::Security::Flow
       fetch_body_params fetch_file_params get_req_header
     ]
 
+    ROUTE_NAMES = %w[get post put patch delete head options websocket route]
+
+    TEXT_TYPE = "String"
+
+    def initialize(@extra : CallPatternSet = CallPatternSet.new)
+    end
+
     def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+      return true if @extra.matches?(node) || routed_parameter?(node, frame)
+
       segments = segments(node)
       return false if segments.nil? || segments.empty? || assigned_local?(node, frame)
 
@@ -28,6 +37,44 @@ module Ameba::Security::Flow
       when root.in?(CONTEXT_ROOTS)   then context_member?(segments)
       else                                false
       end
+    end
+
+    private def routed_parameter?(node : Crystal::ASTNode, frame : Frame) : Bool
+      return false unless node.is_a?(Crystal::Var)
+
+      binding = frame.lookup(node.name)
+      return false unless binding && binding.kind.parameter?
+
+      owner = binding.frame
+      return false unless owner.annotations.any? { |candidate| route?(candidate) }
+
+      definition = owner.node
+      return false unless definition.is_a?(Crystal::Def)
+
+      arg = definition.args.find { |candidate| candidate.name == node.name }
+      !arg.nil? && text_restriction?(arg.restriction)
+    end
+
+    private def route?(candidate : Crystal::Annotation) : Bool
+      candidate.path.names.last.downcase.in?(ROUTE_NAMES)
+    end
+
+    private def text_restriction?(restriction : Crystal::ASTNode?) : Bool
+      restriction.nil? || mentions_text?(restriction)
+    end
+
+    private def mentions_text?(type : Crystal::ASTNode) : Bool
+      case type
+      when Crystal::Path    then type.names.last == TEXT_TYPE
+      when Crystal::Union   then type.types.any? { |member| mentions_text?(member) }
+      when Crystal::Generic then generic_arguments(type).any? { |argument| mentions_text?(argument) }
+      else                       false
+      end
+    end
+
+    private def generic_arguments(generic : Crystal::Generic) : Array(Crystal::ASTNode)
+      named = generic.named_args.try(&.map(&.value)) || Array(Crystal::ASTNode).new
+      generic.type_vars + named
     end
 
     private def assigned_local?(node : Crystal::ASTNode, frame : Frame) : Bool

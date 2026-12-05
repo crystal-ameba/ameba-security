@@ -1,3 +1,5 @@
+require "./html_safety"
+
 module Ameba::Rule::Security
   # A rule that disallows printing unescaped values in HTML templates.
   #
@@ -33,42 +35,33 @@ module Ameba::Rule::Security
   #   EscapeHelpers: [HTML.escape, h, escape_html, sanitize]
   #   SafeHelpers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
   #   TextFieldNames: [name, title, description, display_name, message, error, flash, comment, bio]
+  #   ExtraSources: []
   # ```
   class EcrUnescapedOutput < Base
-    properties do
+    include HtmlSafety
+
+    html_safety_properties do
       since_version "0.1.0"
       description "Disallows printing unescaped values in HTML templates"
-      escape_helpers ["HTML.escape", "h", "escape_html", "sanitize"] of String, as: Array(String)
-      safe_helpers ["render", "rendered", "ecr", "content_for", "yield_content", "embed", "partial", "translate", "t"] of String, as: Array(String)
       text_field_names ["name", "title", "description", "display_name", "message", "error", "flash", "comment", "bio"] of String, as: Array(String)
     end
 
     MSG     = "Unescaped template output; wrap the value in `HTML.escape`"
     MSG_LOW = "Template output may need escaping; wrap the value in `HTML.escape` unless it is markup on purpose"
 
-    ECR_EXTENSION    = ".ecr"
-    HTML_EXTENSION   = ".html"
-    URL_SUFFIXES     = %w[_path _url]
-    URL_ENCODERS     = %w[URI.encode_path URI.encode_path_segment URI.encode_www_form HTTP::Params.encode]
-    PASS_THROUGH     = %w[to_s not_nil!]
-    NUMERIC_NAMES    = %w[id index idx]
-    ENCODED_MEMBERS  = %w[query path full_path resource]
-    ID_SUFFIX        = "_id"
-    PREDICATE_SUFFIX = "?"
-    JSON_METHODS     = %w[to_json to_pretty_json]
-    INDEX_METHOD     = "[]"
-    SOURCES          = [Flow::RequestSource.new] of Flow::TaintSource
-    STRING_BUFFER    = "__str__"
-    APPEND_METHOD    = "<<"
-    OUTPUT_METHOD    = "to_s"
-    MARKUP_PATTERN   = /<[a-zA-Z!\/]/
-    SCRIPT_TAG       = "script"
-    SCRIPT_END       = "</script"
-    DOUBLE_QUOTE     = '"'
-    SINGLE_QUOTE     = '\''
-    TAG_START        = '<'
-    TAG_END          = '>'
-    CLOSING_SLASH    = '/'
+    ECR_EXTENSION  = ".ecr"
+    HTML_EXTENSION = ".html"
+    STRING_BUFFER  = "__str__"
+    APPEND_METHOD  = "<<"
+    OUTPUT_METHOD  = "to_s"
+    MARKUP_PATTERN = /<[a-zA-Z!\/]/
+    SCRIPT_TAG     = "script"
+    SCRIPT_END     = "</script"
+    DOUBLE_QUOTE   = '"'
+    SINGLE_QUOTE   = '\''
+    TAG_START      = '<'
+    TAG_END        = '>'
+    CLOSING_SLASH  = '/'
 
     enum Context
       Text
@@ -204,12 +197,6 @@ module Ameba::Rule::Security
       end
     end
 
-    @[YAML::Field(ignore: true)]
-    @helper_patterns : Flow::CallPatternSet?
-
-    @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
-
     protected def examine(source : Source) : Nil
       return unless source.ecr?
 
@@ -235,7 +222,7 @@ module Ameba::Rule::Security
 
     private def confidence_for(expression : Crystal::ASTNode, frame : Flow::Frame, context : Context) : Confidence?
       return Confidence::High if request_data?(expression, frame)
-      return if safe?(expression, frame, context, Set(Flow::Binding).new)
+      return if html_safe?(expression, frame, context.script?)
 
       stored_text = text_field?(expression)
       return stored_text ? Confidence::Medium : Confidence::Low if context.text?
@@ -243,99 +230,8 @@ module Ameba::Rule::Security
       stored_text ? Confidence::High : Confidence::Medium
     end
 
-    private def safe?(node : Crystal::ASTNode, frame : Flow::Frame, context : Context, visited : Set(Flow::Binding)) : Bool
-      return true if neutral_value?(node, frame)
-
-      case node
-      when Crystal::Expressions then node.expressions.last?.try { |last| safe?(last, frame, context, visited) } || false
-      when Crystal::If          then [node.then, node.else].all? { |branch| safe?(branch, frame, context, visited) }
-      when Crystal::Call        then safe_call_result?(node, frame, context, visited)
-      when Crystal::Var         then safe_variable?(node, frame, context, visited)
-      else                           false
-      end
-    end
-
-    private def neutral_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return true if safe_call?(node) || Flow.constant?(node, frame) || Flow::Tracer.neutral?(node)
-
-      numeric_name?(node) || predicate?(node) || constant_lookup?(node, frame)
-    end
-
-    private def safe_call_result?(call : Crystal::Call, frame : Flow::Frame, context : Context, visited : Set(Flow::Binding)) : Bool
-      return true if safe_json?(call, context)
-
-      obj = call.obj
-      !obj.nil? && pass_through?(call) && safe?(obj, frame, context, visited)
-    end
-
-    private def safe_variable?(var : Crystal::Var, frame : Flow::Frame, context : Context, visited : Set(Flow::Binding)) : Bool
-      binding = frame.lookup(var.name)
-      return false unless binding && binding.kind.local? && visited.add?(binding)
-      return false if binding.assignments.empty?
-
-      binding.assignments.all? { |assignment| safe?(assignment.value, assignment.frame, context, visited) }
-    end
-
-    private def safe_call?(node : Crystal::ASTNode) : Bool
-      return false unless node.is_a?(Crystal::Call)
-
-      helper_patterns.matches?(node) || URL_SUFFIXES.any? { |suffix| node.name.ends_with?(suffix) }
-    end
-
-    private def request_data?(expression : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      origin = tracer.origin(expression, frame)
-      !origin.nil? && !final_name(origin).in?(ENCODED_MEMBERS)
-    end
-
-    private def numeric_name?(node : Crystal::ASTNode) : Bool
-      name = final_name(node)
-      !name.nil? && (name.in?(NUMERIC_NAMES) || name.ends_with?(ID_SUFFIX))
-    end
-
-    private def predicate?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::Call) && node.name.ends_with?(PREDICATE_SUFFIX)
-    end
-
-    private def constant_lookup?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      node.is_a?(Crystal::Call) && node.obj.is_a?(Crystal::Path) && node.args.all? { |argument| Flow.constant?(argument, frame) }
-    end
-
-    private def safe_json?(call : Crystal::Call, context : Context) : Bool
-      call.name.in?(JSON_METHODS) && !context.script?
-    end
-
-    private def pass_through?(call : Crystal::Call) : Bool
-      call.name.in?(PASS_THROUGH) && !call.obj.nil?
-    end
-
     private def text_field?(expression : Crystal::ASTNode) : Bool
       final_name(expression).try(&.in?(text_field_names)) || false
-    end
-
-    private def final_name(node : Crystal::ASTNode) : String?
-      case node
-      when Crystal::Var         then node.name
-      when Crystal::InstanceVar then node.name.lchop('@')
-      when Crystal::Call        then call_name(node)
-      end
-    end
-
-    private def call_name(call : Crystal::Call) : String?
-      key = call.args.first?
-      return key.value if call.name == INDEX_METHOD && key.is_a?(Crystal::StringLiteral)
-
-      obj = call.obj
-      return final_name(obj) if pass_through?(call) && obj
-
-      call.name
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(SOURCES, helper_patterns)
-    end
-
-    private def helper_patterns : Flow::CallPatternSet
-      @helper_patterns ||= Flow::CallPatternSet.from_config(escape_helpers + safe_helpers, URL_ENCODERS)
     end
   end
 end

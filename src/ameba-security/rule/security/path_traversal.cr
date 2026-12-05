@@ -1,4 +1,5 @@
 require "./path_checks"
+require "./request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows building file paths from request data.
@@ -33,13 +34,17 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   ExtraSinks: []
+  #   ExtraSources: []
   #   Sanitizers: []
   # ```
   class PathTraversal < Base
+    include RequestData
+
     properties do
       since_version "0.1.0"
       description "Disallows building file paths from request data"
       extra_sinks [] of String, as: Array(String)
+      extra_sources [] of String, as: Array(String)
       sanitizers [] of String, as: Array(String)
     end
 
@@ -84,8 +89,6 @@ module Ameba::Rule::Security
         !owner.nil? && FORM_DATA_PARSE.matches?(owner)
       end
     end
-
-    SOURCES = [Flow::RequestSource.new, UploadFilename.new] of Flow::TaintSource
 
     @[YAML::Field(ignore: true)]
     @extra_sink_patterns : Flow::CallPatternSet?
@@ -162,7 +165,7 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= PathChecks.tracer(SOURCES, sanitizers)
+      @tracer ||= PathChecks.tracer([request_source, UploadFilename.new] of Flow::TaintSource, sanitizers)
     end
 
     private def extra_sink_patterns : Flow::CallPatternSet
