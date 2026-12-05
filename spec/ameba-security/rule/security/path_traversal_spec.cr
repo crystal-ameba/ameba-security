@@ -1,0 +1,487 @@
+require "../../../spec_helper"
+
+module Ameba::Rule::Security
+  describe PathTraversal do
+    msg = PathTraversal::MSG
+    medium_msg = PathTraversal::MEDIUM_MSG
+    check_msg = PathTraversal::CHECK_MSG
+    medium_subject = PathTraversal.from_yaml("MinConfidence: Medium")
+    subject = PathTraversal.new
+    medium = PathTraversal.from_yaml("MinConfidence: Medium")
+    extra = PathTraversal.from_yaml("ExtraSinks: [Storage.remove]")
+    configured = PathTraversal.from_yaml("Sanitizers: [Paths.clean]")
+    bare = PathTraversal.from_yaml("Sanitizers: [clean]")
+
+    describe "request data reaching a sink" do
+      it "flags a joined request value" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = File.read(File.join("public", env.params.url["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a request value held in a local" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          name = env.params.url["name"]
+          path = File.join("public", name)
+          x = File.delete(path)
+            # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a value split from the request path" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          parts = env.request.path.split('/').select { |part| !part.empty? }
+          path = File.join(parts)
+          x = File.read(path)
+            # ^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the path operator" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = File.read(Path["public"] / env.params.query["name"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags an interpolated path" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = File.write("uploads/#{params["name"]}", data)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a concatenated path" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = File.read("public/" + params["name"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a direct request value" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = File.open(env.params.query["file"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a block parameter derived from the request" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          env.params.query["names"].split(",").each do |name|
+            File.delete("tmp/#{name}")
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "sinks" do
+      it "flags a directory call" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = Dir.glob(File.join("data", params["pattern"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a file utils call" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = FileUtils.rm_rf("data/#{params["id"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the second path of a rename" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = File.rename("data/a", "data/#{params["id"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a copy source and destination" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = FileUtils.cp(params["from"], "data/b")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags send_file" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = send_file env, File.join("public", params["name"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the only argument of send_file" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = send_file File.join("public", params["name"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "ignores the data and type arguments of send_file" do
+        expect_no_issues subject, <<-CRYSTAL
+          send_file env, bytes, MIME.from_filename(params["name"])
+          CRYSTAL
+      end
+
+      it "ignores the contents argument of a write" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.write("data/log", params["body"])
+          CRYSTAL
+      end
+
+      it "ignores a call with another receiver" do
+        expect_no_issues subject, <<-CRYSTAL
+          cache.delete(params["name"])
+          CRYSTAL
+      end
+
+      it "ignores a request value that is not a path" do
+        expect_no_issues subject, <<-CRYSTAL
+          puts params["name"]
+          CRYSTAL
+      end
+
+      it "flags a configured extra sink" do
+        expect_issue extra, <<-CRYSTAL, msg: msg
+          x = Storage.remove(params["name"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
+
+    describe "existence and metadata checks" do
+      it "reports an existence check with medium confidence" do
+        expect_issue medium_subject, <<-CRYSTAL, check_msg: check_msg
+          x = File.exists?(File.join("public", params["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{check_msg}
+          CRYSTAL
+      end
+
+      it "reports a metadata call with medium confidence" do
+        expect_issue medium_subject, <<-CRYSTAL, check_msg: check_msg
+          x = File.size(File.join("public", params["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{check_msg}
+          CRYSTAL
+      end
+
+      it "does not show a check by default" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = File.exists?(File.join("public", params["name"]))
+          CRYSTAL
+      end
+
+      it "keeps a read at high confidence" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = File.read(File.join("public", params["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "keeps send_file at high confidence" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = send_file env, File.join("public", params["name"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports each sink at its own level" do
+        expect_issue medium_subject, <<-CRYSTAL, msg: msg, check_msg: check_msg
+          def show(env)
+            path = File.join("public", env.params.url["name"])
+            x = File.exists?(path)
+              # ^^^^^^^^^^^^^^^^^^ error: %{check_msg}
+            File.read(path)
+          # ^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "uploaded file names" do
+      it "flags a multipart part file name" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          HTTP::FormData.parse(env.request) do |part|
+            File.write("uploads/#{part.filename}", part.body.gets_to_end)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags the file name of an upload from the request" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          upload = env.params.files["image"]
+          x = File.copy(upload.tempfile.path, File.join("uploads", upload.filename.to_s))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "ignores a file name on another value" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          file = Dir.new("data")
+          File.read("data/#{file.filename}")
+          CRYSTAL
+      end
+    end
+
+    describe "containment" do
+      it "allows a base name" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.read(File.join("public", File.basename(params["name"])))
+          CRYSTAL
+      end
+
+      it "allows a base name of an upload" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          HTTP::FormData.parse(env.request) do |part|
+            File.write("uploads/#{File.basename(part.filename.to_s)}", part.body.gets_to_end)
+          end
+          CRYSTAL
+      end
+
+      it "allows an extension only" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          File.write("uploads/file#{File.extname(params["name"])}", data)
+          CRYSTAL
+      end
+
+      it "allows a path method base name" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.read(File.join("public", Path[params["name"]].basename))
+          CRYSTAL
+      end
+
+      it "allows a sanitising helper" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.read(File.join("public", sanitize_filename(params["name"])))
+          CRYSTAL
+      end
+
+      it "allows a configured sanitiser" do
+        expect_no_issues configured, <<-CRYSTAL
+          File.read(File.join("public", Paths.clean(params["name"])))
+          CRYSTAL
+      end
+
+      it "allows a bare sanitiser name on a call with a receiver" do
+        expect_no_issues bare, <<-CRYSTAL
+          File.read(File.join("public", params["name"].clean))
+          CRYSTAL
+      end
+
+      it "allows a number" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          File.read("public/#{params["id"].to_i}.json")
+          CRYSTAL
+      end
+
+      it "allows a parsed UUID" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          File.read("public/#{UUID.parse(params["id"])}.json")
+          CRYSTAL
+      end
+
+      it "allows an expanded path checked against the root" do
+        expect_no_issues subject, <<-CRYSTAL
+          def serve(env)
+            path = File.expand_path(env.params.url["name"], "public")
+            raise "bad path" unless path.starts_with?("public/")
+            File.read(path)
+          end
+          CRYSTAL
+      end
+
+      it "allows a relative_to check" do
+        expect_no_issues subject, <<-CRYSTAL
+          def serve(env)
+            path = Path[env.params.url["name"]].expand("public")
+            return unless path.relative_to?("public")
+            File.read(path)
+          end
+          CRYSTAL
+      end
+
+      it "allows an expansion against the root folder" do
+        expect_no_issues subject, <<-CRYSTAL
+          def serve(env)
+            path = File.expand_path(env.request.path, "/")
+            File.read(File.join("public", path))
+          end
+          CRYSTAL
+      end
+
+      it "allows a path method expansion against the root folder" do
+        expect_no_issues subject, <<-CRYSTAL
+          def serve(env)
+            path = Path.posix(env.request.path).expand("/")
+            File.read(Path["public"].join(path).to_s)
+          end
+          CRYSTAL
+      end
+
+      it "allows a guard on parent segments" do
+        expect_no_issues subject, <<-CRYSTAL
+          def serve(env)
+            name = env.params.url["name"]
+            raise "bad name" if name.includes?("..")
+            File.read(File.join("public", name))
+          end
+          CRYSTAL
+      end
+
+      it "does not accept an expand without a check" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def serve(env)
+            path = File.expand_path(env.params.url["name"], "public")
+            File.read(path)
+          # ^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "allows constant paths" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.read(File.join("public", "index.html"))
+          CRYSTAL
+      end
+
+      it "allows paths from other data" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.read(File.join("public", name))
+          CRYSTAL
+      end
+    end
+
+    describe "medium confidence" do
+      it "is not shown by default" do
+        expect_no_issues subject, <<-CRYSTAL
+          def location(env)
+            File.join("public", env.params.url["name"])
+          end
+          CRYSTAL
+      end
+
+      it "flags a path builder without a sink" do
+        expect_issue medium, <<-CRYSTAL, medium_msg: medium_msg
+          def location(env)
+            File.join("public", env.params.url["name"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{medium_msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags the path operator" do
+        expect_issue medium, <<-CRYSTAL, medium_msg: medium_msg
+          def location(env)
+            Path["public"] / env.params.url["name"]
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{medium_msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores interpolated and concatenated strings" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          def location(env)
+            redirect = "/files/#{env.params.url["name"]}"
+            redirect + "/" + env.params.url["name"]
+          end
+          CRYSTAL
+      end
+
+      it "flags an upload file name in a path" do
+        expect_issue medium, <<-CRYSTAL, medium_msg: medium_msg
+          def location(env)
+            upload = env.params.files["file"]
+            File.join("uploads", upload.filename.to_s)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{medium_msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports only the outer builder" do
+        expect_issue medium, <<-CRYSTAL, medium_msg: medium_msg
+          def location(env)
+            File.join("public", File.join("a", env.params.url["name"]))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{medium_msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores an interpolation without a separator" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          def label(env)
+            "name #{env.params.url["name"]}"
+          end
+          CRYSTAL
+      end
+
+      it "ignores a builder when the method has a sink" do
+        expect_no_issues medium, <<-CRYSTAL
+          def serve(env)
+            other = File.join("public", env.params.url["name"])
+            File.read("public/index.html")
+            other
+          end
+          CRYSTAL
+      end
+
+      it "ignores a builder with a base name" do
+        expect_no_issues medium, <<-CRYSTAL
+          def location(env)
+            File.join("public", File.basename(env.params.url["name"]))
+          end
+          CRYSTAL
+      end
+
+      it "ignores a contained builder" do
+        expect_no_issues medium, <<-CRYSTAL
+          def location(env)
+            path = File.join("public", env.params.url["name"])
+            File.expand_path(path).starts_with?("public/")
+            path
+          end
+          CRYSTAL
+      end
+
+      it "ignores division" do
+        expect_no_issues medium, <<-CRYSTAL
+          def ratio(env)
+            env.params.url["total"] / 2
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "scope" do
+      it "skips spec files" do
+        expect_no_issues subject, <<-CRYSTAL, path: "src/files_spec.cr"
+          File.read(params["name"])
+          CRYSTAL
+      end
+
+      it "skips macro code" do
+        expect_no_issues subject, <<-CRYSTAL
+          {% for name in names %}
+            File.read(params["name"])
+          {% end %}
+          CRYSTAL
+      end
+
+      it "checks containment per route block" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          get "/a" do |env|
+            path = File.expand_path(env.params.url["name"], "public")
+            raise "bad" unless path.starts_with?("public/")
+            File.read(path)
+          end
+
+          get "/b" do |env|
+            File.read(File.join("public", env.params.url["name"]))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+  end
+end

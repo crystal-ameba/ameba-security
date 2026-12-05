@@ -1,0 +1,133 @@
+module Ameba::Security::Flow
+  class Tracer
+    MAX_DEPTH = 32
+
+    NEUTRAL_METHODS = %w[
+      to_i to_i8 to_i16 to_i32 to_i64 to_i128 to_u to_u8 to_u16 to_u32 to_u64 to_u128
+      to_i? to_i8? to_i16? to_i32? to_i64? to_i128? to_u? to_u8? to_u16? to_u32? to_u64? to_u128?
+      to_f to_f32 to_f64 to_f? to_f32? to_f64?
+      size bytesize count
+      empty? nil? blank? present? includes? starts_with? ends_with? matches? in? has_key?
+      == != < > <= >= <=> === =~ !~
+      hexdigest hexstring hash
+    ]
+
+    ARGUMENT_METHODS = %w[+ % join [] fetch format sprintf]
+
+    private record State, visited : Set(Binding), depth : Int32 do
+      def deeper : State
+        State.new(visited, depth + 1)
+      end
+
+      def exhausted? : Bool
+        depth > MAX_DEPTH
+      end
+    end
+
+    def initialize(
+      @sources : Array(TaintSource),
+      @sanitizers : CallPatternSet = CallPatternSet.new,
+      @neutral_methods : Array(String) = NEUTRAL_METHODS,
+      @argument_methods : Array(String) = ARGUMENT_METHODS,
+    )
+    end
+
+    def origin(node : Crystal::ASTNode, frame : Frame) : Crystal::ASTNode?
+      trace(node, frame, State.new(Set(Binding).new, 0))
+    end
+
+    private def trace(node : Crystal::ASTNode, frame : Frame, state : State) : Crystal::ASTNode?
+      return if state.exhausted? || @sanitizers.matches?(node) || neutral?(node)
+      return node if @sources.any?(&.matches?(node, frame))
+
+      state = state.deeper
+      return trace_variable(node, frame, state) if node.is_a?(Crystal::Var)
+
+      first_origin(children(node), frame, state)
+    end
+
+    private def trace_variable(var : Crystal::Var, frame : Frame, state : State) : Crystal::ASTNode?
+      binding = frame.lookup(var.name)
+      return unless binding && state.visited.add?(binding)
+
+      case binding.kind
+      in .local?
+        binding.assignments.each do |assignment|
+          origin = trace(assignment.value, assignment.frame, state)
+          return origin if origin
+        end
+      in .block_parameter?
+        binding.owner.try { |owner| trace(owner, binding.frame.parent || binding.frame, state) }
+      in .parameter?
+      end
+    end
+
+    def self.neutral?(node : Crystal::ASTNode) : Bool
+      node.is_a?(Crystal::Call) && node.name.in?(NEUTRAL_METHODS)
+    end
+
+    private def neutral?(node : Crystal::ASTNode) : Bool
+      node.is_a?(Crystal::Call) && node.name.in?(@neutral_methods)
+    end
+
+    private def first_origin(nodes : Array(Crystal::ASTNode), frame : Frame, state : State) : Crystal::ASTNode?
+      nodes.each do |node|
+        origin = trace(node, frame, state)
+        return origin if origin
+      end
+    end
+
+    private def children(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
+      nodes = Array(Crystal::ASTNode).new
+      case node
+      when Crystal::Call                       then call_children(node, nodes)
+      when Crystal::StringInterpolation        then nodes.concat(node.expressions)
+      when Crystal::RegexLiteral               then nodes << node.value
+      when Crystal::Or, Crystal::And           then nodes << node.left << node.right
+      when Crystal::Cast, Crystal::NilableCast then nodes << node.obj
+      when Crystal::Splat                      then nodes << node.exp
+      else                                          branch_children(node, nodes)
+      end
+      nodes
+    end
+
+    private def branch_children(node : Crystal::ASTNode, nodes : Array(Crystal::ASTNode)) : Nil
+      case node
+      when Crystal::If, Crystal::Unless then nodes << node.then << node.else
+      when Crystal::Case                then case_children(node, nodes)
+      when Crystal::Expressions         then node.expressions.last?.try { |last| nodes << last }
+      when Crystal::ExceptionHandler    then handler_children(node, nodes)
+      else                                   literal_children(node, nodes)
+      end
+    end
+
+    private def literal_children(node : Crystal::ASTNode, nodes : Array(Crystal::ASTNode)) : Nil
+      case node
+      when Crystal::ArrayLiteral, Crystal::TupleLiteral then nodes.concat(node.elements)
+      when Crystal::HashLiteral                         then hash_children(node, nodes)
+      when Crystal::NamedTupleLiteral                   then node.entries.each { |entry| nodes << entry.value }
+      end
+    end
+
+    private def handler_children(node : Crystal::ExceptionHandler, nodes : Array(Crystal::ASTNode)) : Nil
+      nodes << node.body
+      node.rescues.try &.each { |rescue_node| nodes << rescue_node.body }
+      node.else.try { |branch| nodes << branch }
+    end
+
+    private def call_children(call : Crystal::Call, nodes : Array(Crystal::ASTNode)) : Nil
+      obj = call.obj
+      nodes << obj if obj
+      nodes.concat(call.args) if obj.is_a?(Crystal::Path) || call.name.in?(@argument_methods)
+    end
+
+    private def case_children(node : Crystal::Case, nodes : Array(Crystal::ASTNode)) : Nil
+      node.whens.each { |branch| nodes << branch.body }
+      node.else.try { |branch| nodes << branch }
+    end
+
+    private def hash_children(node : Crystal::HashLiteral, nodes : Array(Crystal::ASTNode)) : Nil
+      node.entries.each { |entry| nodes << entry.key << entry.value }
+    end
+  end
+end

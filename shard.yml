@@ -1,0 +1,19 @@
+name: ameba-security
+version: 0.1.0
+description: Security rules for Ameba
+
+authors:
+  - Vitalii Elenhaupt <velenhaupt@gmail.com>
+
+targets:
+  ameba:
+    main: bin/ameba.cr
+
+dependencies:
+  ameba:
+    github: crystal-ameba/ameba
+    version: ~> 1.7.0
+
+crystal: ~> 1.19
+
+license: MIT

@@ -1,0 +1,94 @@
+module Ameba::Security::Flow
+  record Assignment, value : Crystal::ASTNode, frame : Frame
+
+  class Binding
+    enum Kind
+      Local
+      Parameter
+      BlockParameter
+    end
+
+    getter name : String
+    getter kind : Kind
+    getter frame : Frame
+    getter owner : Crystal::Call?
+    getter assignments = Array(Assignment).new
+
+    def initialize(@name, @kind, @frame, @owner = nil)
+    end
+
+    def values : Array(Crystal::ASTNode)
+      assignments.map(&.value)
+    end
+  end
+
+  class Frame
+    getter node : Crystal::ASTNode
+    getter parent : Frame?
+    getter helpers : HelperIndex
+    getter bindings = Hash(String, Binding).new
+    getter enclosing = Array(Crystal::ASTNode).new
+    @call_names : Set(String)?
+
+    def initialize(@node, @parent = nil, helpers : HelperIndex? = nil)
+      @helpers = helpers || parent.try(&.helpers) || HelperIndex.empty
+    end
+
+    def child(node : Crystal::ASTNode) : Frame
+      Frame.new(node, self)
+    end
+
+    def ancestors : Array(Crystal::ASTNode)
+      (parent.try(&.ancestors) || Array(Crystal::ASTNode).new) + enclosing
+    end
+
+    def calls?(name : String) : Bool
+      call_names.includes?(name)
+    end
+
+    def call_names : Set(String)
+      @call_names ||= CallNameCollector.new(node).names
+    end
+
+    def root? : Bool
+      parent.nil?
+    end
+
+    def root : Frame
+      parent.try(&.root) || self
+    end
+
+    def lookup(name : String) : Binding?
+      bindings[name]? || parent.try(&.lookup(name))
+    end
+
+    def declare(name : String, kind : Binding::Kind = :local, owner : Crystal::Call? = nil) : Binding
+      bindings[name] ||= Binding.new(name, kind, self, owner)
+    end
+
+    def assign(name : String, value : Crystal::ASTNode) : Binding
+      binding = lookup(name) || declare(name)
+      binding.assignments << Assignment.new(value, self)
+      binding
+    end
+  end
+end
+
+module Ameba::Security::Flow
+  private class CallNameCollector < Crystal::Visitor
+    getter names = Set(String).new
+
+    def initialize(node : Crystal::ASTNode)
+      node.accept(self)
+    end
+
+    def visit(node : Crystal::Call)
+      names << node.name
+      true
+    end
+
+    def visit(node : Crystal::ASTNode)
+      true
+    end
+  end
+end

@@ -1,0 +1,134 @@
+require "../../../spec_helper"
+
+module Ameba::Rule::Security
+  class BaseSpecRule < Base
+    properties do
+      since_version "0.1.0"
+      description "Reports calls named by confidence"
+    end
+
+    def test(source, node : Crystal::Call, frame : Flow::Frame)
+      confidence = {"low" => Confidence::Low, "medium" => Confidence::Medium, "high" => Confidence::High}[node.name]?
+      report(source, node, "Found #{node.name}", confidence) if confidence
+    end
+  end
+
+  describe BaseSpecRule do
+    subject = BaseSpecRule.new
+
+    it "is not registered when abstract" do
+      Ameba::Rule.rules.should_not contain(Base)
+      Ameba::Rule.rules.should contain(BaseSpecRule)
+    end
+
+    it "belongs to the Security group" do
+      subject.group.should eq "Security"
+      subject.name.should eq "Security/BaseSpecRule"
+    end
+
+    it "has the warning severity by default" do
+      subject.severity.should eq Ameba::Severity::Warning
+    end
+
+    it "reports only high confidence findings by default" do
+      subject.min_confidence.should eq Ameba::Security::Confidence::High
+      expect_issue subject, <<-CRYSTAL
+        x = low
+        x = medium
+        x = high
+          # ^^^^ error: Found high
+        CRYSTAL
+    end
+
+    it "reports medium and high findings with MinConfidence: Medium" do
+      rule = BaseSpecRule.from_yaml("MinConfidence: Medium")
+      expect_issue rule, <<-CRYSTAL
+        x = low
+        x = medium
+          # ^^^^^^ error: Found medium
+        x = high
+          # ^^^^ error: Found high
+        CRYSTAL
+    end
+
+    it "reports everything with MinConfidence: Low" do
+      rule = BaseSpecRule.from_yaml("MinConfidence: Low")
+      expect_issue rule, <<-CRYSTAL
+        x = low
+          # ^^^ error: Found low
+        x = medium
+          # ^^^^^^ error: Found medium
+        x = high
+          # ^^^^ error: Found high
+        CRYSTAL
+    end
+
+    it "skips spec files" do
+      expect_no_issues subject, "x = high", path: "src/thing_spec.cr"
+    end
+
+    {
+      "app_spec.cr",
+      "spec/support/helper.cr",
+      "test/fixtures/app.cr",
+      "tests/fixtures/app.cr",
+      "e2e/app.cr",
+      "example/server.cr",
+      "sample/client.cr",
+      "benchmark/parse.cr",
+      "examples/server.cr",
+      "samples/client.cr",
+      "bench/parse.cr",
+      "benchmarks/parse.cr",
+      "packages/api/spec/support/helper.cr",
+      File.join(Dir.current, "spec/support/helper.cr"),
+    }.each do |path|
+      it "skips #{path}" do
+        expect_no_issues subject, "x = high", path: path
+      end
+    end
+
+    {
+      "src/app.cr",
+      "src/spec/dsl.cr",
+      "src/examples/demo.cr",
+      "src/testing/helper.cr",
+      "specs/helper.cr",
+      File.join(Dir.current, "src/app.cr"),
+      File.join(Dir.current, "..", "other", "src", "app.cr"),
+    }.each do |path|
+      it "inspects #{path}" do
+        expect_issue subject, <<-CRYSTAL, path: path
+          x = high
+            # ^^^^ error: Found high
+          CRYSTAL
+      end
+    end
+
+    it "inspects other files" do
+      expect_issue subject, <<-CRYSTAL, path: "src/thing.cr"
+        x = high
+          # ^^^^ error: Found high
+        CRYSTAL
+    end
+
+    it "does not descend into macro code" do
+      expect_no_issues subject, <<-CRYSTAL
+        a = {{ high }}
+        macro m
+          x = high
+        end
+        {% if flag? %}
+          x = high
+        {% end %}
+        CRYSTAL
+    end
+
+    it "reports a node once" do
+      source = Ameba::Source.new("x = high", normalize: false)
+      subject.catch(source)
+      subject.catch(source)
+      source.issues.size.should eq 1
+    end
+  end
+end

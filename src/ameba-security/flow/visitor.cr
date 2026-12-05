@@ -1,0 +1,176 @@
+module Ameba::Security::Flow
+  module Listener
+    def on_node(node : Crystal::ASTNode, frame : Frame) : Nil
+    end
+  end
+
+  class Visitor < Crystal::Visitor
+    NODES = {
+      Call,
+      StringInterpolation,
+      Or,
+      And,
+      Assign,
+      OpAssign,
+      Def,
+      If,
+      Unless,
+      Case,
+    }
+
+    MACRO_NODES = {
+      Crystal::Macro,
+      Crystal::MacroExpression,
+      Crystal::MacroIf,
+      Crystal::MacroFor,
+    }
+
+    alias Callback = Crystal::ASTNode, Frame ->
+
+    getter frame : Frame
+
+    def self.walk(ast : Crystal::ASTNode, listener : Listener, helpers : HelperIndex? = nil) : Nil
+      new(ast, helpers) { |node, frame| listener.on_node(node, frame) }
+    end
+
+    def initialize(@ast : Crystal::ASTNode, helpers : HelperIndex? = nil, &@callback : Callback)
+      @frame = Frame.new(@ast, helpers: helpers)
+      @ast.accept(self)
+    end
+
+    def visit(node : Crystal::ASTNode) : Bool
+      descend(node)
+    end
+
+    def end_visit(node : Crystal::ASTNode) : Nil
+      @frame.enclosing.pop?
+    end
+
+    {% for name in NODES %}
+      def visit(node : Crystal::{{ name }}) : Bool
+        @callback.call(node, @frame)
+        descend(node)
+      end
+    {% end %}
+
+    private def descend(node : Crystal::ASTNode) : Bool
+      @frame.enclosing << node
+      return false if MACRO_NODES.any? { |type| type === node }
+
+      enter(node)
+    end
+
+    private def enter(node : Crystal::ASTNode) : Bool
+      true
+    end
+
+    private def enter(node : Crystal::Call) : Bool
+      node.obj.try(&.accept(self))
+      node.args.each(&.accept(self))
+      node.named_args.try(&.each(&.accept(self)))
+      node.block_arg.try(&.accept(self))
+      node.block.try { |block| visit_block(block, node) }
+      false
+    end
+
+    private def enter(node : Crystal::Def) : Bool
+      within(Frame.new(node, helpers: @frame.helpers)) do
+        declare_parameters(node.args, Binding::Kind::Parameter)
+        declare_parameters([node.block_arg].compact, Binding::Kind::Parameter)
+        node.body.accept(self)
+      end
+      false
+    end
+
+    private def enter(node : Crystal::ProcLiteral) : Bool
+      within(@frame.child(node)) do
+        declare_parameters(node.def.args, Binding::Kind::BlockParameter)
+        node.def.body.accept(self)
+      end
+      false
+    end
+
+    private def enter(node : Crystal::Assign) : Bool
+      node.value.accept(self)
+      record_assignment(node.target, node.value)
+      false
+    end
+
+    private def enter(node : Crystal::OpAssign) : Bool
+      node.value.accept(self)
+      record_assignment(node.target, node.value)
+      false
+    end
+
+    private def enter(node : Crystal::MultiAssign) : Bool
+      node.values.each(&.accept(self))
+      node.targets.each_with_index do |target, index|
+        values = node.values.size == node.targets.size ? [node.values[index]] : node.values
+        values.each { |value| record_assignment(target, value) }
+      end
+      false
+    end
+
+    private def enter(node : Crystal::TypeDeclaration) : Bool
+      node.value.try(&.accept(self))
+      return false unless var = node.var.as?(Crystal::Var)
+
+      @frame.declare(var.name)
+      node.value.try { |value| @frame.assign(var.name, value) }
+      false
+    end
+
+    private def enter(node : Crystal::Rescue) : Bool
+      node.name.try { |name| @frame.declare(name) }
+      true
+    end
+
+    private def visit_block(block : Crystal::Block, owner : Crystal::Call) : Nil
+      within(@frame.child(block)) do
+        block_parameter_names(block).each do |name|
+          @frame.declare(name, Binding::Kind::BlockParameter, owner)
+        end
+        block.body.accept(self)
+      end
+    end
+
+    private def block_parameter_names(block : Crystal::Block) : Array(String)
+      names = block.args.map(&.name)
+      block.unpacks.try &.each_value do |unpack|
+        unpack.accept(UnpackNames.new(names))
+      end
+      names.reject(&.starts_with?("__arg"))
+    end
+
+    private def declare_parameters(args : Array(Crystal::Arg), kind : Binding::Kind) : Nil
+      args.each do |arg|
+        @frame.declare(arg.name, kind) unless arg.name.empty?
+      end
+    end
+
+    private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
+      @frame.assign(target.name, value) if target.is_a?(Crystal::Var)
+    end
+
+    private def within(frame : Frame, &) : Nil
+      outer = @frame
+      @frame = frame
+      yield
+      @frame = outer
+    end
+
+    private class UnpackNames < Crystal::Visitor
+      def initialize(@names : Array(String))
+      end
+
+      def visit(node : Crystal::Var)
+        @names << node.name
+        false
+      end
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+    end
+  end
+end
