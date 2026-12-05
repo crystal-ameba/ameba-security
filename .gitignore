@@ -1,0 +1,5 @@
+/docs/
+/lib/
+/bin/**/*
+!/bin/ameba.cr
+/shard.lock
