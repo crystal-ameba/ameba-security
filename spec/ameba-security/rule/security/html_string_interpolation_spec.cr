@@ -98,41 +98,41 @@ module Ameba::Rule::Security
     describe "other values" do
       it "does not flag them by default" do
         expect_no_issues subject, <<-'CRYSTAL'
-          puts "<p>#{video.title}</p>"
+          puts "<p>#{photo.title}</p>"
           CRYSTAL
       end
 
       it "flags them with low confidence" do
         expect_issue low, <<-'CRYSTAL', msg: msg
-          io << "<p>#{video.title}</p>"
+          io << "<p>#{photo.title}</p>"
                     # ^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "flags a string that is only stored" do
         expect_issue low, <<-'CRYSTAL', msg: msg
-          html = "<p>#{video.title}</p>"
+          html = "<p>#{photo.title}</p>"
                      # ^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "flags a string passed as a named argument" do
         expect_issue low, <<-'CRYSTAL', msg: msg
-          render html: "<p>#{video.title}</p>"
+          render html: "<p>#{photo.title}</p>"
                            # ^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "flags the value of a block" do
         expect_issue low, <<-'CRYSTAL', msg: msg
-          rows = videos.map { |video| "<li>#{video.title}</li>" }
+          rows = photos.map { |photo| "<li>#{photo.title}</li>" }
                                            # ^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "does not report low confidence at medium" do
         expect_no_issues medium, <<-'CRYSTAL'
-          html = "<p>#{video.title}</p>"
+          html = "<p>#{photo.title}</p>"
           CRYSTAL
       end
 
@@ -174,14 +174,14 @@ module Ameba::Rule::Security
 
       it "flags concatenated markup" do
         expect_issue low, <<-CRYSTAL, msg: msg
-          x = "<li>" + video.title + "</li>"
+          x = "<li>" + photo.title + "</li>"
                      # ^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "reports a longer concatenation once" do
         expect_issue low, <<-CRYSTAL, msg: msg
-          x = "<li>" + video.title + "</li><li>" + video.author
+          x = "<li>" + photo.title + "</li><li>" + photo.author
                      # ^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
@@ -217,40 +217,40 @@ module Ameba::Rule::Security
       it "allows constants and numbers" do
         expect_no_issues low, <<-'CRYSTAL'
           LIMIT = 3
-          x = "<p class=\"a\">#{LIMIT} #{video.views.to_i} #{items.size} #{"b"}</p>"
+          x = "<p class=\"a\">#{LIMIT} #{photo.views.to_i} #{items.size} #{"b"}</p>"
           CRYSTAL
       end
 
       it "allows escaped values" do
         expect_no_issues low, <<-'CRYSTAL'
-          x = "<p>#{HTML.escape(video.title)}</p>"
+          x = "<p>#{HTML.escape(photo.title)}</p>"
           y = "<p>#{::HTML.escape(params["name"])}</p>"
           CRYSTAL
       end
 
       it "allows a local that holds an escaped value" do
         expect_no_issues low, <<-'CRYSTAL'
-          title = HTML.escape(video.title)
+          title = HTML.escape(photo.title)
           x = "<p>#{title}</p>"
           CRYSTAL
       end
 
       it "allows an escaped value converted to a string" do
         expect_no_issues low, <<-'CRYSTAL'
-          x = "<p>#{HTML.escape(video.title).to_s}</p>"
+          x = "<p>#{HTML.escape(photo.title).to_s}</p>"
           CRYSTAL
       end
 
       it "allows a local that holds a value escaped in each branch" do
         expect_no_issues low, <<-'CRYSTAL'
-          title = video.title ? HTML.escape(video.title) : "none"
+          title = photo.title ? HTML.escape(photo.title) : "none"
           x = "<p>#{title}</p>"
           CRYSTAL
       end
 
       it "flags a local that is escaped in one branch only" do
         expect_issue low, <<-'CRYSTAL', msg: msg
-          title = video.title ? HTML.escape(video.title) : video.author
+          title = photo.title ? HTML.escape(photo.title) : photo.author
           x = "<p>#{title}</p>"
                   # ^^^^^ error: %{msg}
           CRYSTAL
@@ -258,48 +258,48 @@ module Ameba::Rule::Security
 
       it "allows configured escape helpers" do
         expect_no_issues escaping, <<-'CRYSTAL'
-          x = "<p>#{clean(video.title)}</p>"
-          y = "<p>#{Safe.html(video.title)}</p>"
+          x = "<p>#{clean(photo.title)}</p>"
+          y = "<p>#{Safe.html(photo.title)}</p>"
           CRYSTAL
       end
 
       it "allows the built-in escape method name on any receiver" do
         expect_no_issues low, <<-'CRYSTAL'
-          x = "<p>#{Util.escape_html(video.title)}</p>"
-          y = "<p>#{escape_html(video.title)}</p>"
+          x = "<p>#{Util.escape_html(photo.title)}</p>"
+          y = "<p>#{escape_html(photo.title)}</p>"
           CRYSTAL
       end
 
       it "allows an escaped value after a string transformation" do
         expect_no_issues low, <<-'CRYSTAL'
-          title = HTML.escape(video.title).gsub("a", "b")
+          title = HTML.escape(photo.title).gsub("a", "b")
           x = "<p>#{title}</p>"
           CRYSTAL
       end
 
       it "allows the default helpers" do
         expect_no_issues low, <<-'CRYSTAL'
-          x = "<p>#{h(video.title)}</p>"
+          x = "<p>#{h(photo.title)}</p>"
           y = "<div>#{render("card")}</div>"
-          z = "<a href=\"#{video_url(video)}\">link</a>"
+          z = "<a href=\"#{photo_url(photo)}\">link</a>"
           CRYSTAL
       end
 
       it "allows safe helpers that are configured" do
         expect_no_issues safe_helpers, <<-'CRYSTAL'
-          x = "<div>#{markup(video)}</div>"
+          x = "<div>#{markup(photo)}</div>"
           CRYSTAL
       end
 
       it "allows numeric names" do
         expect_no_issues low, <<-'CRYSTAL'
-          x = "<li id=\"#{video.id}\" data-n=\"#{index}\"><a href=\"/c/#{channel_id}\">"
+          x = "<li id=\"#{photo.id}\" data-n=\"#{index}\"><a href=\"/c/#{profile_id}\">"
           CRYSTAL
       end
 
       it "allows predicates" do
         expect_no_issues low, <<-'CRYSTAL'
-          x = "<input checked=\"#{video.saved?}\">"
+          x = "<input checked=\"#{photo.saved?}\">"
           CRYSTAL
       end
 
@@ -316,13 +316,13 @@ module Ameba::Rule::Security
 
       it "allows a pass-through call with constant arguments" do
         expect_no_issues low, <<-'CRYSTAL'
-          x = "<p>#{escape_html(video.title).sub("a", "b")}</p>"
+          x = "<p>#{escape_html(photo.title).sub("a", "b")}</p>"
           CRYSTAL
       end
 
       it "flags a pass-through call with a dynamic argument" do
         expect_issue low, <<-'CRYSTAL', msg: msg
-          x = "<p>#{HTML.escape(video.title).sub("a", other)}</p>"
+          x = "<p>#{HTML.escape(photo.title).sub("a", other)}</p>"
                   # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
@@ -336,7 +336,7 @@ module Ameba::Rule::Security
 
       it "does not trust a helper that is not configured" do
         expect_issue low, <<-'CRYSTAL', msg: msg
-          x = "<p>#{clean(video.title)}</p>"
+          x = "<p>#{clean(photo.title)}</p>"
                   # ^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end

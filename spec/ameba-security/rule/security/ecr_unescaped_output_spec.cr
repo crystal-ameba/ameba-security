@@ -80,14 +80,14 @@ module Ameba::Rule::Security
     describe "contexts" do
       it "flags a stored text field in an attribute at high confidence" do
         expect_issue subject, <<-ECR, path: path, msg: msg
-          <meta content="<%= channel.description %>">
+          <meta content="<%= profile.description %>">
                            # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
       it "flags a value in a single quoted attribute" do
         expect_issue subject, <<-ECR, path: path, msg: msg
-          <a title='<%= video.title %>'>
+          <a title='<%= photo.title %>'>
                       # ^^^^^^^^^^^ error: %{msg}
           ECR
       end
@@ -121,7 +121,7 @@ module Ameba::Rule::Security
 
       it "reports a stored text field read by key" do
         expect_issue medium, <<-ECR, path: path, msg: msg
-          <h1><%= video["title"] %></h1>
+          <h1><%= photo["title"] %></h1>
                 # ^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
@@ -155,7 +155,7 @@ module Ameba::Rule::Security
 
       it "flags a value in a script block" do
         expect_issue subject, <<-ECR, path: path, msg: msg
-          <script>var title = '<%= video.title %>';</script>
+          <script>var title = '<%= photo.title %>';</script>
                                  # ^^^^^^^^^^^ error: %{msg}
           ECR
       end
@@ -250,7 +250,7 @@ module Ameba::Rule::Security
 
       it "allows a local assigned from an escape helper" do
         expect_no_issues low, <<-ECR, path: path
-          <% title = HTML.escape(video.title) %>
+          <% title = HTML.escape(photo.title) %>
           <title><%= title %></title>
           <h1 title="<%= title %>"><%= title.to_s %></h1>
           ECR
@@ -347,7 +347,7 @@ module Ameba::Rule::Security
 
       it "flags a fallback after a method that returns a value or nil" do
         expect_issue low, <<-ECR, path: path, msg: low_msg
-          <p><%= details.first? || "none" %></p>
+          <p><%= entries.first? || "none" %></p>
                # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end

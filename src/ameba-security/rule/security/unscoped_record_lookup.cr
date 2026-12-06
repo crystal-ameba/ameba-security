@@ -18,18 +18,18 @@ module Ameba::Rule::Security
   # For example, this is considered invalid:
   #
   # ```
-  # delete "/tokens/:token_id" do
-  #   token = TokenQuery.find(token_id)
-  #   token.delete
+  # delete "/drafts/:draft_id" do
+  #   draft = DraftQuery.find(draft_id)
+  #   draft.delete
   # end
   # ```
   #
   # And has to be written as the following:
   #
   # ```
-  # delete "/tokens/:token_id" do
-  #   token = TokenQuery.new.user_id(current_user.id).find(token_id)
-  #   token.delete
+  # delete "/drafts/:draft_id" do
+  #   draft = DraftQuery.new.user_id(current_user.id).find(draft_id)
+  #   draft.delete
   # end
   # ```
   #

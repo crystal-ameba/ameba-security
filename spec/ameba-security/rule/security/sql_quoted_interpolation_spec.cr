@@ -336,9 +336,9 @@ module Ameba::Rule::Security
 
       it "flags a list reassigned from itself" do
         expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
-          def find(actions : Array(String))
-            actions = actions.join(",") { |a| "'#{a}'" }
-            db.query("select id from t where action in (#{actions})")
+          def find(filters : Array(String))
+            filters = filters.join(",") { |f| "'#{f}'" }
+            db.query("select id from t where filter in (#{filters})")
                                                         # ^^^^^^^ error: %{list_msg}
           end
           CRYSTAL

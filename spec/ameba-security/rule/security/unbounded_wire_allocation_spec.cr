@@ -99,9 +99,9 @@ module Ameba::Rule::Security
       it "allows a size from a digest size" do
         expect_no_issues subject, <<-CRYSTAL
           def read_hash(io)
-            hash_size = Digest::SHA1.new.digest_size
-            hash = Bytes.new(hash_size)
-            io.read_fully(hash)
+            digest_size = Digest::SHA256.new.digest_size
+            digest = Bytes.new(digest_size)
+            io.read_fully(digest)
           end
           CRYSTAL
       end
@@ -233,10 +233,10 @@ module Ameba::Rule::Security
       it "allows a size derived from a stream limited by a wide read" do
         expect_no_issues medium, <<-CRYSTAL
           def parse(io)
-            size = io.read_bytes(Int32)
-            sized = IO::Sized.new(io, size - 4)
-            count = sized.read_bytes(Int16)
-            Array.new(count) { sized.read_bytes(Int16) }
+            length = io.read_bytes(Int32)
+            limited = IO::Sized.new(io, length - 4)
+            total = limited.read_bytes(Int16)
+            Array.new(total) { limited.read_bytes(Int16) }
           end
           CRYSTAL
       end

@@ -207,7 +207,7 @@ module Ameba::Rule::Security
       it "flags a secret name at low confidence" do
         expect_issue low, <<-CRYSTAL, msg: msg
           def check(token)
-            stored.webhook_secret == token
+            stored.session_secret == token
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
@@ -243,7 +243,7 @@ module Ameba::Rule::Security
       it "is hidden by default" do
         expect_no_issues subject, <<-CRYSTAL
           def check(value)
-            stored.webhook_secret == value
+            stored.session_secret == value
           end
           CRYSTAL
       end
@@ -251,7 +251,7 @@ module Ameba::Rule::Security
       it "is hidden at medium confidence" do
         expect_no_issues medium, <<-CRYSTAL
           def check(value)
-            stored.webhook_secret == value
+            stored.session_secret == value
           end
           CRYSTAL
       end

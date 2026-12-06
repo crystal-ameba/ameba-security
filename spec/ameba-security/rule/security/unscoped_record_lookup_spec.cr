@@ -14,10 +14,10 @@ module Ameba::Rule::Security
     describe "default level" do
       it "reports nothing" do
         expect_no_issues subject, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = TokenQuery.find(token_id)
-              token.delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = DraftQuery.find(draft_id)
+              draft.delete
             end
           end
           CRYSTAL
@@ -27,11 +27,11 @@ module Ameba::Rule::Security
     describe "a route that changes data" do
       it "flags a lookup by a path parameter" do
         expect_issue medium, <<-CRYSTAL, msg: medium_msg
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = TokenQuery.find(token_id)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = DraftQuery.find(draft_id)
                     # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-              token.delete
+              draft.delete
             end
           end
           CRYSTAL
@@ -63,9 +63,9 @@ module Ameba::Rule::Security
 
       it "flags a lookup that is not assigned" do
         expect_issue medium, <<-CRYSTAL, msg: medium_msg
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              TokenQuery.find(token_id).delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              DraftQuery.find(draft_id).delete
             # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             end
           end
@@ -94,12 +94,12 @@ module Ameba::Rule::Security
 
       it "flags a lookup in a method with a route annotation" do
         expect_issue medium, <<-CRYSTAL, msg: medium_msg
-          class Tokens
-            @[Route::DELETE("/tokens/:id")]
+          class Drafts
+            @[Route::DELETE("/drafts/:id")]
             def remove(id : String)
-              token = Token.find(id)
+              draft = Draft.find(id)
                     # ^^^^^^^^^^^^^^ error: %{msg}
-              token.delete
+              draft.delete
             end
           end
           CRYSTAL
@@ -107,10 +107,10 @@ module Ameba::Rule::Security
 
       it "compares the annotation name without regard to case" do
         expect_issue medium, <<-CRYSTAL, msg: medium_msg
-          class Tokens
-            @[Web::Delete("/tokens/:id")]
+          class Drafts
+            @[Web::Delete("/drafts/:id")]
             def remove(id : String)
-              token = Token.find(id)
+              draft = Draft.find(id)
                     # ^^^^^^^^^^^^^^ error: %{msg}
             end
           end
@@ -121,19 +121,19 @@ module Ameba::Rule::Security
     describe "other lookups" do
       it "flags a read-only route at low only" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
-          class Tokens::Show < BrowserAction
-            get "/tokens/:token_id" do
-              token = TokenQuery.find(token_id)
+          class Drafts::Show < BrowserAction
+            get "/drafts/:draft_id" do
+              draft = DraftQuery.find(draft_id)
                     # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-              render token
+              render draft
             end
           end
           CRYSTAL
         expect_no_issues medium, <<-CRYSTAL
-          class Tokens::Show < BrowserAction
-            get "/tokens/:token_id" do
-              token = TokenQuery.find(token_id)
-              render token
+          class Drafts::Show < BrowserAction
+            get "/drafts/:draft_id" do
+              draft = DraftQuery.find(draft_id)
+              render draft
             end
           end
           CRYSTAL
@@ -141,13 +141,13 @@ module Ameba::Rule::Security
 
       it "flags a lookup in a helper method at low" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              load_token.delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              load_draft.delete
             end
 
-            private def load_token
-              TokenQuery.find(token_id)
+            private def load_draft
+              DraftQuery.find(draft_id)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             end
           end
@@ -169,10 +169,10 @@ module Ameba::Rule::Security
 
       it "flags a lookup in a method with a read-only annotation at low" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
-          class Tokens
-            @[Route::GET("/tokens/:id")]
+          class Drafts
+            @[Route::GET("/drafts/:id")]
             def show(id : String)
-              Token.find(id)
+              Draft.find(id)
             # ^^^^^^^^^^^^^^ error: %{msg}
             end
           end
@@ -190,12 +190,12 @@ module Ameba::Rule::Security
 
       it "flags a record that is passed to a policy at low" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
-          class Domains::Delete < BrowserAction
-            delete "/domains/:domain_id" do
-              domain = DomainQuery.new.preload_user.find(domain_id)
+          class Folders::Delete < BrowserAction
+            delete "/folders/:folder_id" do
+              folder = FolderQuery.new.preload_user.find(folder_id)
                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-              DomainPolicy.delete?(domain, current_user)
-              domain.delete
+              FolderPolicy.delete?(folder, current_user)
+              folder.delete
             end
           end
           CRYSTAL
@@ -203,9 +203,9 @@ module Ameba::Rule::Security
 
       it "flags a lookup that is passed to a policy directly at low" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
-          class Domains::Delete < BrowserAction
-            delete "/domains/:domain_id" do
-              authorize!(Domain.find(domain_id))
+          class Folders::Delete < BrowserAction
+            delete "/folders/:folder_id" do
+              authorize!(Folder.find(folder_id))
                        # ^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             end
           end
@@ -214,11 +214,11 @@ module Ameba::Rule::Security
 
       it "flags a record that is passed to a method that authorizes it at low" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
-          class Domains::Delete < BrowserAction
-            delete "/domains/:domain_id" do
-              domain = Domain.find(domain_id)
+          class Folders::Delete < BrowserAction
+            delete "/folders/:folder_id" do
+              folder = Folder.find(folder_id)
                      # ^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-              authorize_domain(domain)
+              authorize_folder(folder)
             end
           end
           CRYSTAL
@@ -313,10 +313,10 @@ module Ameba::Rule::Security
     describe "exclusions" do
       it "ignores a chain scoped by a call with an argument" do
         expect_no_issues low, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = TokenQuery.new.user_id(current_user.id).find(token_id)
-              token.delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = DraftQuery.new.user_id(current_user.id).find(draft_id)
+              draft.delete
             end
           end
           CRYSTAL
@@ -324,10 +324,10 @@ module Ameba::Rule::Security
 
       it "ignores a chain scoped by a call with a block" do
         expect_no_issues low, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = TokenQuery.new.where { |q| q.user_id(current_user.id) }.find(token_id)
-              token.delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = DraftQuery.new.where { |q| q.user_id(current_user.id) }.find(draft_id)
+              draft.delete
             end
           end
           CRYSTAL
@@ -335,10 +335,10 @@ module Ameba::Rule::Security
 
       it "ignores a chain scoped by a named argument" do
         expect_no_issues low, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = TokenQuery.new.owned(by: current_user).find(token_id)
-              token.delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = DraftQuery.new.owned(by: current_user).find(draft_id)
+              draft.delete
             end
           end
           CRYSTAL
@@ -346,10 +346,10 @@ module Ameba::Rule::Security
 
       it "ignores a chain that starts at a value" do
         expect_no_issues low, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = current_user.tokens.find(token_id)
-              token.delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = current_user.drafts.find(draft_id)
+              draft.delete
             end
           end
           CRYSTAL
@@ -357,9 +357,9 @@ module Ameba::Rule::Security
 
       it "ignores a lookup without receiver" do
         expect_no_issues low, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              find(token_id)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              find(draft_id)
             end
           end
           CRYSTAL
@@ -367,10 +367,10 @@ module Ameba::Rule::Security
 
       it "ignores an id that does not come from the request" do
         expect_no_issues low, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens" do
-              token = TokenQuery.find(current_user.token_id)
-              token.delete
+          class Drafts::Delete < BrowserAction
+            delete "/drafts" do
+              draft = DraftQuery.find(current_user.draft_id)
+              draft.delete
             end
           end
           CRYSTAL
@@ -378,19 +378,19 @@ module Ameba::Rule::Security
 
       it "ignores a lookup method that is not configured" do
         expect_no_issues low, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              TokenQuery.find_by(token_id)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              DraftQuery.find_by(draft_id)
             end
           end
           CRYSTAL
       end
 
       it "ignores a lookup in a spec file" do
-        expect_no_issues medium, <<-CRYSTAL, path: "src/tokens_spec.cr"
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              TokenQuery.find(token_id)
+        expect_no_issues medium, <<-CRYSTAL, path: "src/drafts_spec.cr"
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              DraftQuery.find(draft_id)
             end
           end
           CRYSTAL
@@ -399,8 +399,8 @@ module Ameba::Rule::Security
       it "ignores a lookup in a macro" do
         expect_no_issues low, <<-CRYSTAL
           macro lookup
-            delete "/tokens/:token_id" do
-              TokenQuery.find(token_id)
+            delete "/drafts/:draft_id" do
+              DraftQuery.find(draft_id)
             end
           end
           CRYSTAL
@@ -410,17 +410,17 @@ module Ameba::Rule::Security
     describe "properties" do
       it "uses configured lookup methods" do
         expect_issue other_methods, <<-CRYSTAL, msg: medium_msg
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              TokenQuery.find_by(token_id)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              DraftQuery.find_by(draft_id)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             end
           end
           CRYSTAL
         expect_no_issues other_methods, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              TokenQuery.find(token_id)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              DraftQuery.find(draft_id)
             end
           end
           CRYSTAL
@@ -428,19 +428,19 @@ module Ameba::Rule::Security
 
       it "uses configured authorization names" do
         expect_issue other_names, <<-CRYSTAL, msg: medium_msg
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = TokenQuery.find(token_id)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = DraftQuery.find(draft_id)
                     # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-              Policy.allowed?(token)
+              Policy.allowed?(draft)
             end
           end
           CRYSTAL
         expect_no_issues other_names, <<-CRYSTAL
-          class Tokens::Delete < BrowserAction
-            delete "/tokens/:token_id" do
-              token = TokenQuery.find(token_id)
-              guard_token(token)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts/:draft_id" do
+              draft = DraftQuery.find(draft_id)
+              guard_draft(draft)
             end
           end
           CRYSTAL
@@ -448,9 +448,9 @@ module Ameba::Rule::Security
 
       it "uses configured extra sources" do
         expect_issue extra_sources, <<-CRYSTAL, msg: medium_msg
-          class Tokens::Delete < BrowserAction
-            delete "/tokens" do
-              TokenQuery.find(current_params)
+          class Drafts::Delete < BrowserAction
+            delete "/drafts" do
+              DraftQuery.find(current_params)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             end
           end
