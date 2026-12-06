@@ -224,14 +224,16 @@ module Ameba::Rule::Security
         mapping_source(join.obj, frame)
       end
 
-      private def mapping_source(node : Crystal::ASTNode?, frame : Flow::Frame) : Crystal::ASTNode?
+      private def mapping_source(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Crystal::ASTNode?
         case node
         when Crystal::Call
           node.obj if node.name == MAP
         when Crystal::Var
-          assignments = frame.lookup(node.name).try(&.assignments) || return
-          assignments.each do |assignment|
-            source = mapping_source(assignment.value, assignment.frame)
+          binding = frame.lookup(node.name)
+          return unless binding && visited.add?(binding)
+
+          binding.assignments.each do |assignment|
+            source = mapping_source(assignment.value, assignment.frame, visited)
             return source if source
           end
         end
@@ -342,13 +344,15 @@ module Ameba::Rule::Security
         quoted_mapping?(join.obj, frame)
       end
 
-      private def quoted_mapping?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+      private def quoted_mapping?(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Bool
         case node
         when Crystal::Call
           node.name == MAP && !fixed_source?(node.obj) && quoted_block?(node.block, frame)
         when Crystal::Var
-          assignments = frame.lookup(node.name).try(&.assignments) || return false
-          assignments.any? { |assignment| quoted_mapping?(assignment.value, assignment.frame) }
+          binding = frame.lookup(node.name)
+          return false unless binding && visited.add?(binding)
+
+          binding.assignments.any? { |assignment| quoted_mapping?(assignment.value, assignment.frame, visited) }
         else
           false
         end
