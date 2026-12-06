@@ -18,7 +18,7 @@ module Ameba::Rule::Security
   #   process(request)
   # rescue ex
   #   response.print(ex.inspect_with_backtrace)
-  #   render_error(500, ex.message, backtrace: ex.backtrace)
+  #   error_report(500, ex.message, backtrace: ex.backtrace)
   # end
   # ```
   #

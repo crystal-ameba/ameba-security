@@ -49,7 +49,7 @@ module Ameba::Rule::Security
           def handle
             work
           rescue ex
-            render_error(500, "failed", backtrace: ex.backtrace)
+            error_report(500, "failed", backtrace: ex.backtrace)
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
@@ -176,7 +176,7 @@ module Ameba::Rule::Security
             if env.development?
               env.response.print(ex.backtrace.join("\n"))
             end
-            render_error(500, "failed", backtrace: ex.backtrace?) unless Api.production?
+            error_report(500, "failed", backtrace: ex.backtrace?) unless Api.production?
             halt env, 500, ex.inspect_with_backtrace if show_exceptions
             body = Kemal.config.env == "development" ? ex.backtrace : nil
             response.print(body.to_s) if Kemal.config.env == "development"
@@ -265,7 +265,7 @@ module Ameba::Rule::Security
           def handle(env)
             work
           rescue ex
-            render_error(500, ex.message, backtrace: ex.backtrace)
+            error_report(500, ex.message, backtrace: ex.backtrace)
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
