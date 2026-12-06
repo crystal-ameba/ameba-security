@@ -34,6 +34,8 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   Sanitizers: []
   # ```
+  #
+  # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
   class ArchiveEntryPath < Base
     properties do
       since_version "0.1.0"

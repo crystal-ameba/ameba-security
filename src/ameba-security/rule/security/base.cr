@@ -52,6 +52,12 @@ module Ameba::Rule::Security
       source.add_issue(self, node, message)
     end
 
+    protected def report(source : Source, position : {Int32, Int32}, message : String, confidence : Confidence) : Nil
+      return if confidence < min_confidence
+
+      source.add_issue(self, position, position, message)
+    end
+
     private def reported?(source : Source, node : Crystal::ASTNode) : Bool
       source.issues.any? { |issue| issue.rule == self && issue.location == node.location }
     end

@@ -50,23 +50,34 @@ bin/ameba --only Security/PathTraversal  # one rule
 | Rule | What it flags |
 |---|---|
 | `ArchiveEntryPath` | Files written under names taken from archive entries |
+| `BidiControlCharacter` | Bidirectional control characters in source text |
+| `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` |
+| `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin |
 | `EcrUnescapedOutput` | Unescaped values printed in HTML templates |
+| `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client |
 | `HtmlStringInterpolation` | Unescaped values put into HTML strings |
 | `HttpClientWithoutTimeouts` | HTTP clients that can wait forever |
 | `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off |
+| `LowBcryptCost` | A bcrypt cost that is too low for password hashing |
 | `OpenRedirect` | Redirects to a target that comes from request data |
 | `PathTraversal` | File paths built from request data |
+| `PredictableTempFile` | Files created at a guessable path in a shared temp folder |
 | `RegexInterpolation` | Regular expressions built from an unescaped value |
 | `SecretEnvFallback` | Literal fallbacks for secrets read from the environment |
+| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request |
 | `ShellCommandInterpolation` | Values interpolated into shell commands |
 | `SqlQuotedInterpolation` | Values quoted by hand inside SQL strings |
+| `StaticFileHandlerListing` | Static file handlers that list directory contents |
 | `TimingUnsafeComparison` | Secrets compared with `==` or `!=` |
 | `TlsVerificationDisabled` | TLS certificate verification turned off |
+| `UnanchoredHostRegex` | Host checks with a pattern that is not anchored |
 | `UnboundedRequestBodyRead` | Request body read without a size limit |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound |
+| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising |
+| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES |
 
-Every rule has a doc comment in `src/ameba-security/rule/security/` with an unsafe example, the safe replacement and its options.
+Every rule has a doc comment in `src/ameba-security/rule/security/` with an unsafe example, the safe replacement, its options and a CWE reference. `bin/ameba --describe Security/PathTraversal` prints it.
 
 ## Confidence levels
 
@@ -78,7 +89,7 @@ Each finding has a confidence level. Only high-confidence findings are shown by 
 | Medium | Likely risky, but it depends on context the rule cannot see |
 | Low | Worth a look during a review |
 
-Three rules report nothing by default: `HttpClientWithoutTimeouts`, `RegexInterpolation` and `UnboundedRequestBodyRead`. Lower their `MinConfidence` to use them.
+Seven rules are for audits and report nothing by default: `CookieWithoutSecurityFlags`, `HttpClientWithoutTimeouts`, `PredictableTempFile`, `RegexInterpolation`, `SecretFileDefaultPermissions`, `UnanchoredHostRegex` and `UnboundedRequestBodyRead`. Lower their `MinConfidence` to use them.
 
 ## Configuration
 
@@ -102,6 +113,12 @@ Options that hold call names accept a bare name or a class method. `escape` matc
 - Code inside macros.
 - Values that cross a method or file boundary. A rule follows a value inside one method.
 - `SqlQuotedInterpolation` skips migration folders. `SecretEnvFallback` skips files named after a development or test environment, such as `development.cr`.
+
+## Responsible use
+
+These rules are made for checking your own code, or code you have permission to review.
+
+If they point to a problem in someone else's project, report it privately to its maintainers, for example with GitHub private vulnerability reporting. Give them time to fix it before you say anything in public.
 
 ## Contributing
 

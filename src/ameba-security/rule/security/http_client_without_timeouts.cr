@@ -31,6 +31,8 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   # ```
+  #
+  # Reference: [CWE-1088](https://cwe.mitre.org/data/definitions/1088.html)
   class HttpClientWithoutTimeouts < Base
     properties do
       since_version "0.1.0"

@@ -34,6 +34,8 @@ module Ameba::Rule::Security
   #   SafeHelpers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
   #   ExtraSources: []
   # ```
+  #
+  # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class HtmlStringInterpolation < Base
     include HtmlSafety
 

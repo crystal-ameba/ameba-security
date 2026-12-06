@@ -1,0 +1,141 @@
+require "../../../spec_helper"
+
+module Ameba::Rule::Security
+  describe CookieWithoutSecurityFlags do
+    template = CookieWithoutSecurityFlags::MSG_SENSITIVE
+    other = CookieWithoutSecurityFlags::MSG_OTHER
+    subject = CookieWithoutSecurityFlags.new
+    medium = CookieWithoutSecurityFlags.from_yaml("MinConfidence: Medium")
+    low = CookieWithoutSecurityFlags.from_yaml("MinConfidence: Low")
+    custom = CookieWithoutSecurityFlags.from_yaml("{MinConfidence: Medium, SensitiveNames: [login]}")
+
+    both = "`secure` and `http_only`"
+
+    describe "default level" do
+      it "reports nothing" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = HTTP::Cookie.new("session_id", value)
+          y = HTTP::Cookie.new("theme", value)
+          CRYSTAL
+      end
+    end
+
+    describe "sensitive names at medium" do
+      it "flags a session cookie without any flag" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          x = HTTP::Cookie.new("session_id", value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+
+      it "names only the missing flag" do
+        expect_issue medium, <<-CRYSTAL, msg: template % "`http_only`"
+          x = HTTP::Cookie.new("auth_token", value, secure: true)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+
+      it "flags a literal false" do
+        expect_issue medium, <<-CRYSTAL, msg: template % "`secure`"
+          x = HTTP::Cookie.new("sid", value, secure: false, http_only: true)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+
+      it "matches names without regard to case" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          x = HTTP::Cookie.new("RememberMe", value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+
+      it "reads a named name argument" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          x = HTTP::Cookie.new(name: "jwt", value: value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+
+      it "reads the positional flags" do
+        expect_issue medium, <<-CRYSTAL, msg: template % "`http_only`"
+          x = HTTP::Cookie.new("session", value, "/", nil, nil, true)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+
+      it "uses the configured names" do
+        expect_issue custom, <<-CRYSTAL, msg: template % both
+          x = HTTP::Cookie.new("login", value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+        expect_no_issues custom, <<-CRYSTAL
+          x = HTTP::Cookie.new("session", value)
+          CRYSTAL
+      end
+    end
+
+    describe "other cookies at low" do
+      it "flags a cookie with a name that is not sensitive" do
+        expect_issue low, <<-CRYSTAL, msg: other % both
+          x = HTTP::Cookie.new("theme", value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Cookie is created without `secure` and `http_only`; set `secure` and `http_only` unless a script must read the cookie
+          CRYSTAL
+      end
+
+      it "flags a cookie with a name that is not a literal" do
+        expect_issue low, <<-CRYSTAL, msg: other % both
+          x = HTTP::Cookie.new(key, value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Cookie is created without `secure` and `http_only`; set `secure` and `http_only` unless a script must read the cookie
+          CRYSTAL
+      end
+
+      it "does not flag a csrf cookie as sensitive" do
+        expect_no_issues medium, <<-CRYSTAL
+          x = HTTP::Cookie.new("csrf_cookie", value)
+          CRYSTAL
+      end
+    end
+
+    describe "exclusions" do
+      it "does not flag a cookie with both flags" do
+        expect_no_issues low, <<-CRYSTAL
+          x = HTTP::Cookie.new("session", value, secure: true, http_only: true)
+          CRYSTAL
+      end
+
+      it "counts a variable or call as set" do
+        expect_no_issues low, <<-CRYSTAL
+          x = HTTP::Cookie.new("session", value, secure: config.secure, http_only: http_only)
+          y = HTTP::Cookie.new("session", value, "/", nil, nil, secure, http_only)
+          CRYSTAL
+      end
+
+      it "does not flag a cookie with an empty value" do
+        expect_no_issues low, <<-CRYSTAL
+          x = HTTP::Cookie.new("session", "", path: "/")
+          y = HTTP::Cookie.new(name: "session", value: "")
+          CRYSTAL
+      end
+
+      it "does not flag other classes" do
+        expect_no_issues low, <<-CRYSTAL
+          x = Session::Cookie.new("session", value)
+          CRYSTAL
+      end
+
+      it "skips spec files" do
+        expect_no_issues low, <<-CRYSTAL, path: "src/thing_spec.cr"
+          x = HTTP::Cookie.new("session", value)
+          CRYSTAL
+      end
+
+      it "skips macro code" do
+        expect_no_issues low, <<-CRYSTAL
+          macro make(name)
+            HTTP::Cookie.new({{ name }}, value)
+          end
+          CRYSTAL
+      end
+    end
+  end
+end

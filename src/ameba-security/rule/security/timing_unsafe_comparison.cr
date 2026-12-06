@@ -48,6 +48,8 @@ module Ameba::Rule::Security
   #   IgnoredPathPattern: lexer|parser|token|scanner|syntax
   #   ExtraSources: []
   # ```
+  #
+  # Reference: [CWE-208](https://cwe.mitre.org/data/definitions/208.html)
   class TimingUnsafeComparison < Base
     include RequestData
 

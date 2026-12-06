@@ -36,6 +36,8 @@ module Ameba::Rule::Security
   #   ExtraSources: []
   #   Sanitizers: []
   # ```
+  #
+  # Reference: [CWE-918](https://cwe.mitre.org/data/definitions/918.html)
   class ServerSideRequestForgery < Base
     include RequestData
 
@@ -57,10 +59,8 @@ module Ameba::Rule::Security
     EXEC_NAME    = "exec"
     NEW_NAMES    = %w[host uri]
 
-    CHECK_METHODS = %w[in? includes? matches? =~ starts_with? ends_with? ==]
-    HOST_METHOD   = "host"
-    PARSE_CALL    = "URI.parse"
-    MAX_ROUNDS    = 8
+    HOST_METHOD = "host"
+    PARSE_CALL  = "URI.parse"
 
     STRING_CONVERSIONS = %w[to_s to_str]
 
@@ -121,28 +121,10 @@ module Ameba::Rule::Security
     end
 
     private def host_checked?(address : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      checked = checked_forms(address, frame)
-      found = false
-      frame.root.node.accept(CheckFinder.new(checked) { found = true })
-      found
-    end
-
-    private def checked_forms(address : Crystal::ASTNode, frame : Flow::Frame) : Set(String)
-      forms = Set{address.to_s}
-      unwrapped(address).try { |inner| forms << inner.to_s }
-      if address.is_a?(Crystal::Var)
-        frame.lookup(address.name).try(&.assignments.each { |assignment| forms << assignment.value.to_s })
-      end
-
-      assigned = AssignmentCollector.new
-      frame.root.node.accept(assigned)
-      MAX_ROUNDS.times do
-        before = forms.size
-        forms.concat(forms.flat_map { |form| derived_forms(form) })
-        assigned.pairs.each { |(target, value)| forms << target if forms.includes?(value) }
-        break if forms.size == before
-      end
-      forms
+      checks = Flow::ValueChecks.new(frame.root.node) { |form| derived_forms(form) }
+      seeds = checks.seeds(address, frame)
+      unwrapped(address).try { |inner| seeds << inner.to_s }
+      checks.checked?(seeds)
     end
 
     private def unwrapped(address : Crystal::ASTNode) : Crystal::ASTNode?
@@ -166,41 +148,6 @@ module Ameba::Rule::Security
 
     private def tracer : Flow::Tracer
       @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns)
-    end
-
-    private class AssignmentCollector < Crystal::Visitor
-      getter pairs = Array({String, String}).new
-
-      def visit(node : Crystal::Assign)
-        value = node.value
-        pairs << {node.target.to_s, value.to_s}
-        pairs << {node.target.to_s, value.left.to_s} if value.is_a?(Crystal::Or)
-        true
-      end
-
-      def visit(node : Crystal::ASTNode)
-        true
-      end
-    end
-
-    private class CheckFinder < Crystal::Visitor
-      def initialize(@forms : Set(String), &@found : ->)
-      end
-
-      def visit(node : Crystal::Call)
-        @found.call if check?(node)
-        true
-      end
-
-      def visit(node : Crystal::ASTNode)
-        true
-      end
-
-      private def check?(call : Crystal::Call) : Bool
-        return false unless call.name.in?(CHECK_METHODS)
-
-        call.obj.try { |obj| @forms.includes?(obj.to_s) } || call.args.any? { |arg| @forms.includes?(arg.to_s) } || false
-      end
     end
   end
 end

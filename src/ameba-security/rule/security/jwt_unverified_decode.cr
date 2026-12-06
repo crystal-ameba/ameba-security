@@ -27,6 +27,8 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   Receivers: [JWT]
   # ```
+  #
+  # Reference: [CWE-347](https://cwe.mitre.org/data/definitions/347.html)
   class JwtUnverifiedDecode < Base
     properties do
       since_version "0.1.0"

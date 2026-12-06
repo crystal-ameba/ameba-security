@@ -37,6 +37,8 @@ module Ameba::Rule::Security
   #   BoundNames: [max_]
   #   ExtraAllocators: []
   # ```
+  #
+  # Reference: [CWE-789](https://cwe.mitre.org/data/definitions/789.html)
   class UnboundedWireAllocation < Base
     properties do
       since_version "0.1.0"

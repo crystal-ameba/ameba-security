@@ -33,6 +33,8 @@ module Ameba::Rule::Security
   #   ExtraSources: []
   #   SafeHelpers: []
   # ```
+  #
+  # Reference: [CWE-601](https://cwe.mitre.org/data/definitions/601.html)
   class OpenRedirect < Base
     include RequestData
 

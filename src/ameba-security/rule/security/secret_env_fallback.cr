@@ -29,6 +29,8 @@ module Ameba::Rule::Security
   #   SecretNames: SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|SALT|KEY_BASE|_TOKEN$|_KEY$
   #   AllowedLiterals: []
   # ```
+  #
+  # Reference: [CWE-798](https://cwe.mitre.org/data/definitions/798.html)
   class SecretEnvFallback < Base
     properties do
       since_version "0.1.0"

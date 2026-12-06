@@ -33,6 +33,8 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSources: []
   # ```
+  #
+  # Reference: [CWE-1333](https://cwe.mitre.org/data/definitions/1333.html)
   class RegexInterpolation < Base
     include RequestData
 

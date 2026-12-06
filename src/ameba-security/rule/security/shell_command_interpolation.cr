@@ -36,6 +36,8 @@ module Ameba::Rule::Security
   #   ExtraSources: []
   #   Sanitizers: []
   # ```
+  #
+  # Reference: [CWE-78](https://cwe.mitre.org/data/definitions/78.html)
   class ShellCommandInterpolation < Base
     include RequestData
 

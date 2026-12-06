@@ -37,6 +37,8 @@ module Ameba::Rule::Security
   #   ExtraSources: []
   #   Sanitizers: []
   # ```
+  #
+  # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
   class PathTraversal < Base
     include RequestData
 

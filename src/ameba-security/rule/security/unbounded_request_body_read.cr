@@ -26,6 +26,8 @@ module Ameba::Rule::Security
   #   SizeLimiters:
   #     - IO::Sized
   # ```
+  #
+  # Reference: [CWE-770](https://cwe.mitre.org/data/definitions/770.html)
   class UnboundedRequestBodyRead < Base
     properties do
       since_version "0.1.0"

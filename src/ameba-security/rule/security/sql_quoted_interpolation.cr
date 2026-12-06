@@ -32,6 +32,8 @@ module Ameba::Rule::Security
   #   IgnoredNames: [table_name, table, tables, columns, column]
   #   ExtraSources: []
   # ```
+  #
+  # Reference: [CWE-89](https://cwe.mitre.org/data/definitions/89.html)
   class SqlQuotedInterpolation < Base
     include RequestData
 

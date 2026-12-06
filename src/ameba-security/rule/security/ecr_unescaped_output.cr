@@ -37,6 +37,8 @@ module Ameba::Rule::Security
   #   TextFieldNames: [name, title, description, display_name, message, error, flash, comment, bio]
   #   ExtraSources: []
   # ```
+  #
+  # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class EcrUnescapedOutput < Base
     include HtmlSafety
 

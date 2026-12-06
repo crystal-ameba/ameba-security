@@ -30,6 +30,8 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   # ```
+  #
+  # Reference: [CWE-295](https://cwe.mitre.org/data/definitions/295.html)
   class TlsVerificationDisabled < Base
     properties do
       since_version "0.1.0"

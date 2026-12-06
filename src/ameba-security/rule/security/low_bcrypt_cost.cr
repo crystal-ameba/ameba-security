@@ -1,0 +1,86 @@
+module Ameba::Rule::Security
+  # A rule that disallows a bcrypt cost that is too low for password hashing.
+  #
+  # Each step down in the cost halves the work needed to guess a password from
+  # a stolen hash. Only a cost written as a number literal, or as a constant of
+  # the same file that holds one, is checked.
+  #
+  # For example, this is considered invalid:
+  #
+  # ```
+  # hash = Crypto::Bcrypt::Password.create(password, cost: 4)
+  # ```
+  #
+  # And has to be written as the following:
+  #
+  # ```
+  # hash = Crypto::Bcrypt::Password.create(password, cost: Crypto::Bcrypt::DEFAULT_COST)
+  # ```
+  #
+  # YAML configuration example:
+  #
+  # ```
+  # Security/LowBcryptCost:
+  #   Enabled: true
+  #   MinConfidence: High
+  #   MinCost: 10
+  # ```
+  #
+  # Reference: [CWE-916](https://cwe.mitre.org/data/definitions/916.html)
+  class LowBcryptCost < Base
+    properties do
+      since_version "0.1.0"
+      description "Disallows a bcrypt cost that is too low for password hashing"
+      min_cost 10
+    end
+
+    MSG = "Bcrypt cost %d is too low for password hashing; use %d or more"
+
+    COST_ARGUMENT = "cost"
+    COST_CALLS    = {
+      Flow::CallPattern.parse("Crypto::Bcrypt::Password.create") => 1,
+      Flow::CallPattern.parse("Crypto::Bcrypt.new")              => 2,
+      Flow::CallPattern.parse("Crypto::Bcrypt.hash_secret")      => 1,
+    }
+
+    protected def examine(source : Source) : Nil
+      Flow::Visitor.walk(source.ast, Scan.new(self, source, Flow::ConstantTable.of(source.ast)))
+    end
+
+    protected def report_cost(source : Source, node : Crystal::ASTNode, cost : Int64) : Nil
+      return unless cost < min_cost
+
+      report(source, node, MSG % {cost, min_cost}, Confidence::High)
+    end
+
+    private class Scan
+      include Flow::Listener
+
+      def initialize(@rule : LowBcryptCost, @source : Source, @constants : Flow::ConstantTable)
+      end
+
+      def on_node(node : Crystal::ASTNode, frame : Flow::Frame) : Nil
+        return unless node.is_a?(Crystal::Call)
+        return unless position = cost_position(node)
+        return unless argument = cost_argument(node, position)
+        return unless cost = literal_cost(argument)
+
+        @rule.report_cost(@source, argument, cost)
+      end
+
+      private def cost_position(call : Crystal::Call) : Int32?
+        COST_CALLS.find { |pattern, _| pattern.matches?(call) }.try(&.last)
+      end
+
+      private def cost_argument(call : Crystal::Call, position : Int32) : Crystal::ASTNode?
+        named = call.named_args.try(&.find { |arg| arg.name == COST_ARGUMENT })
+        named ? named.value : call.args[position]?
+      end
+
+      private def literal_cost(argument : Crystal::ASTNode) : Int64?
+        literal = @constants.resolve(argument)
+        literal.value.to_i64? if literal.is_a?(Crystal::NumberLiteral)
+      end
+    end
+  end
+end
