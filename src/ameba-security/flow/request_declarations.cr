@@ -8,15 +8,26 @@ module Ameba::Security::Flow
     GLOB_NAME      = "glob"
 
     PATH_PARAM_ANNOTATION = "Lucky::PathParam"
-    ACCESSOR_MACROS       = %w[getter property setter getter? property?]
+    ACCESSOR_MACROS       = %w[getter property setter getter? property? getter! property!]
+    READER_MACROS         = ACCESSOR_MACROS - %w[setter]
+    PREDICATE_MACROS      = %w[getter? property?]
+    BANG_MACROS           = %w[getter! property!]
+    PREDICATE_SUFFIX      = "?"
     INITIALIZER           = "initialize"
 
     getter names : Set(String)
     getter instance_types : Hash(String, Crystal::ASTNode)
     getter ancestors : Set(String)
+    getter accessors : Hash(String, String)
+    getter methods : Hash(String, Crystal::ASTNode?)
 
     def self.empty : RequestDeclarations
       new(Set(String).new)
+    end
+
+    def self.of_module(definition : Crystal::ModuleDef) : RequestDeclarations
+      collector = Collector.new(definition.body)
+      new(Set(String).new, collector.instance_types, Set(String).new, collector.accessors, collector.methods)
     end
 
     def self.of(
@@ -28,18 +39,32 @@ module Ameba::Security::Flow
       names = collector.names - typed_names(annotations, constants)
       ancestors = collector.includes.flat_map { |path| forms(path, constants) }
       definition.superclass.try { |path| ancestors.concat(forms(path, constants)) }
-      new(names, collector.instance_types, ancestors.to_set)
+      new(names, collector.instance_types, ancestors.to_set, collector.accessors, collector.methods)
     end
 
     def initialize(
       @names : Set(String),
       @instance_types : Hash(String, Crystal::ASTNode) = Hash(String, Crystal::ASTNode).new,
       @ancestors : Set(String) = Set(String).new,
+      @accessors : Hash(String, String) = Hash(String, String).new,
+      @methods : Hash(String, Crystal::ASTNode?) = Hash(String, Crystal::ASTNode?).new,
     )
     end
 
     def includes?(name : String) : Bool
       names.includes?(name)
+    end
+
+    def method?(name : String) : Bool
+      methods.has_key?(name)
+    end
+
+    def method_type(name : String) : Crystal::ASTNode?
+      methods[name]?
+    end
+
+    def accessor_variable(name : String) : String?
+      accessors[name]?
     end
 
     def descends_from?(types : Array(String)) : Bool
@@ -66,6 +91,8 @@ module Ameba::Security::Flow
       getter names = Set(String).new
       getter includes = Array(Crystal::ASTNode).new
       getter instance_types = Hash(String, Crystal::ASTNode).new
+      getter accessors = Hash(String, String).new
+      getter methods = Hash(String, Crystal::ASTNode?).new
 
       def initialize(body : Crystal::ASTNode)
         statements = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
@@ -74,11 +101,17 @@ module Ameba::Security::Flow
 
       private def collect(statement : Crystal::ASTNode) : Nil
         case statement
-        when Crystal::Include         then includes << statement.name
-        when Crystal::TypeDeclaration then collect_declaration(statement)
-        when Crystal::Def             then collect_initializer(statement)
-        when Crystal::Call            then collect_call(statement)
+        when Crystal::Include            then includes << statement.name
+        when Crystal::TypeDeclaration    then collect_declaration(statement)
+        when Crystal::Def                then collect_definition(statement)
+        when Crystal::VisibilityModifier then collect(statement.exp)
+        when Crystal::Call               then collect_call(statement)
         end
+      end
+
+      private def collect_definition(definition : Crystal::Def) : Nil
+        methods[definition.name] = definition.return_type
+        collect_initializer(definition)
       end
 
       private def collect_call(statement : Crystal::Call) : Nil
@@ -89,7 +122,30 @@ module Ameba::Security::Flow
         elsif statement.name.in?(ROUTE_MACROS)
           collect_paths(statement)
         elsif statement.name.in?(ACCESSOR_MACROS)
-          statement.args.each { |argument| collect_declaration(argument, accessor: true) }
+          statement.args.each do |argument|
+            collect_declaration(argument, accessor: true)
+            collect_accessor(argument, statement.name)
+          end
+        end
+      end
+
+      private def collect_accessor(argument : Crystal::ASTNode, macro_name : String) : Nil
+        return unless macro_name.in?(READER_MACROS)
+
+        name = accessor_name(argument)
+        return unless name
+
+        variable = "@#{name}"
+        accessors[name + PREDICATE_SUFFIX] = variable if macro_name.in?(PREDICATE_MACROS | BANG_MACROS)
+        accessors[name] = variable unless macro_name.in?(PREDICATE_MACROS)
+      end
+
+      private def accessor_name(argument : Crystal::ASTNode) : String?
+        case argument
+        when Crystal::TypeDeclaration then accessor_name(argument.var)
+        when Crystal::Assign          then accessor_name(argument.target)
+        when Crystal::Var             then argument.name
+        when Crystal::Call            then argument.name if argument.obj.nil? && argument.args.empty?
         end
       end
 

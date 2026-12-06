@@ -188,7 +188,7 @@ module Ameba::Rule::Security
 
     private def request_against_secret(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
       reach = tracer.reach(other, frame)
-      return if reach.try(&.direct)
+      return if reach.try { |found| !found.route.through_call? }
       return unless secret_like?(other, frame) || (reach.nil? && carries_secret?(subject, other, frame))
 
       traced_confidence(tracer, subject, frame)

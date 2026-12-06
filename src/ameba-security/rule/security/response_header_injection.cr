@@ -56,7 +56,7 @@ module Ameba::Rule::Security
     end
 
     HIGH_MSG     = "Request data is written into the `%s` response header; encode it or allow only known values"
-    INDIRECT_MSG = "Request data may be written into the `%s` response header through a call the rule cannot see into; encode it or allow only known values"
+    INDIRECT_MSG = "Request data that the rule cannot follow to its origin may be written into the `%s` response header; encode it or allow only known values"
     CHECKED_MSG  = "Request data may be written into the `%s` response header; make sure the check before it covers every value"
     MEDIUM_MSG   = "File name in `Content-Disposition` is not encoded, so a quote in it changes the header; encode the name"
     LOW_MSG      = "Request data is written into a response header; check that the client may choose this value"

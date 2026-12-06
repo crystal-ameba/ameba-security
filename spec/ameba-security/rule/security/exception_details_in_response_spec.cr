@@ -504,5 +504,37 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "conditions on request data under a parameters name" do
+      it "keeps the level for a condition on the accessor of the framework" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def handle(env)
+            work
+          rescue ex
+            env.response.print(ex.backtrace.join) if params["debug"]?
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "treats a condition on an argument called params as a guard" do
+        expect_no_issues subject, <<-CRYSTAL
+          def handle(env, params)
+            work
+          rescue ex
+            env.response.print(ex.backtrace.join) if params["debug"]?
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: guarded
+          def handle(env, params)
+            work
+          rescue ex
+            env.response.print(ex.backtrace.join) if params["debug"]?
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
   end
 end

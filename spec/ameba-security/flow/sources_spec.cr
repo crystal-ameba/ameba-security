@@ -4,6 +4,17 @@ private def request_source?(expression : String) : Bool
   origin_of("sink(#{expression})").nil? ? false : true
 end
 
+private def answers_at_sink(code : String) : {Bool?, Bool?}
+  source = Flow::RequestSource.new
+  answers = {nil, nil}
+  visit_flow(code) do |node, frame|
+    next unless node.is_a?(Crystal::Call) && node.name == "sink"
+
+    answers = {source.matches?(node.args.first, frame), source.handed_in?(node.args.first, frame)}
+  end
+  answers
+end
+
 private def routed(route : String, parameter : String = "name : String", body : String = "sink(name)") : String
   "@[#{route}]\ndef show(#{parameter})\n  #{body}\nend"
 end
@@ -17,12 +28,15 @@ module Ameba::Security::Flow
   describe RequestSource do
     describe "parameter roots" do
       %w[params query_params route_params form_params cookies].each do |root|
-        it "matches #{root} as a call, a local and an instance variable" do
+        it "matches #{root} as a call without receiver" do
           request_source?(root).should be_true
           request_source?("#{root}[\"id\"]").should be_true
-          request_source?("@#{root}").should be_true
-          origin_of("def run(#{root})\n  sink(#{root})\nend").should eq root
-          origin_of("[1].each { |#{root}| sink(#{root}) }").should eq root
+        end
+
+        it "does not match #{root} as an argument or an instance variable that is request data only by its name" do
+          request_source?("@#{root}").should be_false
+          origin_of("def run(#{root})\n  sink(#{root})\nend").should be_nil
+          origin_of("[1].each { |#{root}| sink(#{root}) }").should be_nil
         end
       end
 
@@ -45,9 +59,9 @@ module Ameba::Security::Flow
         origin_of("params = env.params.query\nsink(params[\"a\"])").should eq "env.params.query"
       end
 
-      it "keeps unbound names, instance variables and receiverless calls" do
+      it "keeps unbound names and receiverless calls" do
         origin_of("sink(params[\"a\"])").should eq "params[\"a\"]"
-        origin_of("sink(@params[\"a\"])").should eq "@params[\"a\"]"
+        origin_of("sink(@params[\"a\"])").should be_nil
       end
     end
 
@@ -268,6 +282,20 @@ module Ameba::Security::Flow
 
     it "does not match a block parameter of the same name" do
       origin_of("def run\n  [1].each { |command| sink(command) }\nend", sources).should be_nil
+    end
+  end
+
+  describe RequestSource, "handed in values" do
+    it "answers true for a value that is request data only by its name" do
+      matches, handed_in = answers_at_sink("def run(params)\n  sink(params[\"file\"])\nend")
+      matches.should be_false
+      handed_in.should be_true
+    end
+
+    it "answers false for the accessor of the framework" do
+      matches, handed_in = answers_at_sink("def run\n  sink(params[\"file\"])\nend")
+      matches.should be_true
+      handed_in.should be_false
     end
   end
 end

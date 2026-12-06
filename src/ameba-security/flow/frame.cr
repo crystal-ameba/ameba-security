@@ -48,6 +48,22 @@ module Ameba::Security::Flow
       @request_declarations || parent.try(&.request_declarations) || RequestDeclarations.empty
     end
 
+    def accessor_variable(call : Crystal::Call) : String?
+      request_declarations.accessor_variable(call.name) if own_call?(call)
+    end
+
+    def own_method?(call : Crystal::Call) : Bool
+      own_call?(call) && request_declarations.method?(call.name)
+    end
+
+    def own_member?(call : Crystal::Call) : Bool
+      !accessor_variable(call).nil? || own_method?(call)
+    end
+
+    private def own_call?(call : Crystal::Call) : Bool
+      call.obj.nil? && call.args.empty? && call.block.nil? && call.block_arg.nil? && !call.named_args.try(&.present?) && lookup(call.name).nil?
+    end
+
     def constants : ConstantTable
       @constants || parent.try(&.constants) || ConstantTable.empty
     end

@@ -9,6 +9,7 @@ module Ameba::Rule::Security
     directory_msg = PathTraversal::DIRECTORY_MSG
     directory_may_msg = PathTraversal::DIRECTORY_MAY_MSG
     medium_subject = PathTraversal.from_yaml("MinConfidence: Medium")
+    low_subject = PathTraversal.from_yaml("MinConfidence: Low")
     subject = PathTraversal.new
     medium = PathTraversal.from_yaml("MinConfidence: Medium")
     extra = PathTraversal.from_yaml("ExtraSinks: [Storage.remove]")
@@ -799,7 +800,7 @@ module Ameba::Rule::Security
 
       it "does not count a check on an unrelated value" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          def serve(params, other)
+          def serve(other)
             expanded = File.expand_path(other)
             puts "ok" if expanded.starts_with?("/")
             File.read(params["name"])
@@ -810,7 +811,7 @@ module Ameba::Rule::Security
 
       it "does not count a parent segment literal that is not tested" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          def serve(params)
+          def serve
             marker = ".."
             puts marker
             File.read(File.join("public", params["name"]))
@@ -821,7 +822,7 @@ module Ameba::Rule::Security
 
       it "counts a check on an expansion of the value" do
         expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
-          def serve(params)
+          def serve
             name = params["name"]
             return unless File.expand_path(name, "public").starts_with?("public/")
             File.read(File.join("public", name))
@@ -865,6 +866,215 @@ module Ameba::Rule::Security
         expect_issue medium_subject, <<-CRYSTAL, directory_may_msg: directory_may_msg
           x = FileUtils.rm_rf(layout.folder_for(params["name"]))
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_may_msg}
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def show
+            File.read(params["file"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(params)
+            File.read(params["file"])
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium_subject, <<-CRYSTAL, msg: may_msg
+          def show(params)
+            File.read(params["file"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "members the type defines itself" do
+      it "reports nothing for a path read from a method the class defines itself" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          class Config
+            def sources
+              files.map do |path|
+                Source.new(File.read(path), path)
+              end
+            end
+
+            def files
+              Dir.glob(globs)
+            end
+          end
+          CRYSTAL
+      end
+
+      it "reports the same shape in a class without that method" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          class Config
+            def sources
+              files.map do |path|
+                Source.new(File.read(path), path)
+                         # ^^^^^^^^^^^^^^^ error: %{msg}
+              end
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not read a list accessor named params as request data" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          class Tool
+            getter params : Array(String)
+
+            def initialize(@params)
+            end
+
+            def run
+              File.read(params[0])
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not read a list accessor named files as request data" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          class Bundle
+            getter files : Array(String)
+
+            def initialize(@files)
+            end
+
+            def run
+              File.read(files.first)
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not read an accessor of another request type as request data" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          class Job
+            getter request : Job::Request
+
+            def initialize(@request)
+            end
+
+            def run
+              File.read(request.path)
+            end
+          end
+          CRYSTAL
+      end
+
+      it "follows an accessor to the request data that the class assigns" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          class Handler
+            getter params : HTTP::Params
+
+            def initialize(context : HTTP::Server::Context)
+              @params = context.request.query_params
+              File.read(params["file"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not report a method called params at the default level" do
+        expect_no_issues subject, <<-CRYSTAL
+          class Tool
+            def params
+            end
+
+            def run
+              File.read(params["file"])
+            end
+          end
+          CRYSTAL
+      end
+
+      it "reports a method called params one level lower" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          class Tool
+            def params
+            end
+
+            def run
+              File.read(params["file"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not read a method called params that returns a list" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          class Tool
+            def params : Array(String)
+            end
+
+            def run
+              File.read(params[0])
+            end
+          end
+          CRYSTAL
+      end
+
+      it "keeps a method called request that returns a request direct" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          class Tool
+            def request : HTTP::Request
+            end
+
+            def run
+              File.read(request.path)
+            # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "keeps an untyped method called request direct" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          class Tool
+            def request
+            end
+
+            def run
+              File.read(request.path)
+            # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "reports nothing for a path read from a method of a module body" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          module Tool
+            def files
+              Dir.glob(globs)
+            end
+
+            def run
+              File.read(files.first)
+            end
+          end
+          CRYSTAL
+      end
+
+      it "reports one level lower for a route block argument called params" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          get "/files/:name" do |context, params|
+            File.read(params["name"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          end
           CRYSTAL
       end
     end

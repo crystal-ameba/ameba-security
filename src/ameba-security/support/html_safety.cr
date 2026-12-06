@@ -105,7 +105,7 @@ module Ameba::Security::Support::HtmlSafety
   protected def request_finding(expression : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : RequestFinding?
     reach = (script ? script_tracer : html_tracer).reach(expression, frame)
     return unless reach
-    return if !reach.direct && html_safe?(expression, frame, script)
+    return if reach.route.through_call? && html_safe?(expression, frame, script)
 
     level = reach.direct ? Confidence::High : Confidence::Medium
     level = level.lower || Confidence::Low if raw_request_member?(reach.origin, frame) || whole_parameters?(expression, reach.origin, frame)

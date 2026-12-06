@@ -210,7 +210,7 @@ module Ameba::Rule::Security
 
       it "finds a response by its declared type" do
         expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
-          def send(res : HTTP::Server::Response, params)
+          def send(res : HTTP::Server::Response)
             res.content_type = params["type"]
                              # ^^^^^^^^^^^^^^ error: %{msg}
           end
@@ -368,6 +368,34 @@ module Ameba::Rule::Security
         expect_no_issues subject, <<-CRYSTAL
           macro set_type
             response.content_type = params["type"]
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
+          def show
+            response.content_type = params["type"]
+                                  # ^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(params)
+            response.content_type = params["type"]
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg % "Content-Type"
+          def show(params)
+            response.content_type = params["type"]
+                                  # ^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end

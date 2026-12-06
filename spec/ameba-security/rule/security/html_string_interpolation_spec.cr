@@ -547,5 +547,45 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          def page
+            text = "<p>one</p>#{params["name"]}"
+                              # ^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def page(params)
+            text = "<p>one</p>#{params["name"]}"
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium, <<-'CRYSTAL', msg: may_msg
+          def page(params)
+            text = "<p>one</p>#{params["name"]}"
+                              # ^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name behind a call" do
+      it "reports nothing for a route helper that wraps an argument called params" do
+        expect_no_issues low, <<-'CRYSTAL'
+          class Page
+            def row(params)
+              "<a href=\"#{item_path(params["id"])}\">item</a>"
+            end
+          end
+          CRYSTAL
+      end
+    end
   end
 end

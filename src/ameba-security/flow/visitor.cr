@@ -123,7 +123,7 @@ module Ameba::Security::Flow
     end
 
     private def enter(node : Crystal::ModuleDef) : Bool
-      @frame.with_request_declarations(RequestDeclarations.empty) { node.body.accept(self) }
+      @frame.with_request_declarations(RequestDeclarations.of_module(node)) { node.body.accept(self) }
       false
     end
 

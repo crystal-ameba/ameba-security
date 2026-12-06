@@ -57,11 +57,22 @@ module Ameba::Security::Flow
 
       case node
       when Crystal::Var         then variable_kind(node, frame, depth)
-      when Crystal::InstanceVar then instance_kind(node, frame, depth)
+      when Crystal::InstanceVar then instance_kind(node.name, frame, depth)
       when Crystal::Call        then call_kind(node, frame, depth)
       when Crystal::Cast        then type_kind(node.to, frame) || kind(node.obj, frame, depth + 1)
       when Crystal::NilableCast then type_kind(node.to, frame) || kind(node.obj, frame, depth + 1)
       when Crystal::Assign      then kind(node.value, frame, depth + 1)
+      end
+    end
+
+    def self.handed_in?(node : Crystal::ASTNode, frame : Frame) : Bool
+      case node
+      when Crystal::Var         then handed_in_variable?(node, frame)
+      when Crystal::InstanceVar then instance_kind(node.name, frame, 0) == Kind::Parameters
+      when Crystal::Call        then handed_in_member?(node, frame)
+      when Crystal::Cast        then type_kind(node.to, frame).nil? && handed_in?(node.obj, frame)
+      when Crystal::NilableCast then type_kind(node.to, frame).nil? && handed_in?(node.obj, frame)
+      else                           false
       end
     end
 
@@ -98,6 +109,17 @@ module Ameba::Security::Flow
       in .parameter?, .block_parameter? then parameter_kind(binding, frame)
       in .local?                        then local_kind(binding, depth)
       end
+    end
+
+    private def self.handed_in_variable?(node : Crystal::Var, frame : Frame) : Bool
+      binding = frame.lookup(node.name)
+      return false unless binding && (binding.kind.parameter? || binding.kind.block_parameter?)
+
+      parameter_kind(binding, frame) == Kind::Parameters
+    end
+
+    private def self.handed_in_member?(call : Crystal::Call, frame : Frame) : Bool
+      frame.own_member?(call) && call_kind(call, frame, 0) == Kind::Parameters
     end
 
     private def self.parameter_kind(binding : Binding, frame : Frame) : Kind?
@@ -141,23 +163,23 @@ module Ameba::Security::Flow
       found unless found.nil? || found.parameters?
     end
 
-    private def self.instance_kind(node : Crystal::InstanceVar, frame : Frame, depth : Int32) : Kind?
-      type = frame.request_declarations.instance_types[node.name]?
+    private def self.instance_kind(name : String, frame : Frame, depth : Int32) : Kind?
+      type = frame.request_declarations.instance_types[name]?
       declared = type_kind(type, frame)
       return declared if declared
 
-      binding = frame.lookup(node.name)
+      binding = frame.lookup(name)
       return local_kind(binding, depth) if binding && !binding.assignments.empty?
-      return typed_name_kind(node.name.lchop('@'), type, frame) if type
+      return typed_name_kind(name.lchop('@'), type, frame) if type
 
-      name_kind(node.name.lchop('@'))
+      name_kind(name.lchop('@'))
     end
 
     private def self.call_kind(call : Crystal::Call, frame : Frame, depth : Int32) : Kind?
       return if call.block || call.block_arg || !call.args.empty?
 
       obj = call.obj
-      return receiverless_kind(call, frame) unless obj
+      return receiverless_kind(call, frame, depth) unless obj
 
       case call.name
       when REQUEST_MEMBER  then Kind::Request if kind(obj, frame, depth + 1) == Kind::Context
@@ -166,9 +188,21 @@ module Ameba::Security::Flow
       end
     end
 
-    private def self.receiverless_kind(call : Crystal::Call, frame : Frame) : Kind?
+    private def self.receiverless_kind(call : Crystal::Call, frame : Frame, depth : Int32) : Kind?
       return if frame.lookup(call.name)
+
+      variable = frame.accessor_variable(call)
+      return instance_kind(variable, frame, depth) if variable
+      return method_kind(call, frame) if frame.own_method?(call)
+
       return Kind::Parameters if call.name.in?(CONTROLLER_ACCESSORS)
+
+      name_kind(call.name)
+    end
+
+    private def self.method_kind(call : Crystal::Call, frame : Frame) : Kind?
+      type = frame.request_declarations.method_type(call.name)
+      return typed_name_kind(call.name, type, frame) if type
 
       name_kind(call.name)
     end

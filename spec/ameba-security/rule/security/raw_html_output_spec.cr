@@ -442,5 +442,33 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-CRYSTAL, msg: request_msg
+          def bio
+            raw params["bio"]
+              # ^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-CRYSTAL
+          def bio(params)
+            raw params["bio"]
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium, <<-CRYSTAL, msg: may_msg
+          def bio(params)
+            raw params["bio"]
+              # ^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
   end
 end

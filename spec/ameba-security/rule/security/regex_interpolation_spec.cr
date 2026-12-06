@@ -258,5 +258,25 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue medium, <<-CRYSTAL, msg: request_msg
+          def search
+            Regex.new(params["q"])
+                    # ^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue low, <<-CRYSTAL, msg: RegexInterpolation::MAYBE_MSG
+          def search(params)
+            Regex.new(params["q"])
+                    # ^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
   end
 end

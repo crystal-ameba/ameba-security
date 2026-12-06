@@ -22,8 +22,8 @@ private def receiver_origin_of(code : String, name : String) : String?
   origin.try(&.to_s)
 end
 
-private def reach_of(code : String) : {String, Bool}?
-  tracer = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
+private def reach_of(code : String, sources : Array(Flow::TaintSource) = [Flow::RequestSource.new] of Flow::TaintSource) : {String, Bool}?
+  tracer = Flow::Tracer.new(sources)
   result = nil
   visit_flow(code) do |node, frame|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
@@ -31,6 +31,17 @@ private def reach_of(code : String) : {String, Bool}?
     result = tracer.reach(node.args.first, frame)
   end
   result.try { |reach| {reach.origin.to_s, reach.direct} }
+end
+
+private def route_of(code : String) : Flow::Tracer::Route?
+  tracer = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
+  result = nil
+  visit_flow(code) do |node, frame|
+    next unless node.is_a?(Crystal::Call) && node.name == "sink"
+
+    result = tracer.reach(node.args.first, frame).try(&.route)
+  end
+  result
 end
 
 private def checked_before?(code : String) : Bool?
@@ -167,6 +178,123 @@ module Ameba::Security::Flow
 
       it "keeps calls on a request value direct" do
         origin_of("sink(params[\"x\"].strip.downcase)").should eq "params[\"x\"]"
+      end
+    end
+
+    describe "request data only by its name" do
+      file = %("file")
+      indirect_file = {"params[\"file\"]", false}
+
+      it "reads an untyped argument as an indirect origin" do
+        reach_of("def load(params)\n  sink(params[#{file}])\nend").should eq indirect_file
+        origin_of("def load(params)\n  sink(params[#{file}])\nend").should be_nil
+      end
+
+      it "reads an argument that maps names to values as an indirect origin" do
+        reach_of("def load(params : Hash(String, String))\n  sink(params[#{file}])\nend").should eq indirect_file
+        origin_of("def load(params : Hash(String, String))\n  sink(params[#{file}])\nend").should be_nil
+      end
+
+      it "reads a block argument as an indirect origin" do
+        reach_of("items.each { |params| sink(params[#{file}]) }").should eq indirect_file
+        origin_of("items.each { |params| sink(params[#{file}]) }").should be_nil
+      end
+
+      it "reads an argument named cookies as an indirect origin" do
+        reach_of("def load(cookies)\n  sink(cookies[\"id\"])\nend").should eq({"cookies[\"id\"]", false})
+      end
+
+      it "reads an instance variable set through the initializer as an indirect origin" do
+        code = "class Settings\n  def initialize(@params)\n  end\n\n  def load\n    sink(@params[#{file}])\n  end\nend"
+        reach_of(code).should eq({"@params[\"file\"]", false})
+        origin_of(code).should be_nil
+      end
+
+      it "reads an accessor declared with a type as an indirect origin" do
+        code = "class Settings\n  getter params : Hash(String, String)\n\n  def load\n    sink(params[#{file}])\n  end\nend"
+        reach_of(code).should eq indirect_file
+        origin_of(code).should be_nil
+      end
+
+      it "reads an untyped accessor as an indirect origin" do
+        %w[getter property getter! property!].each do |macro_name|
+          code = "class Settings\n  #{macro_name} params\n\n  def load\n    sink(params[#{file}])\n  end\nend"
+          reach_of(code).should eq indirect_file
+        end
+      end
+
+      it "keeps the origin of a local assigned from such a value indirect" do
+        reach_of("def load(params)\n  name = params[#{file}]\n  sink(name)\nend").should eq indirect_file
+        origin_of("def load(params)\n  name = params[#{file}]\n  sink(name)\nend").should be_nil
+      end
+
+      it "prefers a direct origin to a handed in one" do
+        reach_of("def load(params)\n  sink(\"\#{params[#{file}]}\#{env.params.query[\"x\"]}\")\nend").should eq({"env.params.query[\"x\"]", true})
+      end
+
+      it "keeps the accessor of the framework without receiver direct" do
+        reach_of("class Settings\n  def load\n    sink(params[#{file}])\n  end\nend").should eq({"params[\"file\"]", true})
+        reach_of("class Settings\n  getter other : String\n\n  def load\n    sink(params[#{file}])\n  end\nend").should eq({"params[\"file\"]", true})
+        reach_of("sink(cookies[\"id\"])").should eq({"cookies[\"id\"]", true})
+      end
+
+      it "keeps members of a context or request root direct" do
+        reach_of("def load(env)\n  sink(env.params.url[#{file}])\nend").should eq({"env.params.url[\"file\"]", true})
+        reach_of("def load(context)\n  sink(context.request.cookies)\nend").should eq({"context.request.cookies", true})
+      end
+
+      it "keeps an argument of a documented type direct" do
+        reach_of("def load(params : HTTP::Request)\n  sink(params.cookies)\nend").should eq({"params.cookies", true})
+      end
+
+      it "keeps routed parameters, declared parameters and configured sources direct" do
+        reach_of("@[ARTA::Get(\"/files\")]\ndef show(name : String)\n  sink(name)\nend").should eq({"name", true})
+        reach_of("class Show < Action\n  param name : String\n\n  def run\n    sink(name)\n  end\nend").should eq({"name", true})
+        extra = [Flow::RequestSource.new(Flow::CallPatternSet.from_config(["current_input"]))] of Flow::TaintSource
+        reach_of("sink(current_input)", extra).should eq({"current_input", true})
+      end
+
+      it "keeps the roots known by other names direct" do
+        reach_of("def load(request)\n  sink(request.cookies)\nend").should eq({"request.cookies", true})
+        reach_of("def load(env)\n  sink(env.params.query[#{file}])\nend").should eq({"env.params.query[\"file\"]", true})
+      end
+
+      it "tells the three routes apart" do
+        route_of("def load(params)\n  sink(params[#{file}])\nend").should eq Flow::Tracer::Route::HandedIn
+        route_of("def load\n  sink(params[#{file}])\nend").should eq Flow::Tracer::Route::Direct
+        route_of("def load(params)\n  sink(helper(params[#{file}]))\nend").should eq Flow::Tracer::Route::ThroughCall
+        route_of("def load\n  sink(helper(params[#{file}]))\nend").should eq Flow::Tracer::Route::ThroughCall
+        route_of("def load(params)\n  sink(\"a\")\nend").should be_nil
+      end
+
+      it "lets a direct origin win over a handed in one and a handed in one over a call" do
+        route_of("def load(params)\n  sink(\"\#{params[#{file}]}\#{params[\"x\"]}\")\nend").should eq Flow::Tracer::Route::HandedIn
+        route_of("def load(params)\n  sink(helper(params[#{file}], env.params.query[\"x\"]))\nend").should eq Flow::Tracer::Route::ThroughCall
+        route_of("def load(params)\n  sink(\"\#{helper(params[#{file}])}\#{env.params.query[\"x\"]}\")\nend").should eq Flow::Tracer::Route::Direct
+        route_of("def load(params)\n  sink(\"\#{helper(env.params.query[\"x\"])}\#{params[#{file}]}\")\nend").should eq Flow::Tracer::Route::HandedIn
+      end
+
+      it "reads the value of an accessor that the class declares as its instance variable" do
+        code = "class Handler\n  getter params : HTTP::Params\n\n  def initialize(context : HTTP::Server::Context)\n    @params = context.request.query_params\n    sink(params[#{file}])\n  end\nend"
+        reach_of(code).should eq({"context.request.query_params", true})
+      end
+
+      it "reads an accessor of a list type as no request data" do
+        reach_of("class Tool\n  getter params : Array(String)\n\n  def run\n    sink(params[0])\n  end\nend").should be_nil
+        reach_of("class Bundle\n  getter files : Array(String)\n\n  def run\n    sink(files.first)\n  end\nend").should be_nil
+        reach_of("class Job\n  getter request : Job::Request\n\n  def run\n    sink(request.path)\n  end\nend").should be_nil
+      end
+
+      it "treats an own method like an unseen call and reads its name or return type" do
+        route_of("class Tool\n  def params\n  end\n\n  def run\n    sink(params[#{file}])\n  end\nend").should eq Flow::Tracer::Route::HandedIn
+        route_of("class Tool\n  def params : Array(String)\n  end\n\n  def run\n    sink(params[0])\n  end\nend").should be_nil
+        route_of("class Tool\n  def files\n  end\n\n  def run\n    sink(files.first)\n  end\nend").should be_nil
+        route_of("class Tool\n  def run\n    sink(files.first)\n  end\nend").should eq Flow::Tracer::Route::Direct
+      end
+
+      it "does not read an argument that holds a sequence as request data" do
+        reach_of("def load(params : Array(String))\n  sink(params)\nend").should be_nil
+        origin_of("def load(params : Array(String))\n  sink(params)\nend").should be_nil
       end
     end
   end

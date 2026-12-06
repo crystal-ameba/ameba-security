@@ -18,11 +18,29 @@ module Ameba::Security::Flow
 
     STDLIB_TYPES = Set.new({{ read_file("#{__DIR__}/stdlib_types.txt").lines }})
 
-    record Reach, origin : Crystal::ASTNode, direct : Bool
+    enum Route
+      Direct
+      HandedIn
+      ThroughCall
+    end
 
-    private record State, visited : Set(Binding), depth : Int32, indirect : Bool = false do
+    record Reach, origin : Crystal::ASTNode, route : Route do
+      def direct : Bool
+        route.direct?
+      end
+    end
+
+    private record State, visited : Set(Binding), depth : Int32, route : Route = Route::Direct do
       def deeper : State
-        State.new(visited, depth + 1, indirect)
+        State.new(visited, depth + 1, route)
+      end
+
+      def accepts_handed_in? : Bool
+        !route.direct?
+      end
+
+      def through_call? : Bool
+        route.through_call?
       end
 
       def exhausted? : Bool
@@ -43,29 +61,37 @@ module Ameba::Security::Flow
     end
 
     def indirect_origin(node : Crystal::ASTNode, frame : Frame) : Crystal::ASTNode?
-      reach(node, frame).try { |found| found.origin unless found.direct }
+      reach(node, frame).try { |found| found.origin if found.route.through_call? }
     end
 
     def reach(node : Crystal::ASTNode, frame : Frame) : Reach?
-      direct = origin(node, frame)
-      return Reach.new(direct, true) if direct
-
-      indirect = trace(node, frame, State.new(Set(Binding).new, 0, true))
-      Reach.new(indirect, false) if indirect
+      Route.each do |route|
+        found = trace(node, frame, State.new(Set(Binding).new, 0, route))
+        return Reach.new(found, route) if found
+      end
     end
 
     private def trace(node : Crystal::ASTNode, frame : Frame, state : State) : Crystal::ASTNode?
       return if state.exhausted? || @sanitizers.matches?(node, frame) || neutral?(node)
       return node if @sources.any?(&.matches?(node, frame))
+      return node if state.accepts_handed_in? && @sources.any?(&.handed_in?(node, frame))
 
       state = state.deeper
-      return trace_variable(node, frame, state) if node.is_a?(Crystal::Var) || node.is_a?(Crystal::InstanceVar)
+      name = variable_name(node, frame)
+      return trace_variable(name, frame, state) if name
 
       first_origin(children(node, frame, state), frame, state)
     end
 
-    private def trace_variable(var : Crystal::Var | Crystal::InstanceVar, frame : Frame, state : State) : Crystal::ASTNode?
-      binding = frame.lookup(var.name)
+    private def variable_name(node : Crystal::ASTNode, frame : Frame) : String?
+      case node
+      when Crystal::Var, Crystal::InstanceVar then node.name
+      when Crystal::Call                      then frame.accessor_variable(node)
+      end
+    end
+
+    private def trace_variable(name : String, frame : Frame, state : State) : Crystal::ASTNode?
+      binding = frame.lookup(name)
       return unless binding && state.visited.add?(binding)
 
       case binding.kind
@@ -147,7 +173,7 @@ module Ameba::Security::Flow
     private def carries_arguments?(call : Crystal::Call, frame : Frame, state : State) : Bool
       return true if call.name.in?(@argument_methods) || stdlib_type?(call.obj, frame)
 
-      state.indirect && !call.name.in?(LOOKUP_METHODS)
+      state.through_call? && !call.name.in?(LOOKUP_METHODS)
     end
 
     private def stdlib_type?(obj : Crystal::ASTNode?, frame : Frame) : Bool

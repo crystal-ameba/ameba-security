@@ -614,5 +614,18 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "request data under a parameters name" do
+      it "flags a request value against the result of a call on an argument called params" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          class Check
+            def ok?(params, env)
+              env.request.headers["X-Token"] == expected_token(params["token"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+    end
   end
 end

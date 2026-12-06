@@ -10,6 +10,24 @@ private def kind_at_sink(code : String) : Flow::Roots::Kind?
   result
 end
 
+private def handed_in_at_sink(code : String) : Bool?
+  result = nil
+  visit_flow(code) do |node, frame|
+    next unless node.is_a?(Crystal::Call) && node.name == "sink"
+
+    result = Flow::Roots.handed_in?(node.args.first, frame)
+  end
+  result
+end
+
+private def own_kind(declaration : String, expression : String) : Flow::Roots::Kind?
+  kind_at_sink("class Tool\n  #{declaration}\n\n  def run\n    sink(#{expression})\n  end\nend")
+end
+
+private def own_handed_in(declaration : String, expression : String) : Bool?
+  handed_in_at_sink("class Tool\n  #{declaration}\n\n  def run\n    sink(#{expression})\n  end\nend")
+end
+
 private def origin_text(code : String) : String?
   origin_of(code)
 end
@@ -198,6 +216,86 @@ module Ameba::Security::Flow
       it "does not follow a value whose type is another class" do
         origin_text("def a(req : Settings)\n  sink(req.path)\nend").should be_nil
         origin_text("def a(env : TestEnv)\n  sink(env.params[\"a\"])\nend").should be_nil
+      end
+    end
+
+    describe "accessor of the class" do
+      it "reads an own accessor like its instance variable" do
+        own_kind("getter request : HTTP::Request", "request").should eq Roots::Kind::Request
+        own_kind("getter request", "request").should eq Roots::Kind::Request
+        own_kind("getter request : Job::Request", "request.path").should be_nil
+        own_kind("getter params : Array(String)", "params").should be_nil
+        own_kind("getter files : Array(String)", "files").should be_nil
+        own_kind("getter files", "files").should be_nil
+        own_kind("getter params : Hash(String, String)", "params").should eq Roots::Kind::Parameters
+        own_kind("property params", "params").should eq Roots::Kind::Parameters
+      end
+
+      it "reads the predicate and bang forms" do
+        own_kind("getter! params : Hash(String, String)?", "params").should eq Roots::Kind::Parameters
+        own_kind("getter! params : Hash(String, String)?", "params?").should eq Roots::Kind::Parameters
+        own_kind("getter params : Hash(String, String)", "params?").should be_nil
+        own_kind("property! params", "params").should eq Roots::Kind::Parameters
+        own_kind("getter? cookies", "cookies?").should eq Roots::Kind::Parameters
+        own_kind("getter? cookies", "cookies").should eq Roots::Kind::Parameters
+      end
+
+      it "tells an own accessor that is request data only by its name" do
+        own_handed_in("getter params : Hash(String, String)", "params").should be_true
+        own_handed_in("property params", "params").should be_true
+        own_handed_in("getter params : Array(String)", "params").should be_false
+        own_handed_in("getter request", "request").should be_false
+        own_handed_in("getter other : String", "params").should be_false
+      end
+    end
+
+    describe "method of the class" do
+      it "reads an own method by its return type or its name" do
+        own_kind("def params\nend", "params").should eq Roots::Kind::Parameters
+        own_kind("def params : Array(String)\nend", "params").should be_nil
+        own_kind("def params : Hash(String, String)\nend", "params").should eq Roots::Kind::Parameters
+        own_kind("def request : HTTP::Request\nend", "request.path").should be_nil
+        own_kind("def request : HTTP::Request\nend", "request").should eq Roots::Kind::Request
+        own_kind("def request\nend", "request").should eq Roots::Kind::Request
+        own_kind("def files\nend", "files").should be_nil
+        own_kind("private def files\nend", "files").should be_nil
+        own_kind("def self.files\nend", "files").should be_nil
+      end
+
+      it "reads a member of a module body" do
+        handed_in_at_sink("module Tool\n  def files\n  end\n\n  def run\n    sink(files)\n  end\nend").should be_false
+        handed_in_at_sink("module Tool\n  def params\n  end\n\n  def run\n    sink(params)\n  end\nend").should be_true
+        kind_at_sink("module Tool\n  def files\n  end\n\n  def run\n    sink(files)\n  end\nend").should be_nil
+        kind_at_sink("module Tool\n  def run\n    sink(files)\n  end\nend").should eq Roots::Kind::Parameters
+      end
+
+      it "tells an own method that is request data only by its name" do
+        own_handed_in("def params\nend", "params").should be_true
+        own_handed_in("def params : Array(String)\nend", "params").should be_false
+        own_handed_in("def request\nend", "request").should be_false
+        own_handed_in("def other\nend", "params").should be_false
+      end
+    end
+
+    describe "handed in" do
+      it "tells a parameters root that is request data only by its name" do
+        handed_in_at_sink("def a(params)\n  sink(params)\nend").should be_true
+        handed_in_at_sink("def a(params : Hash(String, String))\n  sink(params)\nend").should be_true
+        handed_in_at_sink("items.each { |cookies| sink(cookies) }").should be_true
+        handed_in_at_sink("class A\n  def a\n    sink(@params)\n  end\nend").should be_true
+        handed_in_at_sink("class A\n  getter params : Hash(String, String)\n\n  def a\n    sink(params)\n  end\nend").should be_true
+      end
+
+      it "does not tell a root of a documented type or position" do
+        handed_in_at_sink("def a(params : HTTP::Request)\n  sink(params)\nend").should be_false
+        handed_in_at_sink("get \"/a\" do |env|\n  sink(env)\nend").should be_false
+        handed_in_at_sink("class A\n  @params : HTTP::Request\n\n  def a\n    sink(@params)\n  end\nend").should be_false
+      end
+
+      it "does not tell the accessor of the framework or a root known by another name" do
+        handed_in_at_sink("class A\n  def a\n    sink(params)\n  end\nend").should be_false
+        handed_in_at_sink("class A\n  getter other : String\n\n  def a\n    sink(params)\n  end\nend").should be_false
+        handed_in_at_sink("def a(env)\n  sink(env)\nend").should be_false
       end
     end
   end

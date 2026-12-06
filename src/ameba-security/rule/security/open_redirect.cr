@@ -69,7 +69,7 @@ module Ameba::Rule::Security
 
     HIGH_MSG     = "Redirect target comes from request data; redirect to a local path or check the host against an allow-list"
     MEDIUM_MSG   = "Redirect target comes from the request path or a request header; redirect to a local path or check the host against an allow-list"
-    INDIRECT_MSG = "Redirect target may come from request data through a call the rule cannot see into; redirect to a local path or check the host against an allow-list"
+    INDIRECT_MSG = "Redirect target may come from request data that the rule cannot follow to its origin; redirect to a local path or check the host against an allow-list"
     CHECKED_MSG  = "Redirect target may come from request data; make sure the check rejects `//` and backslash prefixes"
 
     REDIRECT_NAMES         = %w[redirect redirect_to]
@@ -260,7 +260,9 @@ module Ameba::Rule::Security
     private def piece_reach(piece : Piece, depth : Int32) : Flow::Tracer::Reach?
       return request_reach(piece.node, piece.frame, depth + 1) unless piece.incoming
 
-      Flow::Tracer::Reach.new(piece.node, true) if request_source.matches?(piece.node, piece.frame)
+      return Flow::Tracer::Reach.new(piece.node, Flow::Tracer::Route::Direct) if request_source.matches?(piece.node, piece.frame)
+
+      Flow::Tracer::Reach.new(piece.node, Flow::Tracer::Route::HandedIn) if request_source.handed_in?(piece.node, piece.frame)
     end
 
     private def derived_reach(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Flow::Tracer::Reach?

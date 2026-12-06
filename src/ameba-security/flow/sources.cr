@@ -1,6 +1,10 @@
 module Ameba::Security::Flow
   abstract class TaintSource
     abstract def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+
+    def handed_in?(node : Crystal::ASTNode, frame : Frame) : Bool
+      false
+    end
   end
 
   class RequestSource < TaintSource
@@ -49,11 +53,21 @@ module Ameba::Security::Flow
     end
 
     def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
-      return true if @extra.matches?(node, frame) || routed_parameter?(node, frame) || declared_name?(node, frame)
-      return true if form_part_member?(node, frame)
+      return true if documented?(node, frame)
 
       chain = chain(node)
-      !chain.nil? && carrying?(Roots.kind(chain[0], frame), chain[1])
+      !chain.nil? && carrying?(Roots.kind(chain[0], frame), chain[1]) && !Roots.handed_in?(chain[0], frame)
+    end
+
+    def handed_in?(node : Crystal::ASTNode, frame : Frame) : Bool
+      return false if documented?(node, frame)
+
+      chain = chain(node)
+      !chain.nil? && Roots.handed_in?(chain[0], frame)
+    end
+
+    private def documented?(node : Crystal::ASTNode, frame : Frame) : Bool
+      @extra.matches?(node, frame) || routed_parameter?(node, frame) || declared_name?(node, frame) || form_part_member?(node, frame)
     end
 
     private def carrying?(kind : Roots::Kind?, members : Array(String)) : Bool

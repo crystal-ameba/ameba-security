@@ -448,7 +448,7 @@ module Ameba::Rule::Security
 
       it "flags a response found by its declared type" do
         expect_issue subject, <<-CRYSTAL, msg: high
-          def go(res : HTTP::Server::Response, params)
+          def go(res : HTTP::Server::Response)
             res.redirect(params["next"])
                        # ^^^^^^^^^^^^^^ error: %{msg}
           end
@@ -759,6 +759,34 @@ module Ameba::Rule::Security
         expect_no_issues subject, <<-CRYSTAL
           macro redirect_back
             env.redirect(env.params.query["next"])
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def go
+            redirect_to params["return_to"]
+                      # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-CRYSTAL
+          def go(params)
+            redirect_to params["return_to"]
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg
+          def go(params)
+            redirect_to params["return_to"]
+                      # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
