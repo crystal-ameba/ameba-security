@@ -30,15 +30,13 @@ module DocumentedApi
   record TypeApi, instance : Signatures, klass : Signatures
 
   macro signatures_of(name, class_side)
-    %signatures = Signatures.new
     {% type = parse_type(name).resolve %}
     {% type = type.class if class_side %}
+    {% definitions = [] of Nil %}
     {% for owner in [type] + type.ancestors %}
-      {% for definition in owner.methods.select { |method| method.visibility == :public || method.name.stringify == "initialize" } %}
-        (%signatures[{{ definition.name.stringify }}] ||= Array(Array(String)).new) << ({{ definition.args.map(&.name.stringify) }} of String)
-      {% end %}
+      {% definitions = definitions + owner.methods.select { |method| method.visibility == :public || method.name.stringify == "initialize" } %}
     {% end %}
-    %signatures
+    DocumentedApi.parse_signatures({{ definitions.map { |definition| ([definition.name] + definition.args.map(&.name)).join("\t") }.join("\n") }})
   end
 
   macro api_index(*names)
@@ -50,11 +48,8 @@ module DocumentedApi
   end
 
   macro top_level_api
-    %signatures = Signatures.new
-    {% for definition in @top_level.methods.select { |method| method.visibility == :public } %}
-      (%signatures[{{ definition.name.stringify }}] ||= Array(Array(String)).new) << ({{ definition.args.map(&.name.stringify) }} of String)
-    {% end %}
-    TypeApi.new(%signatures, Signatures.new)
+    {% definitions = @top_level.methods.select { |method| method.visibility == :public } %}
+    TypeApi.new(DocumentedApi.parse_signatures({{ definitions.map { |definition| ([definition.name] + definition.args.map(&.name)).join("\t") }.join("\n") }}), Signatures.new)
   end
 
   macro enum_values(*names)
@@ -132,6 +127,13 @@ module DocumentedApi
   record Problem, label : String, entry : String, reason : String do
     def to_s(io : IO) : Nil
       io << label << ": " << entry << " " << reason
+    end
+  end
+
+  def self.parse_signatures(table : String) : Signatures
+    table.each_line.each_with_object(Signatures.new) do |line, signatures|
+      name, *arguments = line.split('\t')
+      (signatures[name] ||= Array(Array(String)).new) << arguments
     end
   end
 
