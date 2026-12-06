@@ -1,0 +1,120 @@
+require "../spec_helper"
+
+ROBUSTNESS_STATEMENTS = {
+  "mutual assignment"                => ["a = b", "b = a", "File.read(a)"],
+  "self assignment"                  => ["a = \"x\"", "a = a", "File.read(a)"],
+  "self or assignment"               => ["a = \"x\"", "a ||= a", "File.read(a)"],
+  "swap"                             => ["a = IO::Memory.new", "b = IO::Memory.new", "a, b = b, a", "a.gets_to_end"],
+  "swap inside a block"              => ["a = \"x\"", "b = \"y\"", "[1].each { a, b = b, a }", "File.read(a)"],
+  "rotation of three"                => ["a = \"x\"", "b = \"y\"", "c = \"z\"", "a, b, c = b, c, a", "File.read(a)"],
+  "interpolation of itself"          => ["path = \"x\"", "path = \"\#{path}/x\"", "File.read(path)"],
+  "call on itself"                   => ["value = \"x\"", "value = value.strip", "File.read(value)"],
+  "request value swapped"            => ["a = params[\"x\"]", "b = a", "a, b = b, a", "File.read(a)"],
+  "append to itself"                 => ["path = \"x\"", "path += path", "path << path", "File.read(path)"],
+  "dense mutual assignments"         => ["a = b + c + d + e + f", "b = a + c + d + e + f", "c = a + b + d + e + f", "d = a + b + c + e + f", "e = a + b + c + d + f", "f = a + b + c + d + e", "a = b + c + d + e + f", "b = a + c + d + e + f", "c = a + b + d + e + f", "d = a + b + c + e + f", "e = a + b + c + d + f", "f = a + b + c + d + e", "File.read(a)", "system(\"ls \#{a}\")", "db.query(\"select 1 where x = '\#{a}'\")", "redirect_to a", "\"<b>\#{a}</b>\"", "Regex.new(a)"],
+  "quoted list assigned from itself" => ["items = \"x\"", "other = items", "items = other", "db.query(\"select 1 where id in (\#{items.join(\",\")})\")", "db.query(\"select 1 where id in (\#{other.map { |i| \"'\#{i}'\" }.join(\",\")})\")"],
+  "swap of two variables twice"      => ["a = \"x\"", "b = \"y\"", "a, b = b, a", "b, a = a, b", "system(\"ls \#{a}\")"],
+}
+
+ROBUSTNESS_DEFINITIONS = {
+  "request body pipe" => [
+    "def pipe(a, b)",
+    "  input = IO::Memory.new",
+    "  output = IO::Memory.new",
+    "  input, output = output, input",
+    "  input.gets_to_end",
+    "end",
+  ],
+  "request body pipe with an overload" => [
+    "def pipe(x)",
+    "  input = IO::Memory.new",
+    "  output = IO::Memory.new",
+    "  input, output = output, input",
+    "  input.gets_to_end",
+    "end",
+    "",
+    "def pipe(io : IO, x)",
+    "  io << pipe(x)",
+    "end",
+  ],
+  "swap of two instance variables" => [
+    "def run",
+    "  @a = \"x\"",
+    "  @b = \"y\"",
+    "  @a, @b = @b, @a",
+    "  File.read(@a)",
+    "end",
+  ],
+  "own accessor assigned from itself" => [
+    "getter params",
+    "",
+    "def run",
+    "  @params = params",
+    "  File.read(params[\"file\"])",
+    "end",
+  ],
+  "typed own accessor assigned from itself" => [
+    "getter params : Hash(String, String)",
+    "",
+    "def run",
+    "  @params = params",
+    "  File.read(params[\"file\"])",
+    "end",
+  ],
+  "method that calls itself" => [
+    "def run(name)",
+    "  File.read(run(name))",
+    "end",
+  ],
+  "method that calls itself without arguments" => [
+    "def params",
+    "  params",
+    "end",
+    "",
+    "def run",
+    "  File.read(params[\"file\"])",
+    "end",
+  ],
+  "methods that call each other" => [
+    "def one",
+    "  two",
+    "end",
+    "",
+    "def two",
+    "  system(\"ls \#{one}\")",
+    "end",
+  ],
+}
+
+private def robustness_sources : Hash(String, String)
+  sources = Hash(String, String).new
+  ROBUSTNESS_STATEMENTS.each do |name, lines|
+    sources["#{name} at the top level"] = lines.join('\n')
+    sources["#{name} in a method"] = "class Sample\n  def run(params)\n#{lines.map { |line| "    #{line}" }.join('\n')}\n  end\nend"
+  end
+  ROBUSTNESS_DEFINITIONS.each do |name, lines|
+    sources["#{name} at the top level"] = lines.join('\n')
+    sources["#{name} in a class"] = "class Sample\n#{lines.map { |line| line.empty? ? line : "  #{line}" }.join('\n')}\nend"
+  end
+  sources
+end
+
+private def robustness_rules : Array(Ameba::Rule::Base)
+  {% begin %}
+    [
+      {% for rule in Ameba::Rule::Security::Base.all_subclasses.reject(&.abstract?) %}
+        {{ rule }}.from_yaml("MinConfidence: Low").as(Ameba::Rule::Base),
+      {% end %}
+    ] of Ameba::Rule::Base
+  {% end %}
+end
+
+describe "Security rules on values that are assigned from each other" do
+  robustness_rules.each do |rule|
+    robustness_sources.each do |name, code|
+      it "finishes #{rule.class.name.split("::").last} on #{name}" do
+        rule.test(Ameba::Source.new(code, "src/sample.cr"))
+      end
+    end
+  end
+end

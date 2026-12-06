@@ -79,28 +79,29 @@ module Ameba::Rule::Security
       call.args.size == COPY_ARGUMENTS && !limited
     end
 
-    private def request_body?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+    private def request_body?(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Bool
       case node
-      when Crystal::Call                       then request_body_call?(node, frame)
-      when Crystal::Var                        then request_body_variable?(node, frame)
-      when Crystal::Cast, Crystal::NilableCast then request_body?(node.obj, frame)
+      when Crystal::Call                       then request_body_call?(node, frame, visited)
+      when Crystal::Var                        then request_body_variable?(node, frame, visited)
+      when Crystal::Cast, Crystal::NilableCast then request_body?(node.obj, frame, visited)
       else                                          false
       end
     end
 
-    private def request_body_call?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      return request_body?(call.obj, frame) if call.name.in?(PASS_THROUGH)
+    private def request_body_call?(call : Crystal::Call, frame : Flow::Frame, visited : Set(Flow::Binding)) : Bool
+      return request_body?(call.obj, frame, visited) if call.name.in?(PASS_THROUGH)
 
       obj = call.obj
       call.name == BODY_METHOD && !obj.nil? && Flow::Roots.request?(obj, frame)
     end
 
-    private def request_body_variable?(variable : Crystal::Var, frame : Flow::Frame) : Bool
+    private def request_body_variable?(variable : Crystal::Var, frame : Flow::Frame, visited : Set(Flow::Binding)) : Bool
       return false unless binding = frame.lookup(variable.name)
-      return request_body?(binding.owner, frame) if binding.kind.block_parameter?
+      return false unless visited.add?(binding)
+      return request_body?(binding.owner, frame, visited) if binding.kind.block_parameter?
       return false if binding.assignments.any? { |assignment| limiter?(assignment.value, assignment.frame) }
 
-      binding.assignments.any? { |assignment| request_body?(assignment.value, assignment.frame) }
+      binding.assignments.any? { |assignment| request_body?(assignment.value, assignment.frame, visited) }
     end
 
     private def limiter?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
