@@ -331,6 +331,35 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "fallback values" do
+      it "allows a fallback with two safe sides" do
+        expect_no_issues low, <<-ECR, path: path
+          <p><%= HTML.escape(user.name) || "none" %></p>
+          ECR
+      end
+
+      it "allows a fallback after a number conversion or a constant lookup" do
+        expect_no_issues low, <<-ECR, path: path
+          <p><%= params["page"].to_i? || 1 %></p>
+          <p><%= Settings.get?("site") || "none" %></p>
+          ECR
+      end
+
+      it "flags a fallback after a method that returns a value or nil" do
+        expect_issue low, <<-ECR, path: path, msg: low_msg
+          <p><%= details.first? || "none" %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "treats a fallback with a text field side as a text field" do
+        expect_issue medium, <<-ECR, path: path, msg: msg
+          <p><%= "none" || user.name %></p>
+               # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+    end
+
     describe "properties" do
       it "uses the configured escape helpers" do
         expect_no_issues escape_helpers, <<-ECR, path: path

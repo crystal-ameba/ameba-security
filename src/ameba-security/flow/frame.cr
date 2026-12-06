@@ -30,9 +30,27 @@ module Ameba::Security::Flow
     getter enclosing = Array(Crystal::ASTNode).new
     getter annotations : Array(Crystal::Annotation)
     @call_names : Set(String)?
+    @request_declarations : RequestDeclarations?
 
-    def initialize(@node, @parent = nil, helpers : HelperIndex? = nil, @annotations = Array(Crystal::Annotation).new)
+    def initialize(
+      @node,
+      @parent = nil,
+      helpers : HelperIndex? = nil,
+      @annotations = Array(Crystal::Annotation).new,
+      @request_declarations = nil,
+    )
       @helpers = helpers || parent.try(&.helpers) || HelperIndex.empty
+    end
+
+    def request_declarations : RequestDeclarations
+      @request_declarations || parent.try(&.request_declarations) || RequestDeclarations.empty
+    end
+
+    def with_request_declarations(declarations : RequestDeclarations, &) : Nil
+      outer = @request_declarations
+      @request_declarations = declarations
+      yield
+      @request_declarations = outer
     end
 
     def child(node : Crystal::ASTNode) : Frame

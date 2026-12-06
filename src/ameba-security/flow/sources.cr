@@ -10,7 +10,7 @@ module Ameba::Security::Flow
 
     REQUEST_MEMBERS = %w[
       params query_params query path resource headers cookies body
-      form_params full_path hostname
+      form_params full_path hostname host
     ]
     CONTEXT_METHODS = %w[
       fetch_query_params fetch_path_params fetch_json_params
@@ -19,13 +19,15 @@ module Ameba::Security::Flow
 
     ROUTE_NAMES = %w[get post put patch delete head options websocket route]
 
-    TEXT_TYPE = "String"
+    MAPPING_NAMES = %w[MapRequestBody MapQueryString]
+
+    BODY_ARGUMENT = "body"
 
     def initialize(@extra : CallPatternSet = CallPatternSet.new)
     end
 
     def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
-      return true if @extra.matches?(node) || routed_parameter?(node, frame)
+      return true if @extra.matches?(node) || routed_parameter?(node, frame) || declared_name?(node, frame)
 
       segments = segments(node)
       return false if segments.nil? || segments.empty? || assigned_local?(node, frame)
@@ -46,35 +48,51 @@ module Ameba::Security::Flow
       return false unless binding && binding.kind.parameter?
 
       owner = binding.frame
-      return false unless owner.annotations.any? { |candidate| route?(candidate) }
+      routes = owner.annotations.select { |candidate| route?(candidate) }
+      return false if routes.empty?
 
       definition = owner.node
       return false unless definition.is_a?(Crystal::Def)
 
       arg = definition.args.find { |candidate| candidate.name == node.name }
-      !arg.nil? && text_restriction?(arg.restriction)
+      !arg.nil? && request_parameter?(arg, routes)
     end
 
     private def route?(candidate : Crystal::Annotation) : Bool
       candidate.path.names.last.downcase.in?(ROUTE_NAMES)
     end
 
-    private def text_restriction?(restriction : Crystal::ASTNode?) : Bool
-      restriction.nil? || mentions_text?(restriction)
+    private def request_parameter?(arg : Crystal::Arg, routes : Array(Crystal::Annotation)) : Bool
+      return true if RequestTypes.text?(arg.restriction)
+
+      (mapped?(arg) || named_as_body?(arg, routes)) && !RequestTypes.scalar?(arg.restriction)
     end
 
-    private def mentions_text?(type : Crystal::ASTNode) : Bool
-      case type
-      when Crystal::Path    then type.names.last == TEXT_TYPE
-      when Crystal::Union   then type.types.any? { |member| mentions_text?(member) }
-      when Crystal::Generic then generic_arguments(type).any? { |argument| mentions_text?(argument) }
-      else                       false
+    private def named_as_body?(arg : Crystal::Arg, routes : Array(Crystal::Annotation)) : Bool
+      routes.any? { |route| body_name(route) == arg.name }
+    end
+
+    private def body_name(route : Crystal::Annotation) : String?
+      value = route.named_args.try(&.find { |named| named.name == BODY_ARGUMENT }).try(&.value)
+      case value
+      when Crystal::SymbolLiteral, Crystal::StringLiteral then value.value
+      when Crystal::Call                                  then value.name if value.obj.nil? && value.args.empty?
       end
     end
 
-    private def generic_arguments(generic : Crystal::Generic) : Array(Crystal::ASTNode)
-      named = generic.named_args.try(&.map(&.value)) || Array(Crystal::ASTNode).new
-      generic.type_vars + named
+    private def mapped?(arg : Crystal::Arg) : Bool
+      arg.parsed_annotations.try(&.any? { |candidate| mapping?(candidate) }) || false
+    end
+
+    private def mapping?(candidate : Crystal::Annotation) : Bool
+      candidate.path.names.last.in?(MAPPING_NAMES)
+    end
+
+    private def declared_name?(node : Crystal::ASTNode, frame : Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && node.obj.nil? && node.args.empty?
+      return false if node.block || node.block_arg || node.named_args.try(&.present?)
+
+      frame.request_declarations.includes?(node.name) && frame.lookup(node.name).nil?
     end
 
     private def assigned_local?(node : Crystal::ASTNode, frame : Frame) : Bool

@@ -57,16 +57,31 @@ module Ameba::Rule::Security::HtmlSafety
     when Crystal::Expressions then node.expressions.last?.try { |last| html_safe?(last, frame, script, visited) } || false
     when Crystal::If, Crystal::Unless
       html_safe?(node.then, frame, script, visited) && html_safe?(node.else, frame, script, visited)
+    when Crystal::Or   then safe_fallback?(node, frame, script, visited)
     when Crystal::Call then safe_call_result?(node, frame, script, visited)
     when Crystal::Var  then safe_variable?(node, frame, script, visited)
     else                    false
     end
   end
 
+  private def safe_fallback?(node : Crystal::Or, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+    return false if nilable_value?(node.left, frame)
+
+    html_safe?(node.left, frame, script, visited) && html_safe?(node.right, frame, script, visited)
+  end
+
+  private def nilable_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    predicate?(node) && !known_value?(node, frame)
+  end
+
   private def neutral_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    known_value?(node, frame) || predicate?(node)
+  end
+
+  private def known_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
     return true if helper_call?(node) || Flow.constant?(node, frame) || Flow::Tracer.neutral?(node)
 
-    numeric_name?(node) || predicate?(node) || constant_lookup?(node, frame) || token_name?(node)
+    numeric_name?(node) || constant_lookup?(node, frame) || token_name?(node)
   end
 
   private def helper_call?(node : Crystal::ASTNode) : Bool

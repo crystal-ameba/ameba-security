@@ -1,4 +1,4 @@
-require "./html_safety"
+require "./text_fields"
 
 module Ameba::Rule::Security
   # A rule that disallows printing unescaped values in HTML templates.
@@ -40,12 +40,11 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class EcrUnescapedOutput < Base
-    include HtmlSafety
+    include TextFields
 
-    html_safety_properties do
+    text_field_properties do
       since_version "0.1.0"
       description "Disallows printing unescaped values in HTML templates"
-      text_field_names ["name", "title", "description", "display_name", "message", "error", "flash", "comment", "bio"] of String, as: Array(String)
     end
 
     MSG     = "Unescaped template output; wrap the value in `HTML.escape`"
@@ -230,10 +229,6 @@ module Ameba::Rule::Security
       return stored_text ? Confidence::Medium : Confidence::Low if context.text?
 
       stored_text ? Confidence::High : Confidence::Medium
-    end
-
-    private def text_field?(expression : Crystal::ASTNode) : Bool
-      final_name(expression).try(&.in?(text_field_names)) || false
     end
   end
 end

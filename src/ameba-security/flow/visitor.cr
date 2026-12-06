@@ -67,11 +67,17 @@ module Ameba::Security::Flow
 
     private def enter(node : Crystal::Call) : Bool
       node.obj.try(&.accept(self))
-      node.args.each(&.accept(self))
+      node.args.each { |argument| visit_argument(argument) }
       node.named_args.try(&.each(&.accept(self)))
       node.block_arg.try(&.accept(self))
       node.block.try { |block| visit_block(block, node) }
       false
+    end
+
+    private def visit_argument(argument : Crystal::ASTNode) : Nil
+      return argument.accept(self) unless argument.is_a?(Crystal::TypeDeclaration)
+
+      argument.value.try(&.accept(self))
     end
 
     private def enter(node : Crystal::Expressions) : Bool
@@ -99,11 +105,22 @@ module Ameba::Security::Flow
     private def enter(node : Crystal::Def) : Bool
       annotations = @preceding_annotations
       @preceding_annotations = Array(Crystal::Annotation).new
-      within(Frame.new(node, helpers: @frame.helpers, annotations: annotations)) do
+      frame = Frame.new(node, helpers: @frame.helpers, annotations: annotations, request_declarations: @frame.request_declarations)
+      within(frame) do
         declare_parameters(node.args, Binding::Kind::Parameter)
         declare_parameters([node.block_arg].compact, Binding::Kind::Parameter)
         node.body.accept(self)
       end
+      false
+    end
+
+    private def enter(node : Crystal::ClassDef) : Bool
+      @frame.with_request_declarations(RequestDeclarations.of(node)) { node.body.accept(self) }
+      false
+    end
+
+    private def enter(node : Crystal::ModuleDef) : Bool
+      @frame.with_request_declarations(RequestDeclarations.empty) { node.body.accept(self) }
       false
     end
 

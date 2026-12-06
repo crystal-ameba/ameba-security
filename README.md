@@ -62,7 +62,9 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `OpenRedirect` | Redirects to a target that comes from request data |
 | `PathTraversal` | File paths built from request data |
 | `PredictableTempFile` | Files created at a guessable path in a shared temp folder |
+| `RawHtmlOutput` | Unescaped values written into a page with a raw output helper |
 | `RegexInterpolation` | Regular expressions built from an unescaped value |
+| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` |
 | `SecretEnvFallback` | Literal fallbacks for secrets read from the environment |
 | `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request |
@@ -74,6 +76,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnanchoredHostRegex` | Host checks with a pattern that is not anchored |
 | `UnboundedRequestBodyRead` | Request body read without a size limit |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound |
+| `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query |
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES |
 
@@ -89,7 +92,7 @@ Each finding has a confidence level. Only high-confidence findings are shown by 
 | Medium | Likely risky, but it depends on context the rule cannot see |
 | Low | Worth a look during a review |
 
-Seven rules are for audits and report nothing by default: `CookieWithoutSecurityFlags`, `HttpClientWithoutTimeouts`, `PredictableTempFile`, `RegexInterpolation`, `SecretFileDefaultPermissions`, `UnanchoredHostRegex` and `UnboundedRequestBodyRead`. Lower their `MinConfidence` to use them.
+Eight rules are for audits and report nothing by default: `CookieWithoutSecurityFlags`, `HttpClientWithoutTimeouts`, `PredictableTempFile`, `RegexInterpolation`, `SecretFileDefaultPermissions`, `UnanchoredHostRegex`, `UnboundedRequestBodyRead` and `UnscopedRecordLookup`. Lower their `MinConfidence` to use them.
 
 ## Configuration
 
@@ -103,7 +106,7 @@ Security/PathTraversal:
     - MyApp::Input.value
 ```
 
-Out of the box, request data means the usual request objects, such as `params`, `cookies`, `request.headers` and `request.body`. A `String` or untyped parameter of a method with a route annotation counts too.
+Out of the box, request data means the usual request objects, such as `params`, `cookies`, `request.headers` and `request.body`. A `String` or untyped parameter of a method with a route annotation counts too, and so do the path parameters and `param` declarations of an action class.
 
 Options that hold call names accept a bare name or a class method. `escape` matches `escape(x)` and `conn.escape(x)`. `Process.quote` matches only that call.
 

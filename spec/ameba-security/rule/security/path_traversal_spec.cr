@@ -515,6 +515,31 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a path parameter that an action class declares in its route" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          class Reports::Show < ApiAction
+            param format : String = "csv"
+
+            get "/reports/:report_name" do
+              send_data File.read("reports/#{report_name}.#{format}")
+                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not flag a numeric parameter of an action class" do
+        expect_no_issues medium_subject, <<-'CRYSTAL'
+          class Reports::Show < ApiAction
+            param page : Int32 = 1
+
+            get "/reports" do
+              send_data File.read("reports/#{page}")
+            end
+          end
+          CRYSTAL
+      end
+
       it "does not flag a parameter of a def without a route annotation at high confidence" do
         expect_no_issues subject, <<-CRYSTAL
           def show(name : String)
