@@ -4,12 +4,17 @@ module Ameba::Rule::Security
   # A rule that disallows using request data as the address of an outbound HTTP request.
   #
   # The server then fetches whatever address the client names, including
-  # internal services. Calls to `HTTP::Client`, `Crest` and `Halite` are
-  # checked. An address with a fixed scheme and host and a dynamic path is
-  # not reported.
+  # internal services. Class-level calls of `HTTP::Client`, `Crest` and
+  # `Halite` are checked with the verbs each documents, also the Halite
+  # chains that end in a verb (`Halite.headers(...).get(url)`) and a `URI`
+  # built from request data. Calls on a client object are not covered. An
+  # address whose scheme and host are fixed before the first dynamic part
+  # (for example a constant that holds them, followed by `/`) is not reported.
   #
-  # Request data that reaches the address has high confidence. When the
-  # method also checks the value or its host first, the confidence is low,
+  # With default settings request data that is seen reaching the address is
+  # reported. A value that went through a project method, or into a `gsub`
+  # replacement, is reported at medium confidence ("may"). When the method
+  # checks the value or its host before the call, the level drops one step,
   # because such a check may still let private addresses through.
   #
   # For example, this is considered invalid:
@@ -38,6 +43,8 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-918](https://cwe.mitre.org/data/definitions/918.html)
+  #
+  # Docs: [HTTP::Client](https://crystal-lang.org/api/latest/HTTP/Client.html), [URI](https://crystal-lang.org/api/latest/URI.html), [Crest](https://github.com/mamantoha/crest), [Halite](https://github.com/icyleaf/halite)
   class ServerSideRequestForgery < Base
     include RequestData
 
@@ -50,21 +57,37 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Request data is used as the address of an outbound request; check the host against an allow-list first"
+    MAY_MSG     = "Request data may be used as the address of an outbound request; check the host against an allow-list first"
     CHECKED_MSG = "Request data may reach the address of an outbound request; make sure the host check also rejects private addresses"
 
-    VERBS        = %w[get post put patch delete head options exec]
-    CLIENTS      = %w[HTTP::Client Crest Halite]
-    CLIENT_CALLS = Flow::CallPatternSet.new(CLIENTS.flat_map { |client| VERBS.map { |verb| "#{client}.#{verb}" } })
-    NEW_CALL     = Flow::CallPatternSet.new(%w[HTTP::Client.new])
-    EXEC_NAME    = "exec"
-    NEW_NAMES    = %w[host uri]
+    STDLIB_VERBS   = %w[get post put patch delete head options]
+    CREST_VERBS    = %w[get delete post put patch options head]
+    HALITE_VERBS   = %w[get head put post patch delete options]
+    HALITE         = "Halite"
+    HALITE_REQUEST = "Halite.request"
+    ENDPOINT_NAME  = "endpoint"
+
+    ADDRESS_FIRST = Flow::CallPatternSet.new(
+      STDLIB_VERBS.map { |verb| "HTTP::Client.#{verb}" } +
+      CREST_VERBS.flat_map { |verb| ["Crest.#{verb}", "Crest::Request.#{verb}"] } +
+      %w[Crest::Resource.new]
+    )
+    ADDRESS_SECOND = Flow::CallPatternSet.new(%w[HTTP::Client.exec Crest::Request.execute Crest::Request.new Halite.request])
+    NEW_CALL       = Flow::CallPatternSet.new(%w[HTTP::Client.new])
+    URI_NEW        = Flow::CallPatternSet.new(%w[URI.new])
+    NEW_NAMES      = %w[host uri]
+    URI_HOST_NAMES = %w[scheme host]
+    URI_HOST_SLOTS = 2
+
+    ADDRESS_NAMES    = %w[url uri endpoint]
+    ARGUMENT_METHODS = Flow::Tracer::ARGUMENT_METHODS - Flow::Tracer::REPLACEMENT_METHODS
 
     HOST_METHOD = "host"
     PARSE_CALL  = "URI.parse"
 
-    STRING_CONVERSIONS = %w[to_s to_str]
+    STRING_CONVERSION = "to_s"
 
-    HOST_PREFIX = /\A[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]+\//
+    CLOSED_HOST = /\A[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]+\//
     MAX_DEPTH   = 8
 
     @[YAML::Field(ignore: true)]
@@ -77,58 +100,136 @@ module Ameba::Rule::Security
     @tracer : Flow::Tracer?
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      return unless address = address_argument(node)
+      return unless address = address_argument(node, frame)
       return if fixed_host?(address, frame, 0)
-      return unless tracer.origin(address, frame)
+      return unless reach = address_reach(address, frame)
 
-      if host_checked?(address, frame)
-        report(source, address, CHECKED_MSG, Confidence::Low)
+      confidence = reach.direct ? Confidence::High : Confidence::Medium
+      if host_checked?(address, frame, node)
+        report(source, address, CHECKED_MSG, confidence.lower || Confidence::Low)
       else
-        report(source, address, MSG, Confidence::High)
+        report(source, address, reach.direct ? MSG : MAY_MSG, confidence)
       end
     end
 
-    private def address_argument(call : Crystal::Call) : Crystal::ASTNode?
+    private def address_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
       case
-      when CLIENT_CALLS.matches?(call)        then verb_address(call)
-      when NEW_CALL.matches?(call)            then constructor_address(call)
-      when extra_sink_patterns.matches?(call) then call.args.first?
+      when halite_verb?(call, frame)                 then halite_address(call)
+      when ADDRESS_FIRST.matches?(call, frame)       then address_at(call, 0)
+      when ADDRESS_SECOND.matches?(call, frame)      then address_at(call, 1)
+      when NEW_CALL.matches?(call, frame)            then constructor_address(call)
+      when extra_sink_patterns.matches?(call, frame) then call.args.first?
       end
     end
 
-    private def verb_address(call : Crystal::Call) : Crystal::ASTNode?
-      return call.args[1]? || call.args.first? if call.name == EXEC_NAME
+    private def halite_verb?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      return false unless call.name.in?(HALITE_VERBS) || call.name == ENDPOINT_NAME
 
-      call.args.first?
+      chain_root_named?(call, HALITE, frame)
+    end
+
+    private def halite_address(call : Crystal::Call) : Crystal::ASTNode?
+      address_at(call, 0) if call.name == ENDPOINT_NAME || !endpoint_chain?(call)
+    end
+
+    private def address_at(call : Crystal::Call, position : Int32) : Crystal::ASTNode?
+      call.args[position]? || call.named_args.try(&.find(&.name.in?(ADDRESS_NAMES))).try(&.value)
+    end
+
+    private def endpoint_chain?(call : Crystal::Call) : Bool
+      node = call.obj
+      while node.is_a?(Crystal::Call)
+        return true if node.name == ENDPOINT_NAME
+
+        node = node.obj
+      end
+      false
+    end
+
+    private def chain_root_named?(call : Crystal::Call, name : String, frame : Flow::Frame) : Bool
+      node = call.obj
+      while node.is_a?(Crystal::Call)
+        node = node.obj
+      end
+      Flow.constant_named?(node, name, frame)
     end
 
     private def constructor_address(call : Crystal::Call) : Crystal::ASTNode?
       call.args.first? || call.named_args.try(&.find(&.name.in?(NEW_NAMES))).try(&.value)
     end
 
+    private def address_reach(address : Crystal::ASTNode, frame : Flow::Frame) : Flow::Tracer::Reach?
+      reaches = traced_nodes(address, frame, 0).compact_map { |node, node_frame| tracer.reach(node, node_frame) }
+      reaches.find(&.direct) || reaches.first?
+    end
+
+    private def traced_nodes(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Array({Crystal::ASTNode, Flow::Frame})
+      inner = unwrapped(node) || node
+      return [{node, frame}] if depth > MAX_DEPTH
+      return uri_host_parts(inner).map { |part| {part, frame} } if inner.is_a?(Crystal::Call) && URI_NEW.matches?(inner, frame)
+
+      assignments = inner.is_a?(Crystal::Var) ? frame.lookup(inner.name).try(&.assignments) : nil
+      return [{node, frame}] if assignments.nil? || assignments.empty?
+
+      assignments.flat_map { |assignment| traced_nodes(assignment.value, assignment.frame, depth + 1) }
+    end
+
+    private def uri_host_parts(call : Crystal::Call) : Array(Crystal::ASTNode)
+      named = call.named_args.try(&.select(&.name.in?(URI_HOST_NAMES)).map(&.value)) || Array(Crystal::ASTNode).new
+      call.args.first(URI_HOST_SLOTS) + named
+    end
+
     private def fixed_host?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
-      return host_prefix?(node) if Flow.composed?(node)
+      return closed_host?(node, frame, depth) if Flow.composed?(node)
       return false unless node.is_a?(Crystal::Var)
 
       assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
       !assignments.empty? && assignments.all? { |assignment| fixed_host?(assignment.value, assignment.frame, depth + 1) }
     end
 
-    private def host_prefix?(node : Crystal::ASTNode) : Bool
-      leading = Flow.pieces(node).first?
-      leading.is_a?(Crystal::StringLiteral) && HOST_PREFIX.matches?(leading.value)
+    private def closed_host?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+      prefix = String.build do |text|
+        Flow.pieces(node).each do |piece|
+          literal = literal_text(piece, frame, depth)
+          break unless literal
+
+          text << literal
+        end
+      end
+      CLOSED_HOST.matches?(prefix)
     end
 
-    private def host_checked?(address : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      checks = Flow::ValueChecks.new(frame.root.node) { |form| derived_forms(form) }
+    private def literal_text(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : String?
+      return if depth > MAX_DEPTH
+
+      case node
+      when Crystal::StringLiteral then node.value
+      when Crystal::Path
+        value = frame.constants.resolve(node)
+        literal_text(value, frame, depth + 1) unless value.same?(node)
+      when Crystal::Var
+        assignments = frame.lookup(node.name).try(&.assignments)
+        assignment = assignments.try(&.first?)
+        literal_text(assignment.value, assignment.frame, depth + 1) if assignment && assignments.try(&.size) == 1
+      else
+        return unless Flow.composed?(node)
+
+        pieces = Flow.pieces(node)
+        parts = pieces.compact_map { |piece| literal_text(piece, frame, depth + 1) }
+        parts.join if parts.size == pieces.size
+      end
+    end
+
+    private def host_checked?(address : Crystal::ASTNode, frame : Flow::Frame, call : Crystal::Call) : Bool
+      checks = Flow::ValueChecks.new(frame.unit.node) { |form| derived_forms(form) }
       seeds = checks.seeds(address, frame)
       unwrapped(address).try { |inner| seeds << inner.to_s }
-      checks.checked?(seeds)
+      checks.checked?(seeds, call)
     end
 
     private def unwrapped(address : Crystal::ASTNode) : Crystal::ASTNode?
-      return unless address.is_a?(Crystal::Call) && address.name.in?(STRING_CONVERSIONS)
+      return unless address.is_a?(Crystal::Call) && address.name == STRING_CONVERSION
 
       address.obj
     end
@@ -147,7 +248,7 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns)
+      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns, Flow::Tracer::NEUTRAL_METHODS, ARGUMENT_METHODS)
     end
   end
 end

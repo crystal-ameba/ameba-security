@@ -35,6 +35,7 @@ module Ameba::Security::Flow
       when Crystal::ArrayLiteral, Crystal::TupleLiteral then node.elements
       when Crystal::If, Crystal::Unless                 then [node.then, node.else] of Crystal::ASTNode
       when Crystal::Or, Crystal::And                    then [node.left, node.right] of Crystal::ASTNode
+      when Crystal::Assign                              then [node.value] of Crystal::ASTNode
       when Crystal::Case                                then node.whens.map(&.body) + [node.else || Crystal::Nop.new] of Crystal::ASTNode
       end
     end

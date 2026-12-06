@@ -31,6 +31,7 @@ module Ameba::Security::Flow
     getter annotations : Array(Crystal::Annotation)
     @call_names : Set(String)?
     @request_declarations : RequestDeclarations?
+    @constants : ConstantTable?
 
     def initialize(
       @node,
@@ -38,12 +39,17 @@ module Ameba::Security::Flow
       helpers : HelperIndex? = nil,
       @annotations = Array(Crystal::Annotation).new,
       @request_declarations = nil,
+      @constants = nil,
     )
       @helpers = helpers || parent.try(&.helpers) || HelperIndex.empty
     end
 
     def request_declarations : RequestDeclarations
       @request_declarations || parent.try(&.request_declarations) || RequestDeclarations.empty
+    end
+
+    def constants : ConstantTable
+      @constants || parent.try(&.constants) || ConstantTable.empty
     end
 
     def with_request_declarations(declarations : RequestDeclarations, &) : Nil
@@ -75,6 +81,13 @@ module Ameba::Security::Flow
 
     def root : Frame
       parent.try(&.root) || self
+    end
+
+    def unit : Frame
+      outer = parent
+      return self if outer.nil? || (outer.root? && !outer.node.is_a?(Crystal::Def))
+
+      outer.unit
     end
 
     def lookup(name : String) : Binding?

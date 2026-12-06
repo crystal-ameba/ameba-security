@@ -1,6 +1,6 @@
 module Ameba::Security::Flow
   class HelperIndex
-    alias Sink = Crystal::Call -> Crystal::ASTNode?
+    alias Sink = (Crystal::Call, Frame) -> Crystal::ASTNode?
 
     private record Helper, definition : Crystal::Def, parameters : Set(String) do
       def argument_for(call : Crystal::Call) : Crystal::ASTNode?
@@ -27,7 +27,7 @@ module Ameba::Security::Flow
     @helpers : Hash(String, Array(Helper))?
 
     def self.empty : HelperIndex
-      new(Crystal::Nop.new) { nil }
+      new(Crystal::Nop.new) { |_call, _frame| nil }
     end
 
     def initialize(@ast : Crystal::ASTNode, @sanitizers : CallPatternSet = CallPatternSet.new, &@sink : Sink)
@@ -56,7 +56,7 @@ module Ameba::Security::Flow
       found.compare_by_identity
       Visitor.new(@ast) do |node, frame|
         next unless node.is_a?(Crystal::Call) && (definition = frame.root.node).is_a?(Crystal::Def)
-        next unless argument = @sink.call(node)
+        next unless argument = @sink.call(node, frame)
 
         reaching_parameters(definition, argument, frame).each do |name|
           (found[definition] ||= Set(String).new) << name

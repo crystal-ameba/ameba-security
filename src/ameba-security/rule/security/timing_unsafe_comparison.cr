@@ -1,4 +1,5 @@
 require "./request_data"
+require "./secret_names"
 
 module Ameba::Rule::Security
   # A rule that disallows comparing secrets with `==` or `!=`.
@@ -9,6 +10,21 @@ module Ameba::Rule::Security
   # The rule reports a keyed digest (`OpenSSL::HMAC`) or a request value
   # compared with a secret as high confidence, a plain digest as medium
   # confidence, and a comparison with a secret-like name as low confidence.
+  # A digest counts in its hex and Base64 forms too (`hexstring`,
+  # `Base64.strict_encode`).
+  # A secret is a value read from `ENV`, a constant or value with a secret
+  # name, or the `Authorization` and `Proxy-Authorization` request headers;
+  # an instance variable alone is no evidence, and two request values
+  # compared with each other are not reported. Secrets are found by naming
+  # convention: `SecretNames` and `NotSecretNames` hold words that a project
+  # can change. Files whose path matches `IgnoredPathPattern` (by default
+  # lexers and parsers) are not checked at low confidence, and neither is a
+  # comparison of two values with the same name (`item.token == token`),
+  # which is a lookup far more often than a secret check. A
+  # `Crypto::Subtle.constant_time_compare` call exempts only the comparison
+  # of the same two values. Only `==` and `!=` are covered, not `===`,
+  # `eql?`, `case`/`when` or `includes?`. With default settings the rule reports
+  # the high confidence shapes.
   #
   # For example, this is considered invalid:
   #
@@ -33,23 +49,16 @@ module Ameba::Rule::Security
   # Security/TimingUnsafeComparison:
   #   Enabled: true
   #   MinConfidence: High
-  #   SecretNames:
-  #     - token
-  #     - secret
-  #     - signature
-  #     - hmac
-  #     - csrf
-  #     - csrf_token
-  #     - api_key
-  #     - password
-  #     - password_hash
-  #     - digest
-  #     - nonce
-  #   IgnoredPathPattern: lexer|parser|token|scanner|syntax
+  #   SecretNames: [secret, password, passwd, pwd, pass, token, api_key, apikey, private_key, secret_key, signing_key, encryption_key, access_key, master_key, credential, credentials, salt, key_base, signature, hmac, csrf, digest, nonce]
+  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count, bytesize, line, method, host, scheme, version, origin, referer, accept, protocol]
+  #   ChecksumNames: [checksum, sum, etag, e_tag, hsh, md5, sha1, sha256, sha512, fingerprint]
+  #   IgnoredPathPattern: lexer|parser|scanner|syntax
   #   ExtraSources: []
   # ```
   #
   # Reference: [CWE-208](https://cwe.mitre.org/data/definitions/208.html)
+  #
+  # Docs: [Crypto::Subtle](https://crystal-lang.org/api/latest/Crypto/Subtle.html), [OpenSSL::HMAC](https://crystal-lang.org/api/latest/OpenSSL/HMAC.html), [Digest](https://crystal-lang.org/api/latest/Digest.html)
   class TimingUnsafeComparison < Base
     include RequestData
 
@@ -57,9 +66,16 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows comparing secrets with == or !="
       secret_names %w[
-        token secret signature hmac csrf csrf_token api_key password password_hash digest nonce
+        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
+        encryption_key access_key master_key credential credentials salt key_base
+        signature hmac csrf digest nonce
       ], as: Array(String)
-      ignored_path_pattern "lexer|parser|token|scanner|syntax"
+      not_secret_names %w[
+        ttl max limit prefix format url path file name header type kind id size length count
+        bytesize line method host scheme version origin referer accept protocol
+      ], as: Array(String)
+      checksum_names %w[checksum sum etag e_tag hsh md5 sha1 sha256 sha512 fingerprint], as: Array(String)
+      ignored_path_pattern "lexer|parser|scanner|syntax"
       extra_sources [] of String, as: Array(String)
     end
 
@@ -67,34 +83,43 @@ module Ameba::Rule::Security
     MSG_HIGH = "Secret compared with `==`; use `Crypto::Subtle.constant_time_compare`"
 
     COMPARISONS = %w[== !=]
-    SAFE_CALL   = "constant_time_compare"
+    SAFE_CALL   = Flow::CallPattern.parse("Crypto::Subtle.constant_time_compare")
 
-    KEYED_DIGESTS         = Flow::CallPatternSet.new(%w[HMAC.digest HMAC.hexdigest HMAC.base64digest])
-    DIGEST_METHODS        = %w[digest hexdigest base64digest]
-    DIGEST_FINALIZERS     = %w[final hexfinal]
-    DIGEST_UPDATERS       = %w[update <<]
-    DIGEST_CONSTRUCTOR    = "new"
-    DIGEST_NAMESPACE      = "Digest"
-    CHECKSUM_NAME_PATTERN = /checksum|sum|e_?tag|hsh|sha\d+|md5|fingerprint/
+    KEYED_DIGESTS      = Flow::CallPatternSet.new(%w[OpenSSL::HMAC.digest OpenSSL::HMAC.hexdigest])
+    ENCODERS           = Flow::CallPatternSet.new(%w[Base64.encode Base64.strict_encode Base64.urlsafe_encode])
+    HEX_STRING         = "hexstring"
+    DIGEST_METHODS     = %w[digest hexdigest base64digest]
+    DIGEST_FINALIZERS  = %w[final hexfinal]
+    DIGEST_UPDATERS    = %w[update <<]
+    DIGEST_CONSTRUCTOR = "new"
+    DIGEST_TYPES       = %w[Digest::MD5 Digest::SHA1 Digest::SHA256 Digest::SHA512 OpenSSL::Digest]
 
     INDEX_METHODS           = %w[[] []? fetch]
     PASSTHROUGH             = %w[not_nil! to_s strip chomp downcase upcase to_slice presence]
+    SLICE_SUFFIXES          = %w[.to_slice .to_s .bytes]
     ENV_READERS             = %w[[] []? fetch]
-    EXCLUDED_SUFFIXES       = %w[size bytesize type kind id line name]
-    METADATA_NAMES          = %w[method path host scheme version origin referer accept protocol]
+    ENV_NAME                = "ENV"
+    CREDENTIAL_HEADERS      = %w[authorization proxy-authorization]
     COMPARISON_OPERATOR_DEF = "=="
 
     @[YAML::Field(ignore: true)]
     @ignored_path_regex : Regex?
 
     @[YAML::Field(ignore: true)]
+    @matcher : SecretNames::Matcher?
+
+    @[YAML::Field(ignore: true)]
     @tracer : Flow::Tracer?
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless comparison?(node)
-      return if exempt_scope?(frame)
+      return if equality_operator?(frame)
 
-      confidence = confidence_for(source, node.obj.as(Crystal::ASTNode), node.args.first, frame)
+      left = node.obj.as(Crystal::ASTNode)
+      right = node.args.first
+      return if safely_compared?(left, right, frame)
+
+      confidence = confidence_for(source, left, right, frame)
       return unless confidence
 
       report(source, node, confidence.high? ? MSG_HIGH : MSG, confidence)
@@ -104,11 +129,37 @@ module Ameba::Rule::Security
       node.name.in?(COMPARISONS) && !node.obj.nil? && node.args.size == 1
     end
 
-    private def exempt_scope?(frame : Flow::Frame) : Bool
-      return true if frame.root.calls?(SAFE_CALL)
-
+    private def equality_operator?(frame : Flow::Frame) : Bool
       scope = frame.root.node
       scope.is_a?(Crystal::Def) && scope.name == COMPARISON_OPERATOR_DEF
+    end
+
+    private def safely_compared?(left : Crystal::ASTNode, right : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      collector = SafeCallCollector.new(frame)
+      frame.unit.node.accept(collector)
+      collector.calls.any? do |call|
+        first, second = call.args[0]?, call.args[1]?
+        next false unless first && second
+
+        (same_value?(left, first, frame) && same_value?(right, second, frame)) ||
+          (same_value?(left, second, frame) && same_value?(right, first, frame))
+      end
+    end
+
+    private def same_value?(operand : Crystal::ASTNode, argument : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      value_forms(operand, frame).intersects?(value_forms(argument, frame))
+    end
+
+    private def value_forms(node : Crystal::ASTNode, frame : Flow::Frame) : Set(String)
+      forms = Set{strip_conversion(node.to_s)}
+      return forms unless node.is_a?(Crystal::Var)
+
+      frame.lookup(node.name).try(&.assignments.each { |assignment| forms << strip_conversion(assignment.value.to_s) })
+      forms
+    end
+
+    private def strip_conversion(text : String) : String
+      SLICE_SUFFIXES.reduce(text) { |result, suffix| result.chomp(suffix) }
     end
 
     private def confidence_for(source, left : Crystal::ASTNode, right : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
@@ -120,7 +171,9 @@ module Ameba::Rule::Security
 
     private def pair_confidence(source, subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
       return Confidence::High if keyed_digest?(subject, frame) && !Flow.constant?(other, frame)
-      return Confidence::High if request_against_secret?(subject, other, frame)
+      if confidence = request_against_secret(subject, other, frame)
+        return confidence
+      end
       return Confidence::Medium if plain_digest?(subject, frame) && comparable_with_digest?(other, frame)
       Confidence::Low if name_only?(source, subject, other, frame)
     end
@@ -132,35 +185,54 @@ module Ameba::Rule::Security
     private def same_data_field?(subject : Crystal::ASTNode, other : Crystal::ASTNode) : Bool
       return false if subject.is_a?(Crystal::InstanceVar) || other.is_a?(Crystal::InstanceVar)
 
-      final_name(subject) == final_name(other)
+      final_name(subject).try(&.downcase) == final_name(other).try(&.downcase)
     end
 
-    private def request_against_secret?(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return false unless tracer.origin(subject, frame) && tracer.origin(other, frame).nil?
+    private def request_against_secret(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
+      reach = tracer.reach(other, frame)
+      return if reach.try(&.direct)
+      return unless secret_like?(other, frame) || (reach.nil? && carries_secret?(subject, other, frame))
 
-      secret_like?(other)
+      traced_confidence(tracer, subject, frame)
+    end
+
+    private def carries_secret?(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false if Flow.constant?(other, frame)
+
+      credential_header_value?(subject, frame) || secret_named?(subject)
     end
 
     private def comparable_with_digest?(other : Crystal::ASTNode, frame : Flow::Frame) : Bool
       return false if Flow.constant?(other, frame)
 
       name = final_name(other)
-      name.nil? || !name.matches?(CHECKSUM_NAME_PATTERN)
+      name.nil? || !matcher.named?(name, checksum_names)
     end
 
-    private def secret_like?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::InstanceVar) || secret_constant?(node) || env_read?(node) || secret_named?(node)
+    private def secret_like?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      secret_constant?(node) || env_read?(node, frame) || credential_header_value?(node, frame) || secret_named?(node)
+    end
+
+    private def credential_header_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      through_assignments(node, frame) { |value, _| credential_header?(value) }
+    end
+
+    private def credential_header?(node : Crystal::ASTNode) : Bool
+      return false unless node.is_a?(Crystal::Call) && node.name.in?(INDEX_METHODS)
+      return false unless node.obj.as?(Crystal::Call).try(&.name) == "headers"
+
+      key = node.args.first?.as?(Crystal::StringLiteral)
+      !key.nil? && key.value.downcase.in?(CREDENTIAL_HEADERS)
     end
 
     private def secret_constant?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::Path) && secret_name?(normalize(node.names.last))
+      node.is_a?(Crystal::Path) && secret_name?(node.names.last)
     end
 
-    private def env_read?(node : Crystal::ASTNode) : Bool
+    private def env_read?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
       return false unless node.is_a?(Crystal::Call) && node.name.in?(ENV_READERS)
 
-      obj = node.obj
-      obj.is_a?(Crystal::Path) && obj.names == ["ENV"]
+      Flow.constant_named?(node.obj, ENV_NAME, frame)
     end
 
     private def secret_named?(node : Crystal::ASTNode) : Bool
@@ -171,14 +243,14 @@ module Ameba::Rule::Security
     end
 
     private def secret_name?(name : String) : Bool
-      secret_names.any? { |secret| name == secret || name.ends_with?("_#{secret}") }
+      matcher.secret?(name)
     end
 
     private def ignored_operand?(node : Crystal::ASTNode) : Bool
       name = final_name(node)
       return false unless name
 
-      name.ends_with?('?') || name.in?(METADATA_NAMES) || EXCLUDED_SUFFIXES.any? { |suffix| name == suffix || name.ends_with?("_#{suffix}") }
+      name.ends_with?('?') || matcher.qualified?(name)
     end
 
     private def final_name(node : Crystal::ASTNode) : String?
@@ -205,7 +277,7 @@ module Ameba::Rule::Security
     end
 
     private def normalize(name : String) : String
-      name.downcase.tr("-", "_")
+      name.tr("-", "_")
     end
 
     private def digest?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
@@ -213,54 +285,62 @@ module Ameba::Rule::Security
     end
 
     private def keyed_digest?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      through_assignments(node, frame) { |value| value.is_a?(Crystal::Call) && KEYED_DIGESTS.matches?(value) }
+      through_assignments(node, frame) { |value, scope| KEYED_DIGESTS.matches?(unencoded(value, scope), scope) }
     end
 
     private def plain_digest?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      through_assignments(node, frame) { |value| plain_digest_call?(value, frame) }
+      through_assignments(node, frame) { |value, scope| plain_digest_call?(unencoded(value, scope), scope) }
+    end
+
+    private def unencoded(node : Crystal::ASTNode, frame : Flow::Frame) : Crystal::ASTNode
+      return node unless node.is_a?(Crystal::Call)
+      return node.obj || node if node.name == HEX_STRING
+      return node.args.first? || node if ENCODERS.matches?(node, frame)
+
+      node
     end
 
     private def plain_digest_call?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
       return false unless node.is_a?(Crystal::Call)
-      return false if KEYED_DIGESTS.matches?(node)
+      return false if KEYED_DIGESTS.matches?(node, frame)
 
       obj = node.obj
       return false unless obj
 
       case node.name
-      when .in?(DIGEST_METHODS)    then digest_namespace?(obj)
+      when .in?(DIGEST_METHODS)    then digest_type?(obj, frame)
       when .in?(DIGEST_FINALIZERS) then digest_instance?(obj, frame)
       else                              false
       end
     end
 
     private def digest_instance?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      through_assignments(node, frame) { |value| digest_construction?(value) }
+      through_assignments(node, frame) { |value, scope| digest_construction?(value, scope) }
     end
 
-    private def digest_construction?(node : Crystal::ASTNode) : Bool
+    private def digest_construction?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
       return false unless node.is_a?(Crystal::Call)
 
       obj = node.obj
       return false unless obj
 
       case node.name
-      when DIGEST_CONSTRUCTOR    then digest_namespace?(obj)
-      when .in?(DIGEST_UPDATERS) then digest_construction?(obj)
+      when DIGEST_CONSTRUCTOR    then digest_type?(obj, frame)
+      when .in?(DIGEST_UPDATERS) then digest_construction?(obj, frame)
       else                            false
       end
     end
 
-    private def digest_namespace?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::Path) && node.names.any?(&.includes?(DIGEST_NAMESPACE))
+    private def digest_type?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      DIGEST_TYPES.any? { |name| Flow.constant_named?(node, name, frame) }
     end
 
-    private def through_assignments(node : Crystal::ASTNode, frame : Flow::Frame, & : Crystal::ASTNode -> Bool) : Bool
-      return true if yield node
+    private def through_assignments(node : Crystal::ASTNode, frame : Flow::Frame, & : Crystal::ASTNode, Flow::Frame -> Bool) : Bool
+      return true if yield node, frame
       return false unless node.is_a?(Crystal::Var)
 
       assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
-      assignments.any? { |assignment| yield assignment.value }
+      assignments.any? { |assignment| yield assignment.value, assignment.frame }
     end
 
     private def ignored_path?(source) : Bool
@@ -271,8 +351,28 @@ module Ameba::Rule::Security
       @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
     end
 
+    private def matcher : SecretNames::Matcher
+      @matcher ||= SecretNames::Matcher.new(secret_names, not_secret_names)
+    end
+
     private def ignored_path_regex : Regex
       @ignored_path_regex ||= Regex.new(ignored_path_pattern)
+    end
+
+    private class SafeCallCollector < Crystal::Visitor
+      getter calls = Array(Crystal::Call).new
+
+      def initialize(@frame : Flow::Frame)
+      end
+
+      def visit(node : Crystal::Call)
+        @calls << node if SAFE_CALL.matches?(node, @frame)
+        true
+      end
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
     end
   end
 end

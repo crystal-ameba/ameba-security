@@ -26,6 +26,45 @@ module Ameba::Rule::Security
     end
   end
 
+  class BaseTracedSpecRule < Base
+    TRACER = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
+
+    properties do
+      since_version "0.1.0"
+      description "Reports request data passed to sink"
+    end
+
+    def test(source, node : Crystal::Call, frame : Flow::Frame)
+      return unless node.name == "sink"
+
+      value = node.args.first?
+      confidence = traced_confidence(TRACER, value, frame) if value
+      report(source, node, "Found #{confidence.to_s.downcase}", confidence) if confidence
+    end
+  end
+
+  describe BaseTracedSpecRule do
+    it "gives a direct origin the given confidence and an indirect one a level less" do
+      rule = BaseTracedSpecRule.from_yaml("MinConfidence: Low")
+      expect_issue rule, <<-CRYSTAL
+        sink(params["x"])
+        # ^^^^^^^^^^^^^^^ error: Found high
+        sink(helper(params["x"]))
+        # ^^^^^^^^^^^^^^^^^^^^^^^ error: Found medium
+        sink(TABLE[params["x"]])
+        sink("a")
+        CRYSTAL
+    end
+
+    it "does not report an indirect origin by default" do
+      expect_issue BaseTracedSpecRule.new, <<-CRYSTAL
+        sink(params["x"])
+        # ^^^^^^^^^^^^^^^ error: Found high
+        sink(helper(params["x"]))
+        CRYSTAL
+    end
+  end
+
   describe BasePositionSpecRule do
     it "reports a position when its confidence is shown" do
       rule = BasePositionSpecRule.from_yaml("MinConfidence: Medium")

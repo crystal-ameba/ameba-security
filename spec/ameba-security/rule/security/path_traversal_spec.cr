@@ -5,11 +5,15 @@ module Ameba::Rule::Security
     msg = PathTraversal::MSG
     medium_msg = PathTraversal::MEDIUM_MSG
     check_msg = PathTraversal::CHECK_MSG
+    may_msg = PathTraversal::MAY_MSG
+    directory_msg = PathTraversal::DIRECTORY_MSG
+    directory_may_msg = PathTraversal::DIRECTORY_MAY_MSG
     medium_subject = PathTraversal.from_yaml("MinConfidence: Medium")
     subject = PathTraversal.new
     medium = PathTraversal.from_yaml("MinConfidence: Medium")
     extra = PathTraversal.from_yaml("ExtraSinks: [Storage.remove]")
     configured = PathTraversal.from_yaml("Sanitizers: [Paths.clean]")
+    helper = PathTraversal.from_yaml("Sanitizers: [sanitize_filename]")
     bare = PathTraversal.from_yaml("Sanitizers: [clean]")
     sourced = PathTraversal.from_yaml("ExtraSources: [current_params]")
 
@@ -79,30 +83,30 @@ module Ameba::Rule::Security
 
     describe "sinks" do
       it "flags a directory call" do
-        expect_issue subject, <<-CRYSTAL, msg: msg
+        expect_issue subject, <<-CRYSTAL, directory_msg: directory_msg
           x = Dir.glob(File.join("data", params["pattern"]))
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
           CRYSTAL
       end
 
       it "flags a file utils call" do
-        expect_issue subject, <<-'CRYSTAL', msg: msg
+        expect_issue subject, <<-'CRYSTAL', directory_msg: directory_msg
           x = FileUtils.rm_rf("data/#{params["id"]}")
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
           CRYSTAL
       end
 
       it "flags the second path of a rename" do
-        expect_issue subject, <<-'CRYSTAL', msg: msg
+        expect_issue subject, <<-'CRYSTAL', directory_msg: directory_msg
           x = File.rename("data/a", "data/#{params["id"]}")
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
           CRYSTAL
       end
 
       it "flags a copy source and destination" do
-        expect_issue subject, <<-CRYSTAL, msg: msg
+        expect_issue subject, <<-CRYSTAL, directory_msg: directory_msg
           x = FileUtils.cp(params["from"], "data/b")
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
           CRYSTAL
       end
 
@@ -117,6 +121,23 @@ module Ameba::Rule::Security
         expect_issue subject, <<-CRYSTAL, msg: msg
           x = send_file File.join("public", params["name"])
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the first argument of send_file called on a context" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def show(context : HTTP::Server::Context)
+            context.send_file(File.join("public", context.request.query_params["name"]), "text/plain")
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores send_file called on another value" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(context : HTTP::Server::Context, mailer : Mailer)
+            mailer.send_file(context.request.query_params["name"])
+          end
           CRYSTAL
       end
 
@@ -244,17 +265,19 @@ module Ameba::Rule::Security
       it "allows an extension only" do
         expect_no_issues subject, <<-'CRYSTAL'
           File.write("uploads/file#{File.extname(params["name"])}", data)
+          File.write("uploads/file#{Path[params["name"]].extension}", data)
           CRYSTAL
       end
 
       it "allows a path method base name" do
         expect_no_issues subject, <<-CRYSTAL
           File.read(File.join("public", Path[params["name"]].basename))
+          File.read(File.join("public", Path[params["name"]].stem))
           CRYSTAL
       end
 
-      it "allows a sanitising helper" do
-        expect_no_issues subject, <<-CRYSTAL
+      it "allows a configured helper name" do
+        expect_no_issues helper, <<-CRYSTAL
           File.read(File.join("public", sanitize_filename(params["name"])))
           CRYSTAL
       end
@@ -279,7 +302,7 @@ module Ameba::Rule::Security
 
       it "allows a parsed UUID" do
         expect_no_issues subject, <<-'CRYSTAL'
-          File.read("public/#{UUID.parse(params["id"])}.json")
+          File.read("public/#{UUID.new(params["id"])}.json")
           CRYSTAL
       end
 
@@ -293,12 +316,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows a relative_to check" do
-        expect_no_issues subject, <<-CRYSTAL
+      it "does not take relative_to? for a containment check" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
           def serve(env)
             path = Path[env.params.url["name"]].expand("public")
             return unless path.relative_to?("public")
             File.read(path)
+          # ^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -488,7 +512,7 @@ module Ameba::Rule::Security
     describe "request sources" do
       it "flags a routed parameter" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          @[Route::GET("/files/:name")]
+          @[AC::Route::GET("/files/:name")]
           def show(name : String)
             File.read(File.join("public", name))
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -498,7 +522,7 @@ module Ameba::Rule::Security
 
       it "flags a routed parameter that has no type" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          @[Web::Post("/files")]
+          @[ARTA::Post("/files")]
           def create(name)
             File.write(File.join("public", name), "x")
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -508,7 +532,7 @@ module Ameba::Rule::Security
 
       it "does not flag a numeric routed parameter" do
         expect_no_issues medium_subject, <<-CRYSTAL
-          @[Route::GET("/files/:id")]
+          @[AC::Route::GET("/files/:id")]
           def show(id : Int32)
             File.read(File.join("public", id.to_s))
           end
@@ -558,6 +582,289 @@ module Ameba::Rule::Security
       it "does not treat the value as request data without ExtraSources" do
         expect_no_issues subject, <<-CRYSTAL
           x = File.read(File.join("public", current_params["name"]))
+          CRYSTAL
+      end
+    end
+
+    describe "more sinks" do
+      it "flags a listing opened as a directory" do
+        expect_issue subject, <<-CRYSTAL, directory_msg: directory_msg
+          x = Dir.new(File.join("data", params["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "flags the link name of a symlink" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = File.symlink("/srv/data", "data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the destination of a hard link" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = File.link("data/a", "data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a folder creation" do
+        expect_issue subject, <<-'CRYSTAL', directory_msg: directory_msg
+          x = Dir.mkdir_p("data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "flags a link made by file utils" do
+        expect_issue subject, <<-'CRYSTAL', directory_msg: directory_msg
+          x = FileUtils.ln_s("data/a", "data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "flags a permission change" do
+        expect_issue subject, <<-'CRYSTAL', directory_msg: directory_msg
+          x = File.chmod("data/#{params["name"]}", 0o644)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "flags a file opened for writing" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = File.open("data/#{params["name"]}", "w")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a path given by name" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = File.read(filename: "data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags an array of paths" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          x = FileUtils.rm(["data/a", "data/#{params["name"]}"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the time change of a file" do
+        expect_issue subject, <<-'CRYSTAL', directory_msg: directory_msg
+          x = File.utime(time, time, "data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "does not flag the time arguments" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = File.utime(params["time"], time, "data/index")
+          CRYSTAL
+      end
+
+      it "ignores a call of a look-alike receiver" do
+        expect_no_issues subject, <<-CRYSTAL
+          Other::File.read(params["name"])
+          Other::Dir.children(params["name"])
+          store.read(params["name"])
+          CRYSTAL
+      end
+
+      it "ignores a mode argument" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = Dir.mkdir("data/index", params["mode"].to_i)
+          CRYSTAL
+      end
+    end
+
+    describe "more existence and metadata checks" do
+      it "reports a directory check with medium confidence" do
+        expect_issue medium_subject, <<-'CRYSTAL', check_msg: check_msg
+          x = File.directory?("data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{check_msg}
+          CRYSTAL
+      end
+
+      it "reports a permission test with medium confidence" do
+        expect_issue medium_subject, <<-'CRYSTAL', check_msg: check_msg
+          x = File.readable?("data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{check_msg}
+          CRYSTAL
+      end
+
+      it "reports a folder test with medium confidence" do
+        expect_issue medium_subject, <<-'CRYSTAL', check_msg: check_msg
+          x = Dir.exists?("data/#{params["name"]}")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{check_msg}
+          CRYSTAL
+      end
+
+      it "does not show a directory check by default" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          x = File.directory?("data/#{params["name"]}")
+          CRYSTAL
+      end
+    end
+
+    describe "base names" do
+      it "accepts a base name for a call on one file" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.delete(File.join("data", File.basename(params["name"])))
+          CRYSTAL
+      end
+
+      it "accepts a base name for a write" do
+        expect_no_issues subject, <<-CRYSTAL
+          File.write(File.join("data", File.basename(params["name"])), body)
+          CRYSTAL
+      end
+
+      it "does not accept a base name for a tree removal" do
+        expect_issue subject, <<-CRYSTAL, directory_msg: directory_msg
+          x = FileUtils.rm_rf(File.join("data", File.basename(params["name"])))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "does not accept a base name for a folder listing" do
+        expect_issue subject, <<-CRYSTAL, directory_msg: directory_msg
+          x = Dir.children(File.join("data", File.basename(params["name"])))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "does not accept a path method base name for a folder removal" do
+        expect_issue subject, <<-CRYSTAL, directory_msg: directory_msg
+          x = Dir.delete(File.join("data", Path[params["name"]].basename))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "still accepts an extension only for a tree call" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          FileUtils.rm_rf("data/item#{File.extname(params["name"])}")
+          CRYSTAL
+      end
+
+      it "accepts a configured sanitiser for a tree call" do
+        expect_no_issues configured, <<-CRYSTAL
+          FileUtils.rm_rf(File.join("data", Paths.clean(params["name"])))
+          CRYSTAL
+      end
+    end
+
+    describe "value checks" do
+      it "lowers a value that is checked before the call" do
+        expect_no_issues subject, <<-CRYSTAL
+          def serve(env)
+            name = env.params.url["name"]
+            raise "bad name" if name.includes?("..")
+            File.read(File.join("public", name))
+          end
+          CRYSTAL
+      end
+
+      it "shows a checked value at medium confidence" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          def serve(env)
+            name = env.params.url["name"]
+            raise "bad name" if name.includes?("..")
+            File.read(File.join("public", name))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count a check that follows the call" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def serve(env)
+            name = env.params.url["name"]
+            File.read(File.join("public", name))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            raise "bad name" if name.includes?("..")
+          end
+          CRYSTAL
+      end
+
+      it "counts a check that guards the call after it" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          def serve(env)
+            name = env.params.url["name"]
+            File.read(File.join("public", name)) if name.starts_with?("pub/")
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count a check on an unrelated value" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def serve(params, other)
+            expanded = File.expand_path(other)
+            puts "ok" if expanded.starts_with?("/")
+            File.read(params["name"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count a parent segment literal that is not tested" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def serve(params)
+            marker = ".."
+            puts marker
+            File.read(File.join("public", params["name"]))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "counts a check on an expansion of the value" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          def serve(params)
+            name = params["name"]
+            return unless File.expand_path(name, "public").starts_with?("public/")
+            File.read(File.join("public", name))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not accept an expansion against the root as the whole path" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def serve(env)
+            path = File.expand_path(env.request.path, "/")
+            File.read(path)
+          # ^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "indirect values" do
+      it "reports a value that passed through a project method at medium confidence" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          x = File.read(layout.file_for(params["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          CRYSTAL
+      end
+
+      it "does not show an indirect value by default" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = File.read(layout.file_for(params["name"]))
+          CRYSTAL
+      end
+
+      it "does not follow a lookup by a request key" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = File.read(FILES[params["name"]])
+          CRYSTAL
+      end
+
+      it "reports an indirect value in a folder call one level lower" do
+        expect_issue medium_subject, <<-CRYSTAL, directory_may_msg: directory_may_msg
+          x = FileUtils.rm_rf(layout.folder_for(params["name"]))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_may_msg}
           CRYSTAL
       end
     end

@@ -4,6 +4,8 @@ module Ameba::Rule::Security
   describe EcrUnescapedOutput do
     msg = EcrUnescapedOutput::MSG
     low_msg = EcrUnescapedOutput::MSG_LOW
+    may_msg = EcrUnescapedOutput::MSG_MAY
+    script_msg = EcrUnescapedOutput::MSG_SCRIPT
     subject = EcrUnescapedOutput.new
     medium = EcrUnescapedOutput.from_yaml("MinConfidence: Medium")
     sourced = EcrUnescapedOutput.from_yaml("ExtraSources: [current_input]")
@@ -11,6 +13,8 @@ module Ameba::Rule::Security
     escape_helpers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nEscapeHelpers: [clean]")
     safe_helpers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSafeHelpers: [markup]")
     field_names = EcrUnescapedOutput.from_yaml("MinConfidence: Medium\nTextFieldNames: [nickname]")
+    route_suffixes = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nRouteHelperSuffixes: [_href]")
+    safe_names = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSafeNames: [code]")
     path = "views/page.html.ecr"
 
     describe "request data" do
@@ -63,10 +67,73 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "allows the raw query string and path" do
+      it "reports the raw path and query one level below other request data" do
         expect_no_issues subject, <<-ECR, path: path
-          <a href="/watch?<%= env.params.query %>">
           <p><%= request.path %></p>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: msg
+          <a href="/items?<%= request.query %>">
+                            # ^^^^^^^^^^^^^ error: %{msg}
+          <p><%= env.request.path %></p>
+               # ^^^^^^^^^^^^^^^^ error: %{msg}
+          <p><%= request.uri.host %></p>
+               # ^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports the request method one level below other request data" do
+        expect_no_issues subject, <<-ECR, path: path
+          <p><%= request.method %></p>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: msg
+          <p><%= request.method %></p>
+               # ^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports a whole parameter object one level lower because it prints encoded" do
+        expect_no_issues subject, <<-ECR, path: path
+          <a href="/items?<%= env.params.query %>">
+          <a href="/items?<%= request.query_params %>">
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: msg
+          <a href="/items?<%= env.params.query %>">
+                            # ^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "does not lower the values of a parameter object" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% request.query_params.each do |key, values| %>
+            <td><%= key %></td>
+                  # ^^^ error: %{msg}
+          <% end %>
+          ECR
+      end
+
+      it "does not lower a framework value that is named like a raw member" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <p><%= env.params.query["q"] %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags request data whatever its name" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <a href="<%= params["return_url"] %>">
+                     # ^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <p><%= params["user_id"] %></p>
+               # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports request data that went through a method of the project one level lower" do
+        expect_no_issues subject, <<-ECR, path: path
+          <p><%= normalize(params["q"]) %></p>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: may_msg
+          <p><%= normalize(params["q"]) %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -181,9 +248,42 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "allows json outside a script block" do
-        expect_no_issues low, <<-ECR, path: path
+      it "gives json the level of the value it is called on" do
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <div data-items='<%= items.to_json %>'></div>
+                             # ^^^^^^^^^^^^^ error: %{msg}
+          ECR
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <div data-items='<%= params["q"].to_json %>'></div>
+                             # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <p><%= params["q"].to_pretty_json %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports an escaped value in a script block one level lower" do
+        expect_no_issues subject, <<-ECR, path: path
+          <script>var title = '<%= HTML.escape(params["q"]) %>';</script>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: script_msg
+          <script>var q = '<%= HTML.escape(params["q"]) %>';</script>
+                             # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+        expect_issue low, <<-ECR, path: path, msg: script_msg
+          <script>var t = '<%= HTML.escape(photo.title) %>';</script>
+                             # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "allows an escaped value outside a script block" do
+        expect_no_issues low, <<-ECR, path: path
+          <script>var a = 1;</script><p><%= HTML.escape(photo.title) %></p>
+          ECR
+      end
+
+      it "allows a url encoded value in a script block" do
+        expect_no_issues low, <<-ECR, path: path
+          <script>var q = '<%= URI.encode_www_form(params["q"]) %>';</script>
           ECR
       end
     end
@@ -195,7 +295,28 @@ module Ameba::Rule::Security
           <p><%= h(user.name) %></p>
           <p><%= x.h(user.name) %></p>
           <p><%= escape_html(user.name) %></p>
+          ECR
+      end
+
+      it "does not trust a helper name that is not an escape helper by default" do
+        expect_issue low, <<-ECR, path: path, msg: low_msg
           <p><%= sanitize(user.bio) %></p>
+               # ^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "allows the output of a Sanitize policy" do
+        expect_no_issues low, <<-ECR, path: path
+          <% policy = Sanitize::Policy::HTMLSanitizer.common %>
+          <p><%= policy.process(user.bio) %></p>
+          <p><%= Sanitize::Policy::HTMLSanitizer.common.process(params["q"]) %></p>
+          ECR
+      end
+
+      it "does not trust process on another object" do
+        expect_issue low, <<-ECR, path: path, msg: low_msg
+          <p><%= queue.process(user.bio) %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -213,11 +334,27 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "allows path and url helpers" do
+      it "allows path and url helpers without a receiver" do
         expect_no_issues low, <<-ECR, path: path
           <a href="<%= users_path %>">
-          <a href="<%= x.root_path %>">
+          <a href="<%= user_path(user) %>">
           <a href="<%= base_url %>">
+          ECR
+      end
+
+      it "does not trust a path or url member of an object" do
+        expect_issue medium, <<-ECR, path: path, msg: msg
+          <img src="<%= user.avatar_url %>">
+                      # ^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "does not trust a value that returns the stored value or nil" do
+        expect_issue low, <<-ECR, path: path, msg: low_msg
+          <p><%= notes["body"]? %></p>
+               # ^^^^^^^^^^^^^^ error: %{msg}
+          <p><%= entries.last? %></p>
+               # ^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -349,6 +486,8 @@ module Ameba::Rule::Security
         expect_issue low, <<-ECR, path: path, msg: low_msg
           <p><%= entries.first? || "none" %></p>
                # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <p><%= record.data["label"].as_s? || "none" %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -378,6 +517,26 @@ module Ameba::Rule::Security
         expect_issue safe_helpers, <<-ECR, path: path, msg: low_msg
           <p><%= render("x") %></p>
                # ^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "uses the configured route helper suffixes" do
+        expect_no_issues route_suffixes, <<-ECR, path: path
+          <a href="<%= users_href %>">
+          ECR
+        expect_issue route_suffixes, <<-ECR, path: path, msg: msg
+          <a href="<%= users_path %>">
+                     # ^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "uses the configured safe names" do
+        expect_no_issues safe_names, <<-ECR, path: path
+          <p><%= item.code %></p>
+          ECR
+        expect_issue safe_names, <<-ECR, path: path, msg: low_msg
+          <p><%= item.id %></p>
+               # ^^^^^^^ error: %{msg}
           ECR
       end
 

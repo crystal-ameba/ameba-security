@@ -66,7 +66,7 @@ module Ameba::Security::Flow
 
         it "does not match #{root} alone or other members" do
           request_source?(root).should be_false
-          request_source?("#{root}.method").should be_false
+          request_source?("#{root}.keep_alive?").should be_false
         end
       end
     end
@@ -94,7 +94,7 @@ module Ameba::Security::Flow
 
         it "does not match other members" do
           request_source?("#{root}.response").should be_false
-          request_source?("#{root}.request.method").should be_false
+          request_source?("#{root}.request.keep_alive?").should be_false
           request_source?("#{root}.request").should be_false
           request_source?(root).should be_false
         end
@@ -102,33 +102,54 @@ module Ameba::Security::Flow
     end
 
     describe "routed parameters" do
-      ["Route::GET(\"/files/:name\")", "Web::Get(\"/\")", "Api::Route(\"/\", methods: \"POST\")", "Route::WEBSOCKET(\"/\")", "Route(\"/\")", "Route"].each do |route|
+      ["AC::Route::GET(\"/files/:name\")", "ARTA::Get(\"/\")", "ARTA::Route(\"/\", methods: \"POST\")", "ActionController::Route::WebSocket(\"/\")", "Athena::Routing::Annotations::Get(\"/\")", "AC::Route::Filter(:before_action)", "::ARTA::Link(\"/\")"].each do |route|
         it "matches a parameter under @[#{route}]" do
           origin_of(routed(route)).should eq "name"
         end
       end
 
-      %w[get post put patch delete head options websocket route].each do |verb|
-        it "matches the verb #{verb} in capitalized and upper case" do
-          origin_of(routed("Web::#{verb.capitalize}(\"/\")")).should eq "name"
-          origin_of(routed("Web::#{verb.upcase}(\"/\")")).should eq "name"
+      %w[Get Post Put Patch Delete Head Link Unlink Route].each do |verb|
+        it "matches the Athena annotation #{verb}" do
+          origin_of(routed("ARTA::#{verb}(\"/\")")).should eq "name"
         end
       end
 
+      %w[GET POST PUT PATCH DELETE OPTIONS WebSocket Filter].each do |verb|
+        it "matches the action-controller annotation #{verb}" do
+          origin_of(routed("AC::Route::#{verb}(\"/\")")).should eq "name"
+        end
+      end
+
+      it "does not match a name that the library of the prefix does not have" do
+        ["ARTA::GET(\"/\")", "ARTA::Options(\"/\")", "ARTA::Filter(\"/\")", "AC::Route::Get(\"/\")", "AC::Route::HEAD(\"/\")"].each do |route|
+          origin_of(routed(route)).should be_nil
+        end
+      end
+
+      it "does not match a route annotation by its last name only" do
+        ["Other::Get(\"/\")", "Route::GET(\"/\")", "Web::Post(\"/\")", "Route", "Get"].each do |route|
+          origin_of(routed(route)).should be_nil
+        end
+      end
+
+      it "matches an annotation written through an alias of the file" do
+        origin_of("alias Verbs = Athena::Routing::Annotations\n#{routed("Verbs::Get(\"/\")")}").should eq "name"
+      end
+
       it "matches when one of several annotations is a route" do
-        origin_of("@[Cached]\n@[Route::POST(\"/\")]\n@[Audited]\ndef show(name : String)\n  sink(name)\nend").should eq "name"
+        origin_of("@[Cached]\n@[AC::Route::POST(\"/\")]\n@[Audited]\ndef show(name : String)\n  sink(name)\nend").should eq "name"
       end
 
       it "matches a routed def with a visibility modifier" do
-        origin_of("@[Route::GET(\"/\")]\nprivate def show(name : String)\n  sink(name)\nend").should eq "name"
+        origin_of("@[AC::Route::GET(\"/\")]\nprivate def show(name : String)\n  sink(name)\nend").should eq "name"
       end
 
       it "matches an unrestricted parameter" do
-        origin_of(routed("Route::GET(\"/\")", "name")).should eq "name"
+        origin_of(routed("AC::Route::GET(\"/\")", "name")).should eq "name"
       end
 
       it "matches a parameter with a default value and a method of it" do
-        origin_of(routed("Route::GET(\"/\")", "name : String = \"x\"", "sink(name.strip)")).should eq "name"
+        origin_of(routed("AC::Route::GET(\"/\")", "name : String = \"x\"", "sink(name.strip)")).should eq "name"
       end
 
       [
@@ -137,7 +158,7 @@ module Ameba::Security::Flow
         "NamedTuple(url: String, verb: String)", "Array(String)?", "Int32 | String",
       ].each do |restriction|
         it "matches a parameter of type #{restriction}" do
-          origin_of(routed("Route::GET(\"/\")", "name : #{restriction}")).should eq "name"
+          origin_of(routed("AC::Route::GET(\"/\")", "name : #{restriction}")).should eq "name"
         end
       end
 
@@ -146,16 +167,16 @@ module Ameba::Security::Flow
         "JSON::Any", "IO", "Bytes", "Array(Int32)", "Hash(Symbol, Int32)", "NamedTuple(id: Int32)", "Array(Models::User)",
       ].each do |restriction|
         it "does not match a parameter of type #{restriction}" do
-          origin_of(routed("Route::GET(\"/\")", "name : #{restriction}")).should be_nil
+          origin_of(routed("AC::Route::GET(\"/\")", "name : #{restriction}")).should be_nil
         end
       end
 
       it "matches a splat parameter of type String" do
-        origin_of(routed("Route::GET(\"/\")", "*name : String")).should eq "name"
+        origin_of(routed("AC::Route::GET(\"/\")", "*name : String")).should eq "name"
       end
 
       it "does not match a splat parameter of another type" do
-        origin_of(routed("Route::GET(\"/\")", "*name : Int32")).should be_nil
+        origin_of(routed("AC::Route::GET(\"/\")", "*name : Int32")).should be_nil
       end
 
       it "does not match a parameter of a def without a route annotation" do
@@ -169,25 +190,25 @@ module Ameba::Security::Flow
       end
 
       it "does not match a local variable that is not a parameter" do
-        origin_of(routed("Route::GET(\"/\")", "id : Int32", "other = 1\n  sink(other)")).should be_nil
+        origin_of(routed("AC::Route::GET(\"/\")", "id : Int32", "other = 1\n  sink(other)")).should be_nil
       end
 
       it "does not leak to the next def" do
-        code = "@[Route::GET(\"/\")]\ndef show(name : String)\n  name\nend\n\ndef other(name : String)\n  sink(name)\nend"
+        code = "@[AC::Route::GET(\"/\")]\ndef show(name : String)\n  name\nend\n\ndef other(name : String)\n  sink(name)\nend"
         origin_of(code).should be_nil
       end
 
       it "matches inside a block and a proc of the routed def" do
-        origin_of(routed("Route::GET(\"/\")", body: "[1].each { sink(name) }")).should eq "name"
-        origin_of(routed("Route::GET(\"/\")", body: "-> { sink(name) }.call")).should eq "name"
+        origin_of(routed("AC::Route::GET(\"/\")", body: "[1].each { sink(name) }")).should eq "name"
+        origin_of(routed("AC::Route::GET(\"/\")", body: "-> { sink(name) }.call")).should eq "name"
       end
 
       it "does not match a block parameter that shadows the parameter" do
-        origin_of(routed("Route::GET(\"/\")", body: "[1].each { |name| sink(name) }")).should be_nil
+        origin_of(routed("AC::Route::GET(\"/\")", body: "[1].each { |name| sink(name) }")).should be_nil
       end
 
       it "follows a local derived from the parameter" do
-        origin_of(routed("Route::GET(\"/\")", body: "path = File.join(\"a\", name)\n  sink(path)")).should eq "name"
+        origin_of(routed("AC::Route::GET(\"/\")", body: "path = File.join(\"a\", name)\n  sink(path)")).should eq "name"
       end
     end
 

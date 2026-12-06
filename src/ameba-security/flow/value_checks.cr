@@ -1,6 +1,6 @@
 module Ameba::Security::Flow
   class ValueChecks
-    CHECK_METHODS = %w[in? includes? matches? =~ starts_with? ends_with? ==]
+    CHECK_METHODS = %w[in? includes? matches? match match! =~ !~ starts_with? ends_with? ==]
     MAX_ROUNDS    = 8
 
     def initialize(@scope : Crystal::ASTNode, &@derive : String -> Array(String))
@@ -18,9 +18,13 @@ module Ameba::Security::Flow
       forms
     end
 
-    def checked?(seeds : Set(String)) : Bool
+    def checked?(seeds : Set(String), before : Crystal::ASTNode) : Bool
+      checked?(seeds, before.location)
+    end
+
+    def checked?(seeds : Set(String), before : Crystal::Location? = nil) : Bool
       forms = grow(seeds.dup)
-      finder = CheckFinder.new(forms)
+      finder = CheckFinder.new(forms, before)
       @scope.accept(finder)
       finder.found?
     end
@@ -60,16 +64,50 @@ module Ameba::Security::Flow
     private class CheckFinder < Crystal::Visitor
       getter? found = false
 
-      def initialize(@forms : Set(String))
+      @guarding = 0
+
+      def initialize(@forms : Set(String), @before : Crystal::Location? = nil)
       end
 
       def visit(node : Crystal::Call)
-        @found = true if check?(node)
+        @found = true if check?(node) && preceding?(node)
         true
+      end
+
+      def visit(node : Crystal::If | Crystal::Unless)
+        return true unless guards_limit?(node)
+
+        @guarding += 1
+        node.cond.accept(self)
+        @guarding -= 1
+        node.then.accept(self)
+        node.else.accept(self)
+        false
       end
 
       def visit(node : Crystal::ASTNode)
         true
+      end
+
+      private def preceding?(call : Crystal::Call) : Bool
+        limit = @before
+        location = call.location
+        return true unless limit && location
+
+        @guarding > 0 || position(location) < position(limit)
+      end
+
+      private def guards_limit?(node : Crystal::If | Crystal::Unless) : Bool
+        limit = @before
+        first = node.then.location
+        last = node.then.end_location
+        return false unless limit && first && last
+
+        position(first) <= position(limit) <= position(last)
+      end
+
+      private def position(location : Crystal::Location) : {Int32, Int32}
+        {location.line_number, location.column_number}
       end
 
       private def check?(call : Crystal::Call) : Bool

@@ -2,9 +2,17 @@ module Ameba::Rule::Security
   # A rule that disallows decoding tokens without pinning the algorithm or
   # with verification turned off.
   #
-  # The caller must decide which algorithm is accepted, and the signature
-  # check must stay on. Otherwise the token itself or a default decides how
-  # it is trusted, and forged claims can be accepted.
+  # Without an algorithm, `JWT.decode` uses `Algorithm::None`, which accepts
+  # a token that carries no signature, so the caller must pass the accepted
+  # algorithm and the signature check must stay on. A literal `verify: false`
+  # and `JWT::Algorithm::None` are reported at high confidence. When the same
+  # token is also passed to a verifying `JWT.decode` call in the same method
+  # (read the header to choose the key, then verify), the unverified call is
+  # reported at low confidence. A call with a splat cannot be judged by its
+  # arguments, and a `verify` value that is not a literal can be false: both
+  # are reported at low confidence. `verify` and `validate` are read as named
+  # and as positional arguments. With default settings the rule reports the
+  # high confidence shapes.
   #
   # For example, this is considered invalid:
   #
@@ -29,6 +37,8 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-347](https://cwe.mitre.org/data/definitions/347.html)
+  #
+  # Docs: [JWT shard](https://github.com/crystal-community/jwt)
   class JwtUnverifiedDecode < Base
     properties do
       since_version "0.1.0"
@@ -39,16 +49,21 @@ module Ameba::Rule::Security
     MSG_NO_ALGORITHM = "Token is decoded without a pinned algorithm; pass the expected algorithm"
     MSG_NO_VERIFY    = "Token signature is not verified here; do not trust its claims"
     MSG_NO_VALIDATE  = "Token claims such as expiry are not validated here"
+    MSG_UNSIGNED     = "Token is decoded with `Algorithm::None`, which accepts an unsigned token; pass the expected algorithm"
+    MSG_UNKNOWN      = "Token may be decoded without a pinned algorithm; check the arguments of this call"
+    MSG_MAY_SKIP     = "Token signature may not be verified here; `verify` is not a literal"
 
     DECODE                     = "decode"
     ALGORITHM                  = "algorithm"
     VERIFY                     = "verify"
     VALIDATE                   = "validate"
+    ALGORITHM_NONE             = "Algorithm::None"
     ALGORITHM_INDEX_WITH_KEY   = 2
     ALGORITHM_INDEX_WITH_BLOCK = 1
+    OPTION_OFFSETS             = {VERIFY => 1, VALIDATE => 2}
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      return unless decode?(node)
+      return unless decode?(node, frame)
 
       message, confidence = finding(node, frame)
       report(source, node, message, confidence) if message
@@ -57,30 +72,60 @@ module Ameba::Rule::Security
     private def finding(call : Crystal::Call, frame : Flow::Frame) : {String?, Confidence}
       case
       when disabled?(call, VERIFY)   then {MSG_NO_VERIFY, verify_confidence(call, frame)}
-      when !algorithm?(call)         then {MSG_NO_ALGORITHM, Confidence::High}
+      when unsigned?(call, frame)    then {MSG_UNSIGNED, Confidence::High}
+      when !algorithm?(call)         then missing_algorithm(call)
+      when variable?(call, VERIFY)   then {MSG_MAY_SKIP, Confidence::Low}
       when disabled?(call, VALIDATE) then {MSG_NO_VALIDATE, Confidence::Low}
       else                                {nil, Confidence::Low}
       end
     end
 
-    private def decode?(call : Crystal::Call) : Bool
-      return false unless call.name == DECODE
+    private def missing_algorithm(call : Crystal::Call) : {String?, Confidence}
+      splat?(call) ? {MSG_UNKNOWN, Confidence::Low} : {MSG_NO_ALGORITHM, Confidence::High}
+    end
 
-      obj = call.obj
-      obj.is_a?(Crystal::Path) && receivers.includes?(obj.names.join("::"))
+    private def decode?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      call.name == DECODE && receivers.any? { |receiver| Flow.constant_named?(call.obj, receiver, frame) }
     end
 
     private def algorithm?(call : Crystal::Call) : Bool
       call.args.size > algorithm_index(call) || !named(call, ALGORITHM).nil?
     end
 
+    private def algorithm_argument(call : Crystal::Call) : Crystal::ASTNode?
+      named(call, ALGORITHM).try(&.value) || call.args[algorithm_index(call)]?
+    end
+
     private def algorithm_index(call : Crystal::Call) : Int32
       call.block || call.block_arg ? ALGORITHM_INDEX_WITH_BLOCK : ALGORITHM_INDEX_WITH_KEY
     end
 
+    private def unsigned?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      return false unless argument = algorithm_argument(call)
+
+      receivers.any? { |receiver| Flow.constant_named?(argument, "#{receiver}::#{ALGORITHM_NONE}", frame) }
+    end
+
+    private def splat?(call : Crystal::Call) : Bool
+      call.args.any? { |argument| argument.is_a?(Crystal::Splat | Crystal::DoubleSplat) }
+    end
+
     private def disabled?(call : Crystal::Call, name : String) : Bool
-      value = named(call, name).try(&.value)
+      value = option(call, name)
       value.is_a?(Crystal::BoolLiteral) && !value.value
+    end
+
+    private def variable?(call : Crystal::Call, name : String) : Bool
+      value = option(call, name)
+      !value.nil? && !value.is_a?(Crystal::BoolLiteral)
+    end
+
+    private def option(call : Crystal::Call, name : String) : Crystal::ASTNode?
+      named(call, name).try(&.value) || positional(call, algorithm_index(call) + OPTION_OFFSETS[name])
+    end
+
+    private def positional(call : Crystal::Call, index : Int32) : Crystal::ASTNode?
+      call.args[index]? unless splat?(call)
     end
 
     private def named(call : Crystal::Call, name : String) : Crystal::NamedArgument?
@@ -88,13 +133,34 @@ module Ameba::Rule::Security
     end
 
     private def verify_confidence(call : Crystal::Call, frame : Flow::Frame) : Confidence
-      sibling_verifies?(call, frame) ? Confidence::Low : Confidence::Medium
+      sibling_verifies?(call, frame) ? Confidence::Low : Confidence::High
     end
 
     private def sibling_verifies?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      token = call.args.first? || return false
       collector = DecodeCollector.new
-      frame.root.node.accept(collector)
-      collector.calls.any? { |other| !other.same?(call) && decode?(other) && !disabled?(other, VERIFY) }
+      frame.unit.node.accept(collector)
+      collector.calls.any? do |other|
+        !other.same?(call) && decode?(other, frame) && verifying?(other, frame) && same_token?(token, other.args.first?, frame)
+      end
+    end
+
+    private def verifying?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      algorithm?(call) && !disabled?(call, VERIFY) && !unsigned?(call, frame)
+    end
+
+    private def same_token?(token : Crystal::ASTNode, other : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+      return false unless other
+
+      token_forms(token, frame).intersects?(token_forms(other, frame))
+    end
+
+    private def token_forms(node : Crystal::ASTNode, frame : Flow::Frame) : Set(String)
+      forms = Set{node.to_s}
+      return forms unless node.is_a?(Crystal::Var)
+
+      frame.lookup(node.name).try(&.assignments.each { |assignment| forms << assignment.value.to_s })
+      forms
     end
 
     private class DecodeCollector < Crystal::Visitor

@@ -1,3 +1,4 @@
+require "./file_calls"
 require "./path_checks"
 require "./request_data"
 
@@ -5,11 +6,21 @@ module Ameba::Rule::Security
   # A rule that disallows building file paths from request data.
   #
   # A request value or an uploaded file name that reaches a file-system call
-  # can point outside the intended folder when it holds `..` segments. The
-  # rule reports calls where the path is not reduced to a base name and the
-  # method has no check that the expanded path stays inside the base folder.
+  # can point outside the intended folder when it holds `..` segments. With
+  # default settings the rule reports request data that is seen reaching a
+  # call that reads, writes, deletes, moves or lists, when the path is not
+  # reduced to a base name and the value is not checked before the call.
   # Calls that only test for existence or read metadata are reported with
-  # medium confidence, every other call with high confidence.
+  # medium confidence, a value that only passed through a method the rule
+  # cannot see into is reported one level lower, and so is a value that is
+  # checked before the call. The calls come from `File`, `Dir` and `FileUtils`,
+  # and from `send_file` of Kemal (the path follows the context) and of Grip
+  # (called on the context, the path comes first).
+  #
+  # `File.basename` only keeps the last segment: it can still return `..`, so
+  # it is accepted for calls on a single file and not for calls on a folder or
+  # a whole tree. Helper names such as `sanitize_filename` are a project
+  # convention: list yours under `Sanitizers`.
   #
   # For example, this is considered invalid:
   #
@@ -39,6 +50,8 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+  #
+  # Docs: [File](https://crystal-lang.org/api/latest/File.html), [Dir](https://crystal-lang.org/api/latest/Dir.html), [FileUtils](https://crystal-lang.org/api/latest/FileUtils.html), [Kemal](https://github.com/kemalcr/kemal)
   class PathTraversal < Base
     include RequestData
 
@@ -50,47 +63,24 @@ module Ameba::Rule::Security
       sanitizers [] of String, as: Array(String)
     end
 
-    MSG        = "Request data reaches a file path; use `File.basename` or check that the expanded path stays inside the base folder"
-    MEDIUM_MSG = "Request data is joined into a path; make sure the result cannot leave the base folder"
-    CHECK_MSG  = "Request data may reach a file existence or metadata check; use `File.basename` or check that the expanded path stays inside the base folder"
-
-    FILE_SINKS = %w[
-      File.read File.open File.new File.write File.delete File.delete? File.rename File.copy
-      File.each_line File.read_lines File.touch File.chmod
-      Dir.glob Dir.children Dir.entries Dir.mkdir Dir.mkdir_p Dir.delete Dir.each_child
-      FileUtils.rm FileUtils.rm_r FileUtils.rm_rf FileUtils.cp FileUtils.cp_r FileUtils.mv
-      FileUtils.mkdir_p FileUtils.touch
-    ]
-    CHECK_SINKS    = %w[File.info File.info? File.exists? File.file? File.size Dir.exists?]
-    TWO_PATH_SINKS = %w[File.rename File.copy FileUtils.cp FileUtils.cp_r FileUtils.mv]
-    SEND_FILE      = "send_file"
-    JOIN_METHOD    = "join"
-    DIVIDE_METHOD  = "/"
-
+    MSG               = "Request data reaches a file path; use `File.basename` or check that the expanded path stays inside the base folder"
+    MAY_MSG           = "Request data may reach a file path; use `File.basename` or check that the expanded path stays inside the base folder"
+    DIRECTORY_MSG     = "Request data reaches a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
+    DIRECTORY_MAY_MSG = "Request data may reach a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
+    MEDIUM_MSG        = "Request data is joined into a path; make sure the result cannot leave the base folder"
+    CHECK_MSG         = "Request data may reach a file existence or metadata check; use `File.basename` or check that the expanded path stays inside the base folder"
+    SEND_FILE         = "send_file"
+    JOIN_METHOD       = "join"
+    DIVIDE_METHOD     = "/"
     PATH_BUILDERS     = Flow::CallPatternSet.new(%w[File.join Path.[] Path.new])
     PATH_CONSTRUCTORS = Flow::CallPatternSet.new(%w[Path.[] Path.new])
-    FILE_SINK_SET     = Flow::CallPatternSet.new(FILE_SINKS)
-    CHECK_SINK_SET    = Flow::CallPatternSet.new(CHECK_SINKS)
-    TWO_PATH_SET      = Flow::CallPatternSet.new(TWO_PATH_SINKS)
     SEND_FILE_SET     = Flow::CallPatternSet.new([SEND_FILE])
-    FORM_DATA_PARSE   = Flow::CallPattern.parse("FormData.parse")
+    CHECK_LEVEL       = Confidence::Medium
+    DEFAULT_LEVEL     = Confidence::High
 
-    class UploadFilename < Flow::TaintSource
-      FILENAME = "filename"
+    private record Target, arguments : Array(Crystal::ASTNode), level : Confidence, kind : FileCalls::Kind?, on_directory : Bool
 
-      def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-        return false unless node.is_a?(Crystal::Call) && node.name == FILENAME
-
-        obj = node.obj
-        return false unless obj.is_a?(Crystal::Var)
-
-        binding = frame.lookup(obj.name)
-        return false unless binding && binding.kind.block_parameter?
-
-        owner = binding.owner
-        !owner.nil? && FORM_DATA_PARSE.matches?(owner)
-      end
-    end
+    private record Finding, confidence : Confidence, direct : Bool
 
     @[YAML::Field(ignore: true)]
     @extra_sink_patterns : Flow::CallPatternSet?
@@ -98,46 +88,83 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     @tracer : Flow::Tracer?
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      arguments = path_arguments(node)
-      return report_sink(source, node, arguments, frame) unless arguments.empty?
+    @[YAML::Field(ignore: true)]
+    @strict_tracer : Flow::Tracer?
 
-      report_builder(source, node, frame)
+    def test(source, node : Crystal::Call, frame : Flow::Frame)
+      target = target_of(node, frame)
+      return report_builder(source, node, frame) unless target
+
+      report_sink(source, node, target, frame)
     end
 
-    private def report_sink(source : Source, node : Crystal::Call, arguments : Array(Crystal::ASTNode), frame : Flow::Frame) : Nil
-      return unless arguments.any? { |argument| tracer.origin(argument, frame) }
-      return if PathChecks.contained?(frame)
+    private def report_sink(source : Source, node : Crystal::Call, target : Target, frame : Flow::Frame) : Nil
+      tracer = tracer_for(target)
+      findings = target.arguments.compact_map { |argument| finding(tracer, argument, target.level, node, frame) }
+      found = findings.max_by?(&.confidence)
+      return unless found
 
-      if CHECK_SINK_SET.matches?(node)
-        report(source, node, CHECK_MSG, Confidence::Medium)
-      else
-        report(source, node, MSG, Confidence::High)
+      report(source, node, message(target, found), found.confidence)
+    end
+
+    private def report_builder(source : Source, node : Crystal::Call, frame : Flow::Frame) : Nil
+      return unless builder?(node, frame)
+      return if frame.enclosing.any? { |outer| builder?(outer, frame) }
+      return if sink_in_scope?(frame)
+
+      found = finding(tracer, node, Confidence::Medium, nil, frame)
+      return unless found
+
+      report(source, node, MEDIUM_MSG, found.confidence)
+    end
+
+    private def finding(tracer : Flow::Tracer, argument : Crystal::ASTNode, level : Confidence, call : Crystal::Call?, frame : Flow::Frame) : Finding?
+      reach = tracer.reach(argument, frame)
+      return unless reach
+
+      seen = reach.direct ? level : level.lower
+      return unless seen
+
+      case PathChecks.guard(tracer, argument, call, frame)
+      in .rooted?  then nil
+      in .checked? then seen.lower.try { |lowered| Finding.new(lowered, reach.direct) }
+      in .none?    then Finding.new(seen, reach.direct)
       end
     end
 
-    private def report_builder(source : Source, node : Crystal::ASTNode, frame : Flow::Frame) : Nil
-      return unless builder?(node)
-      return if frame.enclosing.any? { |outer| builder?(outer) }
-      return unless tracer.origin(node, frame)
-      return if PathChecks.contained?(frame) || sink_in_scope?(frame)
+    private def message(target : Target, found : Finding) : String
+      return CHECK_MSG if target.kind.try(&.test?)
 
-      report(source, node, MEDIUM_MSG, Confidence::Medium)
+      seen = found.direct && found.confidence.high?
+      return seen ? DIRECTORY_MSG : DIRECTORY_MAY_MSG if target.on_directory
+
+      seen ? MSG : MAY_MSG
     end
 
     private def sink_in_scope?(frame : Flow::Frame) : Bool
-      PathChecks.contains?(PathChecks.scope(frame).node) do |node|
-        node.is_a?(Crystal::Call) && !path_arguments(node).empty?
+      PathChecks.contains?(frame.unit.node) do |node|
+        node.is_a?(Crystal::Call) && !target_of(node, frame).nil?
       end
     end
 
-    private def path_arguments(call : Crystal::Call) : Array(Crystal::ASTNode)
+    private def target_of(call : Crystal::Call, frame : Flow::Frame) : Target?
+      if entry = FileCalls.lookup(call, frame)
+        paths = entry.paths(call)
+        return if paths.empty?
+
+        return Target.new(paths, entry.kind.test? ? CHECK_LEVEL : DEFAULT_LEVEL, entry.kind, entry.on_directory?)
+      end
+
+      arguments = other_arguments(call, frame)
+      Target.new(arguments, DEFAULT_LEVEL, nil, false) unless arguments.empty?
+    end
+
+    private def other_arguments(call : Crystal::Call, frame : Flow::Frame) : Array(Crystal::ASTNode)
       case
-      when SEND_FILE_SET.matches?(call) then send_file_arguments(call)
-      when TWO_PATH_SET.matches?(call)  then call.args.first(2)
-      when FILE_SINK_SET.matches?(call) || CHECK_SINK_SET.matches?(call) || extra_sink_patterns.matches?(call)
-        call.args.first(1)
-      else Array(Crystal::ASTNode).new
+      when SEND_FILE_SET.matches?(call, frame)       then send_file_arguments(call)
+      when context_send_file?(call, frame)           then call.args.first(1)
+      when extra_sink_patterns.matches?(call, frame) then call.args.first(1)
+      else                                                Array(Crystal::ASTNode).new
       end
     end
 
@@ -145,29 +172,38 @@ module Ameba::Rule::Security
       call.args.size > 1 ? call.args[1, 1] : call.args
     end
 
-    private def builder?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::Call) && call_builder?(node)
+    private def context_send_file?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      receiver = call.obj
+      call.name == SEND_FILE && !receiver.nil? && Flow::Roots.context?(receiver, frame)
     end
 
-    private def call_builder?(call : Crystal::Call) : Bool
-      return true if PATH_BUILDERS.matches?(call)
+    private def builder?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      node.is_a?(Crystal::Call) && call_builder?(node, frame)
+    end
+
+    private def call_builder?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      return true if PATH_BUILDERS.matches?(call, frame)
 
       obj = call.obj
       return false unless obj && call.args.size == 1
 
       case call.name
-      when JOIN_METHOD   then path_construction?(obj)
-      when DIVIDE_METHOD then path_construction?(obj) || builder?(obj)
+      when JOIN_METHOD   then PATH_CONSTRUCTORS.matches?(obj, frame)
+      when DIVIDE_METHOD then PATH_CONSTRUCTORS.matches?(obj, frame) || builder?(obj, frame)
       else                    false
       end
     end
 
-    private def path_construction?(node : Crystal::ASTNode) : Bool
-      PATH_CONSTRUCTORS.matches?(node)
+    private def tracer_for(target : Target) : Flow::Tracer
+      target.on_directory ? strict_tracer : tracer
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= PathChecks.tracer([request_source, UploadFilename.new] of Flow::TaintSource, sanitizers)
+      @tracer ||= PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers)
+    end
+
+    private def strict_tracer : Flow::Tracer
+      @strict_tracer ||= PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers, base_names: false)
     end
 
     private def extra_sink_patterns : Flow::CallPatternSet

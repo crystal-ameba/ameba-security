@@ -238,6 +238,112 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "script options and call forms" do
+      it "flags an option group that ends in c" do
+        expect_issue medium, <<-'CRYSTAL', msg: msg
+          Process.run("bash", ["-lc", "echo #{x}"])
+                                    # ^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags other shells from the default list" do
+        expect_issue medium, <<-'CRYSTAL', msg: msg
+          Process.run("dash", ["-c", "echo #{x}"])
+                                   # ^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags arguments listed one by one" do
+        expect_issue medium, <<-'CRYSTAL', msg: msg
+          Process.capture("sh", "-c", "ls #{x}")
+                                    # ^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a single array holding the whole command" do
+        expect_issue medium, <<-'CRYSTAL', msg: msg
+          Process.run(["sh", "-c", "ls #{x}"])
+                                 # ^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags Process.capture? and Process.capture_result" do
+        expect_issue medium, <<-'CRYSTAL', msg: msg
+          Process.capture?("sh", "-c", "ls #{x}")
+                                     # ^^^^^^^^^ error: %{msg}
+          Process.capture_result("sh", "-c", "ls #{y}")
+                                           # ^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not flag an option group that does not end in c" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          Process.run("bash", ["-cl", "echo #{x}"])
+          CRYSTAL
+      end
+
+      it "does not flag a program that is not a shell" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          Process.capture("git", "-c", "echo #{x}")
+          CRYSTAL
+      end
+
+      it "does not flag arguments after the script" do
+        expect_no_issues medium, <<-CRYSTAL
+          Process.run("sh", ["-c", "echo $@", "--", x])
+          CRYSTAL
+      end
+
+      it "does not flag a receiver that only ends in Process" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          Other::Process.capture("sh", "-c", "ls #{x}")
+          CRYSTAL
+      end
+
+      it "honours the Shells property" do
+        expect_no_issues ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Shells: [dash]}"), <<-'CRYSTAL'
+          Process.run("bash", ["-c", "echo #{x}"])
+          CRYSTAL
+        expect_issue ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Shells: [fizz]}"), <<-'CRYSTAL', msg: msg
+          Process.run("fizz", ["-c", "echo #{x}"])
+                                   # ^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
+
+    describe "composition forms" do
+      it "flags a command built with the format operator" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          system("ls %s" % dir)
+               # ^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a command built with join on an array literal" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          system(["ls", dir].join(" "))
+               # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a command extended with +=" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          cmd = "ls "
+          cmd += dir
+               # ^^^ error: %{msg}
+          system(cmd)
+          CRYSTAL
+      end
+
+      it "does not flag a command extended with a literal" do
+        expect_no_issues medium, <<-CRYSTAL
+          cmd = "ls "
+          cmd += "-la"
+          system(cmd)
+          CRYSTAL
+      end
+    end
+
     describe "local variables" do
       it "flags a command held in a local variable" do
         expect_issue medium, <<-'CRYSTAL', msg: msg
@@ -381,9 +487,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows Process.quote_posix and Process.quote_windows" do
+      it "allows Process.quote_posix" do
         expect_no_issues medium, <<-'CRYSTAL'
-          system("a #{Process.quote_posix(a)} #{Process.quote_windows(b)}")
+          system("a #{Process.quote_posix(a)}")
+          CRYSTAL
+      end
+
+      it "does not accept Process.quote_windows" do
+        expect_issue medium, <<-'CRYSTAL', msg: msg
+          system("a #{Process.quote_windows(b)}")
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -769,7 +882,7 @@ module Ameba::Rule::Security
     describe "request sources" do
       it "reports a routed parameter with high confidence" do
         expect_issue subject, <<-'CRYSTAL', msg: request_msg
-          @[Route::GET("/clone")]
+          @[AC::Route::GET("/clone")]
           def clone(url : String)
             system("git clone #{url}")
                  # ^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -787,7 +900,7 @@ module Ameba::Rule::Security
 
       it "does not report a numeric routed parameter at high confidence" do
         expect_no_issues subject, <<-'CRYSTAL'
-          @[Route::GET("/clone")]
+          @[AC::Route::GET("/clone")]
           def clone(id : Int32)
             system("git clone #{id}")
           end

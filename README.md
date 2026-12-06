@@ -69,7 +69,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request |
 | `ShellCommandInterpolation` | Values interpolated into shell commands |
-| `SqlQuotedInterpolation` | Values quoted by hand inside SQL strings |
+| `SqlInterpolation` | Values interpolated into SQL strings |
 | `StaticFileHandlerListing` | Static file handlers that list directory contents |
 | `TimingUnsafeComparison` | Secrets compared with `==` or `!=` |
 | `TlsVerificationDisabled` | TLS certificate verification turned off |
@@ -80,7 +80,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES |
 
-Every rule has a doc comment in `src/ameba-security/rule/security/` with an unsafe example, the safe replacement, its options and a CWE reference. `bin/ameba --describe Security/PathTraversal` prints it.
+Every rule has a doc comment in `src/ameba-security/rule/security/` with an unsafe example, the safe replacement, its options, a CWE reference and links to the documentation it rests on. `bin/ameba --describe Security/PathTraversal` prints it.
 
 ## Confidence levels
 
@@ -92,7 +92,9 @@ Each finding has a confidence level. Only high-confidence findings are shown by 
 | Medium | Likely risky, but it depends on context the rule cannot see |
 | Low | Worth a look during a review |
 
-Eight rules are for audits and report nothing by default: `CookieWithoutSecurityFlags`, `HttpClientWithoutTimeouts`, `PredictableTempFile`, `RegexInterpolation`, `SecretFileDefaultPermissions`, `UnanchoredHostRegex`, `UnboundedRequestBodyRead` and `UnscopedRecordLookup`. Lower their `MinConfidence` to use them.
+Request data that went through a method the rule cannot see into is reported one level lower than request data the rule sees directly.
+
+Ten rules are for audits and report nothing by default: `CookieWithoutSecurityFlags`, `HttpClientWithoutTimeouts`, `PredictableTempFile`, `RegexInterpolation`, `SecretFileDefaultPermissions`, `StaticFileHandlerListing`, `UnanchoredHostRegex`, `UnboundedRequestBodyRead`, `UnboundedWireAllocation` and `UnscopedRecordLookup`. Lower their `MinConfidence` to use them.
 
 ## Configuration
 
@@ -108,6 +110,8 @@ Security/PathTraversal:
 
 Out of the box, request data means the usual request objects, such as `params`, `cookies`, `request.headers` and `request.body`. A `String` or untyped parameter of a method with a route annotation counts too, and so do the path parameters and `param` declarations of an action class.
 
+A request, response or context object is known by its type (`HTTP::Server::Context`, `HTTP::Request` and the request types of the supported frameworks) or by its place, such as the block parameter of a route or the parameter of a handler's `call`. A value without a type is known only by the usual names `env`, `context`, `ctx`, `request`, `req` and `response`. Give it a type restriction when it has another name.
+
 Options that hold call names accept a bare name or a class method. `escape` matches `escape(x)` and `conn.escape(x)`. `Process.quote` matches only that call.
 
 ## What is not checked
@@ -115,7 +119,8 @@ Options that hold call names accept a bare name or a class method. `escape` matc
 - Spec files, and test, example, sample and benchmark folders. Code under `src` is always checked.
 - Code inside macros.
 - Values that cross a method or file boundary. A rule follows a value inside one method.
-- `SqlQuotedInterpolation` skips migration folders. `SecretEnvFallback` skips files named after a development or test environment, such as `development.cr`.
+- The order of assignments. A variable that gets request data anywhere in a method counts as request data at every use.
+- `SqlInterpolation` skips migration folders. `SecretEnvFallback` skips files named after a development or test environment, such as `development.cr`.
 
 ## Responsible use
 

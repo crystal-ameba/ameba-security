@@ -1,11 +1,19 @@
+require "./secret_names"
+
 module Ameba::Rule::Security
-  # A rule that disallows creating files that hold a secret with default
-  # permissions.
+  # A rule that disallows creating files and folders that hold a secret with
+  # default permissions.
   #
-  # A file created with the default mode can be read by other local users,
-  # also when the program restricts it a moment later. The rule looks at the
-  # name of the path: a variable, a method or a part of the path that contains
-  # a secret name. This is an audit rule: it reports nothing by default.
+  # `File.new`, `File.open` and `File.write` give a new file the mode
+  # `0o644` and `Dir.mkdir` gives a new folder `0o777` unless a permission is
+  # passed, so other local users can read what is stored. The rule looks at
+  # the name of the path: a variable, a method or a part of the path that
+  # holds a secret word. Secrets are found by naming convention: `SecretNames`
+  # and `NotSecretNames` hold words that a project can change. A permission
+  # is safe when it has no bit for group and others, whether it is written as
+  # a number, `File::Permissions.new` or a combination of the documented
+  # flags. A path built in another method is not followed. This is an audit
+  # rule: it reports nothing by default.
   #
   # For example, this is considered invalid:
   #
@@ -26,115 +34,205 @@ module Ameba::Rule::Security
   # Security/SecretFileDefaultPermissions:
   #   Enabled: true
   #   MinConfidence: Low
-  #   SecretNames: [password, passwd, secret, token, credential, kubeconfig, id_rsa, private_key, .pem, .key]
+  #   SecretNames: [secret, password, passwd, pwd, pass, token, api_key, apikey, private_key, secret_key, signing_key, encryption_key, access_key, master_key, credential, credentials, salt, key_base, kubeconfig, id_rsa, .pem, .key]
+  #   NotSecretNames: [dir, directory, folder, .pub, public_key]
   # ```
   #
   # Reference: [CWE-732](https://cwe.mitre.org/data/definitions/732.html)
+  #
+  # Docs: [File](https://crystal-lang.org/api/latest/File.html), [Dir](https://crystal-lang.org/api/latest/Dir.html), [File::Permissions](https://crystal-lang.org/api/latest/File/Permissions.html)
   class SecretFileDefaultPermissions < Base
     properties do
       since_version "0.1.0"
       description "Disallows creating files that may hold a secret with default permissions"
-      secret_names %w[password passwd secret token credential kubeconfig id_rsa private_key .pem .key], as: Array(String)
+      secret_names %w[
+        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
+        encryption_key access_key master_key credential credentials salt key_base
+        kubeconfig id_rsa .pem .key
+      ], as: Array(String)
+      not_secret_names %w[dir directory folder .pub public_key], as: Array(String)
     end
 
-    MSG = "File that may hold a secret is created with default permissions; pass `perm: 0o600`"
+    MSG = "File that may hold a secret is created with default permissions; pass a mode without group and other bits, such as `0o600`"
 
-    WRITE             = Flow::CallPattern.parse("File.write")
-    OPEN              = Flow::CallPattern.parse("File.open")
+    record Sink, pattern : Flow::CallPattern, permission : String, position : Int32, folder : Bool = false, mode_position : Int32? = nil
+
+    SINKS = [
+      Sink.new(Flow::CallPattern.parse("File.write"), "perm", 2),
+      Sink.new(Flow::CallPattern.parse("File.open"), "perm", 2, mode_position: 1),
+      Sink.new(Flow::CallPattern.parse("File.new"), "perm", 2, mode_position: 1),
+      Sink.new(Flow::CallPattern.parse("Dir.mkdir"), "mode", 1, folder: true),
+      Sink.new(Flow::CallPattern.parse("Dir.mkdir_p"), "mode", 1, folder: true),
+    ]
+
+    MODE_ARG         = "mode"
+    CREATING_MODE    = /\A[wa]/
+    GROUP_AND_OTHERS = 0o077
+    PERMISSIONS_TYPE = "File::Permissions"
+    PERMISSION_BITS  = {
+      "None"         => 0o000,
+      "OtherExecute" => 0o001,
+      "OtherWrite"   => 0o002,
+      "OtherRead"    => 0o004,
+      "OtherAll"     => 0o007,
+      "GroupExecute" => 0o010,
+      "GroupWrite"   => 0o020,
+      "GroupRead"    => 0o040,
+      "GroupAll"     => 0o070,
+      "OwnerExecute" => 0o100,
+      "OwnerWrite"   => 0o200,
+      "OwnerRead"    => 0o400,
+      "OwnerAll"     => 0o700,
+      "All"          => 0o777,
+    }
+    COMBINE           = "|"
+    CONSTRUCTOR       = "new"
     JOIN              = Flow::CallPattern.parse("File.join")
-    PERM_ARG          = "perm"
-    MODE_ARG          = "mode"
-    PERM_POSITION     = 2
-    MODE_POSITION     = 1
-    WRITE_MODE        = /[wa+]/
-    GROUP_AND_OTHERS  = 0o077
-    PUBLIC_MARKERS    = %w[public_key .pub]
-    NOT_SECRET_SUFFIX = "_dir"
-    NOT_SECRET_WORD   = "cache"
-    EXTENSION_PREFIX  = "."
-    EXTENSION_END     = "(?![a-z0-9])"
-    MAX_DEPTH         = 3
+    PATH_COMPOSITIONS = %w[join / +]
+    PATH_CONSTRUCTORS = %w[new []]
+    PATH_TYPE         = "Path"
+    PATH_SEPARATOR    = '/'
+    MAX_DEPTH         = 4
+
+    @[YAML::Field(ignore: true)]
+    @file_matcher : SecretNames::Matcher?
+
+    @[YAML::Field(ignore: true)]
+    @folder_matcher : SecretNames::Matcher?
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      return unless creating?(node)
+      return unless sink = SINKS.find(&.pattern.matches?(node, frame))
+      return unless creating?(node, sink)
       return unless path = node.args.first?
-      return unless permissive?(node)
-      return unless secret_path?(path, frame)
+      return unless permissive?(node, sink, frame)
+      return unless secret_path?(path, matcher(sink), frame)
 
       report(source, node, MSG, Confidence::Low)
     end
 
-    private def creating?(call : Crystal::Call) : Bool
-      return true if WRITE.matches?(call)
-      return false unless OPEN.matches?(call)
+    private def creating?(call : Crystal::Call, sink : Sink) : Bool
+      position = sink.mode_position
+      return true unless position
 
-      node = named_argument(call, MODE_ARG) || call.args[MODE_POSITION]?
+      node = named_argument(call, MODE_ARG) || call.args[position]?
       mode = node.as?(Crystal::StringLiteral).try(&.value)
-      !mode.nil? && WRITE_MODE.matches?(mode)
+      !mode.nil? && CREATING_MODE.matches?(mode)
     end
 
-    private def permissive?(call : Crystal::Call) : Bool
-      perm = named_argument(call, PERM_ARG) || call.args[PERM_POSITION]?
-      return true unless perm
-      return false unless perm.is_a?(Crystal::NumberLiteral)
+    private def permissive?(call : Crystal::Call, sink : Sink, frame : Flow::Frame) : Bool
+      permission = named_argument(call, sink.permission) || call.args[sink.position]?
+      return true unless permission
 
-      value = perm.value.to_i?(prefix: true, underscore: true)
-      !value.nil? && (value & GROUP_AND_OTHERS) != 0
+      bits = permission_bits(permission, frame)
+      !bits.nil? && (bits & GROUP_AND_OTHERS) != 0
     end
 
     private def named_argument(call : Crystal::Call, name : String) : Crystal::ASTNode?
       call.named_args.try(&.find { |arg| arg.name == name }).try(&.value)
     end
 
-    private def secret_path?(path : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      words = Array(String).new
-      collect_words(path, frame, words, 0)
-      return false if words.any? { |word| PUBLIC_MARKERS.any? { |marker| word.includes?(marker) } }
+    private def permission_bits(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Int32?
+      return if depth > MAX_DEPTH
 
-      words.any? { |word| secret_word?(word) }
+      case value = frame.constants.resolve(node)
+      when Crystal::NumberLiteral then value.value.to_i?(prefix: true, underscore: true)
+      when Crystal::Path          then flag_bits(value, frame)
+      when Crystal::Call          then call_bits(value, frame, depth)
+      when Crystal::Var           then variable_bits(value, frame, depth)
+      end
     end
 
-    private def secret_word?(word : String) : Bool
-      return false if word.ends_with?(NOT_SECRET_SUFFIX) || word.includes?(NOT_SECRET_WORD)
-
-      secret_names.any? { |name| names_secret?(word, name) }
+    private def flag_bits(node : Crystal::Path, frame : Flow::Frame) : Int32?
+      PERMISSION_BITS.each do |name, bits|
+        return bits if Flow.constant_named?(node, "#{PERMISSIONS_TYPE}::#{name}", frame)
+      end
     end
 
-    private def names_secret?(word : String, name : String) : Bool
-      return word.includes?(name) unless name.starts_with?(EXTENSION_PREFIX)
+    private def call_bits(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Int32?
+      obj = call.obj
+      return unless obj && call.args.size == 1
 
-      word.matches?(Regex.new(Regex.escape(name) + EXTENSION_END))
+      case call.name
+      when CONSTRUCTOR
+        permission_bits(call.args.first, frame, depth + 1) if Flow.constant_named?(obj, PERMISSIONS_TYPE, frame)
+      when COMBINE
+        combined_bits(obj, call.args.first, frame, depth)
+      end
     end
 
-    private def collect_words(node : Crystal::ASTNode, frame : Flow::Frame, words : Array(String), depth : Int32) : Nil
+    private def combined_bits(left : Crystal::ASTNode, right : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Int32?
+      first = permission_bits(left, frame, depth + 1) || return
+      second = permission_bits(right, frame, depth + 1) || return
+      first | second
+    end
+
+    private def variable_bits(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Int32?
+      assignments = frame.lookup(variable.name).try(&.assignments)
+      return if assignments.nil? || assignments.empty?
+
+      total = 0
+      assignments.each do |assignment|
+        bits = permission_bits(assignment.value, assignment.frame, depth + 1) || return
+        total |= bits
+      end
+      total
+    end
+
+    private def secret_path?(path : Crystal::ASTNode, matcher : SecretNames::Matcher, frame : Flow::Frame) : Bool
+      names = Array(String).new
+      collect_names(path, frame, names, 0)
+      names.any? { |name| matcher.secret?(name) }
+    end
+
+    private def collect_names(node : Crystal::ASTNode, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
       return if depth > MAX_DEPTH
 
       case node
       when Crystal::StringLiteral
-        words << node.value.downcase
+        names.concat(node.value.split(PATH_SEPARATOR, remove_empty: true))
       when Crystal::InstanceVar, Crystal::Path
-        words << node.to_s.downcase
+        names << node.to_s
       when Crystal::Var
-        words << node.name.downcase
-        collect_assigned_words(node, frame, words, depth)
+        names << node.name
+        collect_assigned_names(node, frame, names, depth)
       when Crystal::Call
-        collect_call_words(node, frame, words, depth)
+        collect_call_names(node, frame, names, depth)
       else
-        Flow.pieces(node).each { |piece| collect_words(piece, frame, words, depth + 1) unless piece.same?(node) }
+        Flow.pieces(node).each { |piece| collect_names(piece, frame, names, depth + 1) unless piece.same?(node) }
       end
     end
 
-    private def collect_assigned_words(variable : Crystal::Var, frame : Flow::Frame, words : Array(String), depth : Int32) : Nil
+    private def collect_assigned_names(variable : Crystal::Var, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
       assignments = frame.lookup(variable.name).try(&.assignments) || return
-      assignments.each { |assignment| collect_words(assignment.value, assignment.frame, words, depth + 1) }
+      assignments.each { |assignment| collect_names(assignment.value, assignment.frame, names, depth + 1) }
     end
 
-    private def collect_call_words(call : Crystal::Call, frame : Flow::Frame, words : Array(String), depth : Int32) : Nil
-      words << call.name.downcase
-      call.obj.try { |receiver| collect_words(receiver, frame, words, depth + 1) }
-      return unless JOIN.matches?(call) || Flow.concatenation?(call)
+    private def collect_call_names(call : Crystal::Call, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
+      names << call.name
+      call.obj.try { |receiver| collect_names(receiver, frame, names, depth + 1) }
+      return unless path_composition?(call, frame)
 
-      call.args.each { |argument| collect_words(argument, frame, words, depth + 1) }
+      call.args.each { |argument| collect_names(argument, frame, names, depth + 1) }
+    end
+
+    private def path_composition?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      return true if JOIN.matches?(call, frame) || Flow.concatenation?(call)
+      obj = call.obj
+      return false unless obj
+
+      call.name.in?(PATH_COMPOSITIONS) || (call.name.in?(PATH_CONSTRUCTORS) && Flow.constant_named?(obj, PATH_TYPE, frame))
+    end
+
+    private def matcher(sink : Sink) : SecretNames::Matcher
+      sink.folder ? folder_matcher : file_matcher
+    end
+
+    private def file_matcher : SecretNames::Matcher
+      @file_matcher ||= SecretNames::Matcher.new(secret_names, not_secret_names)
+    end
+
+    private def folder_matcher : SecretNames::Matcher
+      @folder_matcher ||= SecretNames::Matcher.new(secret_names)
     end
   end
 end

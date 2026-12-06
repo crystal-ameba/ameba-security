@@ -17,8 +17,9 @@ module Ameba::Security::Flow
         pattern.matches?(call("::Process.quote(x)")).should be_true
       end
 
-      it "matches by trailing path segments" do
-        CallPattern.parse("HMAC.hexdigest").matches?(call("OpenSSL::HMAC.hexdigest(a, b)")).should be_true
+      it "does not match by trailing path segments" do
+        CallPattern.parse("HMAC.hexdigest").matches?(call("OpenSSL::HMAC.hexdigest(a, b)")).should be_false
+        pattern.matches?(call("Other::Process.quote(x)")).should be_false
       end
 
       it "matches a nested pattern" do
@@ -127,6 +128,37 @@ module Ameba::Security::Flow
 
     it "is empty by default" do
       CallPatternSet.new.matches?(call("system(x)")).should be_false
+    end
+  end
+end
+
+module Ameba::Security::Flow
+  describe CallPattern do
+    describe "alias of the file" do
+      pattern = CallPattern.parse("HTTP::Client.get")
+
+      it "matches an aliased receiver when given the frame" do
+        result = nil
+        visit_flow("alias Web = HTTP::Client\nsink(Web.get(\"x\"), Other::Web.get(\"x\"), HTTP::Client.get(\"x\"))") do |node, frame|
+          next unless node.is_a?(Crystal::Call) && node.name == "sink"
+
+          result = node.args.map { |argument| pattern.matches?(argument, frame) }
+        end
+        result.should eq [true, false, true]
+      end
+
+      it "matches an aliased receiver through a pattern set" do
+        set = CallPatternSet.new(%w[HTTP::Client.get])
+        matched = false
+        visit_flow("Web = HTTP::Client\nWeb.get(\"x\")") do |node, frame|
+          matched = set.matches?(node, frame) if node.is_a?(Crystal::Call) && node.name == "get"
+        end
+        matched.should be_true
+      end
+
+      it "does not use aliases without a frame" do
+        pattern.matches?(call("Web.get(x)")).should be_false
+      end
     end
   end
 end

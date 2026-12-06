@@ -4,41 +4,96 @@ module Ameba::Security::Flow
   end
 
   class RequestSource < TaintSource
-    PARAMETER_ROOTS = %w[params query_params route_params form_params cookies]
-    REQUEST_ROOTS   = %w[request req]
-    CONTEXT_ROOTS   = %w[env context ctx]
-
-    REQUEST_MEMBERS = %w[
-      params query_params query path resource headers cookies body
-      form_params full_path hostname host
+    STDLIB_REQUEST_MEMBERS = %w[
+      headers cookies body path query query_params form_params form_params? resource
+      hostname host_with_port uri method if_match if_none_match
     ]
+    FRAMEWORK_REQUEST_MEMBERS = %w[params full_path host data attributes files request request_data]
+    REQUEST_MEMBERS           = STDLIB_REQUEST_MEMBERS + FRAMEWORK_REQUEST_MEMBERS
+
     CONTEXT_METHODS = %w[
       fetch_query_params fetch_path_params fetch_json_params
-      fetch_body_params fetch_file_params get_req_header
+      fetch_body_params fetch_file_params get_req_header get_req_header? get_req_cookie
     ]
 
-    ROUTE_NAMES = %w[get post put patch delete head options websocket route]
+    FORM_PART_MEMBERS = %w[filename name headers body]
+    FORM_PARSE        = CallPattern.parse("HTTP::FormData.parse")
 
-    MAPPING_NAMES = %w[MapRequestBody MapQueryString]
+    ATHENA_ROUTE_PREFIXES            = %w[Athena::Routing::Annotations ARTA]
+    ATHENA_ROUTE_NAMES               = %w[Get Post Put Patch Delete Head Link Unlink Route]
+    ACTION_CONTROLLER_ROUTE_PREFIXES = %w[ActionController::Route AC::Route]
+    ACTION_CONTROLLER_ROUTE_NAMES    = %w[GET POST PUT PATCH DELETE OPTIONS WebSocket Filter]
+    ROUTE_ANNOTATIONS                = {
+      ATHENA_ROUTE_PREFIXES            => ATHENA_ROUTE_NAMES,
+      ACTION_CONTROLLER_ROUTE_PREFIXES => ACTION_CONTROLLER_ROUTE_NAMES,
+    }
+
+    MAPPING_PREFIXES = %w[Athena::Framework::Annotations ATH::Annotations ATHA]
+    MAPPING_NAMES    = %w[MapRequestBody MapQueryString]
 
     BODY_ARGUMENT = "body"
+    PARAMS_MEMBER = "params"
+
+    def self.route_name(candidate : Crystal::Annotation, frame : Frame) : String?
+      ROUTE_ANNOTATIONS.each do |prefixes, names|
+        found = annotation_name(candidate, prefixes, names, frame)
+        return found if found
+      end
+    end
+
+    def self.annotation_name(candidate : Crystal::Annotation, prefixes : Array(String), names : Array(String), frame : Frame) : String?
+      names.find { |name| prefixes.any? { |prefix| frame.constants.named?(candidate.path, "#{prefix}::#{name}") } }
+    end
 
     def initialize(@extra : CallPatternSet = CallPatternSet.new)
     end
 
     def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
-      return true if @extra.matches?(node) || routed_parameter?(node, frame) || declared_name?(node, frame)
+      return true if @extra.matches?(node, frame) || routed_parameter?(node, frame) || declared_name?(node, frame)
+      return true if form_part_member?(node, frame)
 
-      segments = segments(node)
-      return false if segments.nil? || segments.empty? || assigned_local?(node, frame)
+      chain = chain(node)
+      !chain.nil? && carrying?(Roots.kind(chain[0], frame), chain[1])
+    end
 
-      root = segments.first
-      case
-      when root.in?(PARAMETER_ROOTS) then true
-      when root.in?(REQUEST_ROOTS)   then request_member?(segments[1]?)
-      when root.in?(CONTEXT_ROOTS)   then context_member?(segments)
-      else                                false
+    private def carrying?(kind : Roots::Kind?, members : Array(String)) : Bool
+      return false unless kind
+      return true if kind.parameters?
+
+      members.each do |member|
+        next if member == Roots::NOT_NIL
+
+        case kind
+        in .request?    then return member.in?(REQUEST_MEMBERS)
+        in .response?   then return false
+        in .parameters? then return true
+        in .context?
+          return true if member == PARAMS_MEMBER || member.in?(CONTEXT_METHODS)
+
+          kind = contextual_kind(member) || return false
+        end
       end
+      false
+    end
+
+    private def contextual_kind(member : String) : Roots::Kind?
+      case member
+      when Roots::REQUEST_MEMBER  then Roots::Kind::Request
+      when Roots::RESPONSE_MEMBER then Roots::Kind::Response
+      end
+    end
+
+    private def form_part_member?(node : Crystal::ASTNode, frame : Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && node.name.in?(FORM_PART_MEMBERS)
+
+      obj = node.obj
+      return false unless obj.is_a?(Crystal::Var)
+
+      binding = frame.lookup(obj.name)
+      return false unless binding && binding.kind.block_parameter?
+
+      owner = binding.owner
+      !owner.nil? && FORM_PARSE.matches?(owner, frame)
     end
 
     private def routed_parameter?(node : Crystal::ASTNode, frame : Frame) : Bool
@@ -48,31 +103,37 @@ module Ameba::Security::Flow
       return false unless binding && binding.kind.parameter?
 
       owner = binding.frame
-      routes = owner.annotations.select { |candidate| route?(candidate) }
+      routes = owner.annotations.select { |candidate| route?(candidate, frame) }
       return false if routes.empty?
 
       definition = owner.node
       return false unless definition.is_a?(Crystal::Def)
 
       arg = definition.args.find { |candidate| candidate.name == node.name }
-      !arg.nil? && request_parameter?(arg, routes)
+      !arg.nil? && request_parameter?(arg, routes, frame)
     end
 
-    private def route?(candidate : Crystal::Annotation) : Bool
-      candidate.path.names.last.downcase.in?(ROUTE_NAMES)
+    private def route?(candidate : Crystal::Annotation, frame : Frame) : Bool
+      !RequestSource.route_name(candidate, frame).nil?
     end
 
-    private def request_parameter?(arg : Crystal::Arg, routes : Array(Crystal::Annotation)) : Bool
+    private def annotation?(candidate : Crystal::Annotation, prefixes : Array(String), names : Array(String), frame : Frame) : Bool
+      !RequestSource.annotation_name(candidate, prefixes, names, frame).nil?
+    end
+
+    private def request_parameter?(arg : Crystal::Arg, routes : Array(Crystal::Annotation), frame : Frame) : Bool
       return true if RequestTypes.text?(arg.restriction)
 
-      (mapped?(arg) || named_as_body?(arg, routes)) && !RequestTypes.scalar?(arg.restriction)
+      (mapped?(arg, frame) || named_as_body?(arg, routes, frame)) && !RequestTypes.scalar?(arg.restriction)
     end
 
-    private def named_as_body?(arg : Crystal::Arg, routes : Array(Crystal::Annotation)) : Bool
-      routes.any? { |route| body_name(route) == arg.name }
+    private def named_as_body?(arg : Crystal::Arg, routes : Array(Crystal::Annotation), frame : Frame) : Bool
+      routes.any? { |route| body_name(route, frame) == arg.name }
     end
 
-    private def body_name(route : Crystal::Annotation) : String?
+    private def body_name(route : Crystal::Annotation, frame : Frame) : String?
+      return unless annotation?(route, ACTION_CONTROLLER_ROUTE_PREFIXES, ACTION_CONTROLLER_ROUTE_NAMES, frame)
+
       value = route.named_args.try(&.find { |named| named.name == BODY_ARGUMENT }).try(&.value)
       case value
       when Crystal::SymbolLiteral, Crystal::StringLiteral then value.value
@@ -80,12 +141,12 @@ module Ameba::Security::Flow
       end
     end
 
-    private def mapped?(arg : Crystal::Arg) : Bool
-      arg.parsed_annotations.try(&.any? { |candidate| mapping?(candidate) }) || false
+    private def mapped?(arg : Crystal::Arg, frame : Frame) : Bool
+      arg.parsed_annotations.try(&.any? { |candidate| mapping?(candidate, frame) }) || false
     end
 
-    private def mapping?(candidate : Crystal::Annotation) : Bool
-      candidate.path.names.last.in?(MAPPING_NAMES)
+    private def mapping?(candidate : Crystal::Annotation, frame : Frame) : Bool
+      annotation?(candidate, MAPPING_PREFIXES, MAPPING_NAMES, frame)
     end
 
     private def declared_name?(node : Crystal::ASTNode, frame : Frame) : Bool
@@ -95,49 +156,24 @@ module Ameba::Security::Flow
       frame.request_declarations.includes?(node.name) && frame.lookup(node.name).nil?
     end
 
-    private def assigned_local?(node : Crystal::ASTNode, frame : Frame) : Bool
-      root = node
-      while root.is_a?(Crystal::Call) && (obj = root.obj)
-        root = obj
-      end
-      return false unless root.is_a?(Crystal::Var)
-
-      binding = frame.lookup(root.name)
-      !binding.nil? && binding.kind.local? && !binding.assignments.empty?
-    end
-
-    private def request_member?(name : String?) : Bool
-      !name.nil? && name.in?(REQUEST_MEMBERS)
-    end
-
-    private def context_member?(segments : Array(String)) : Bool
-      member = segments[1]?
-      return false unless member
-
-      case member
-      when "params"  then true
-      when "request" then request_member?(segments[2]?)
-      else                member.in?(CONTEXT_METHODS)
-      end
-    end
-
-    private def segments(node : Crystal::ASTNode, outermost = true) : Array(String)?
+    private def chain(node : Crystal::ASTNode, outermost = true) : {Crystal::ASTNode, Array(String)}?
       case node
-      when Crystal::Var         then [node.name]
-      when Crystal::InstanceVar then [node.name.lchop('@')]
-      when Crystal::Call        then call_segments(node, outermost)
+      when Crystal::Var, Crystal::InstanceVar, Crystal::Cast, Crystal::NilableCast
+        {node, Array(String).new}
+      when Crystal::Call then call_chain(node, outermost)
       end
     end
 
-    private def call_segments(call : Crystal::Call, outermost : Bool) : Array(String)?
+    private def call_chain(call : Crystal::Call, outermost : Bool) : {Crystal::ASTNode, Array(String)}?
       return if call.block || call.block_arg || call.named_args.try(&.present?)
       return if !outermost && call.args.present?
 
       obj = call.obj
-      return [call.name] if obj.nil? && call.args.empty?
+      return {call, Array(String).new} if obj.nil? && call.args.empty?
       return unless obj
 
-      segments(obj, false).try(&.+([call.name]))
+      inner = chain(obj, false)
+      inner.try { |base, members| {base, members + [call.name]} }
     end
   end
 

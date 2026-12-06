@@ -96,6 +96,78 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "the cookie shortcut of the response" do
+      it "flags a string value at medium for a sensitive name" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          response.cookies["session_id"] = id
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+
+      it "flags another name at low" do
+        expect_issue low, <<-CRYSTAL, msg: other % both
+          context.response.cookies["theme"] = "dark"
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Cookie is created without `secure` and `http_only`; set `secure` and `http_only` unless a script must read the cookie
+          CRYSTAL
+      end
+
+      it "allows a cookie object, which the constructor check covers" do
+        expect_no_issues low, <<-CRYSTAL
+          response.cookies["session"] = HTTP::Cookie.new("session", id, secure: true, http_only: true)
+          CRYSTAL
+      end
+
+      it "allows an empty value" do
+        expect_no_issues low, <<-CRYSTAL
+          response.cookies["session"] = ""
+          CRYSTAL
+      end
+
+      it "ignores the cookies of a request and of other objects" do
+        expect_no_issues low, <<-CRYSTAL
+          request.cookies["session"] = id
+          jar.cookies["session"] = id
+          CRYSTAL
+      end
+    end
+
+    describe "flags set after the constructor" do
+      it "counts secure= and http_only= on the variable" do
+        expect_no_issues low, <<-CRYSTAL
+          cookie = HTTP::Cookie.new("session", value)
+          cookie.secure = true
+          cookie.http_only = true
+          CRYSTAL
+      end
+
+      it "names the flag that is still missing" do
+        expect_issue medium, <<-CRYSTAL, msg: template % "`http_only`"
+          cookie = HTTP::Cookie.new("session", value)
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `http_only`; pass `secure: true` and `http_only: true`
+          cookie.secure = true
+          CRYSTAL
+      end
+
+      it "does not count a setter of another variable or a false value" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          cookie = HTTP::Cookie.new("session", value)
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          other.secure = true
+          cookie.http_only = false
+          CRYSTAL
+      end
+    end
+
+    describe "names held in constants" do
+      it "resolves a constant of the file" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          COOKIE_NAME = "session_id"
+          x = HTTP::Cookie.new(COOKIE_NAME, value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          CRYSTAL
+      end
+    end
+
     describe "exclusions" do
       it "does not flag a cookie with both flags" do
         expect_no_issues low, <<-CRYSTAL

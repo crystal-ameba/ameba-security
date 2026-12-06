@@ -4,10 +4,12 @@ module Ameba::Rule::Security
   describe UnscopedRecordLookup do
     medium_msg = UnscopedRecordLookup::MEDIUM_MSG
     low_msg = UnscopedRecordLookup::LOW_MSG
+    may_msg = UnscopedRecordLookup::MAY_MSG
     subject = UnscopedRecordLookup.new
     medium = UnscopedRecordLookup.from_yaml("MinConfidence: Medium")
     low = UnscopedRecordLookup.from_yaml("MinConfidence: Low")
-    other_methods = UnscopedRecordLookup.from_yaml("MinConfidence: Medium\nLookupMethods: [find_by]")
+    other_methods = UnscopedRecordLookup.from_yaml("MinConfidence: Medium\nLookupMethods: [fetch_record]")
+    prefixed = UnscopedRecordLookup.from_yaml("MinConfidence: Low\nCurrentPrefixes: [signed_in_]")
     other_names = UnscopedRecordLookup.from_yaml("MinConfidence: Medium\nAuthorizationNames: [guard]")
     extra_sources = UnscopedRecordLookup.from_yaml("MinConfidence: Medium\nExtraSources: [current_params]")
 
@@ -95,7 +97,7 @@ module Ameba::Rule::Security
       it "flags a lookup in a method with a route annotation" do
         expect_issue medium, <<-CRYSTAL, msg: medium_msg
           class Drafts
-            @[Route::DELETE("/drafts/:id")]
+            @[AC::Route::DELETE("/drafts/:id")]
             def remove(id : String)
               draft = Draft.find(id)
                     # ^^^^^^^^^^^^^^ error: %{msg}
@@ -108,7 +110,7 @@ module Ameba::Rule::Security
       it "compares the annotation name without regard to case" do
         expect_issue medium, <<-CRYSTAL, msg: medium_msg
           class Drafts
-            @[Web::Delete("/drafts/:id")]
+            @[ARTA::Delete("/drafts/:id")]
             def remove(id : String)
               draft = Draft.find(id)
                     # ^^^^^^^^^^^^^^ error: %{msg}
@@ -170,7 +172,7 @@ module Ameba::Rule::Security
       it "flags a lookup in a method with a read-only annotation at low" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
           class Drafts
-            @[Route::GET("/drafts/:id")]
+            @[AC::Route::GET("/drafts/:id")]
             def show(id : String)
               Draft.find(id)
             # ^^^^^^^^^^^^^^ error: %{msg}
@@ -310,6 +312,162 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "lookup forms" do
+      it "flags find_by with the key as a named argument" do
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          delete "/items/:id" do |env|
+            item = Item.find_by(id: env.params.url["id"])
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags find_by! with a hash" do
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          delete "/items/:id" do |env|
+            item = Item.find_by!({"id" => env.params.url["id"]})
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags find with a named tuple" do
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          delete "/items/:id" do |env|
+            item = Item.find({id: env.params.url["id"]})
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not flag find_by on another criterion" do
+        expect_no_issues low, <<-CRYSTAL
+          post "/login" do |env|
+            user = User.find_by(email: env.params.body["email"])
+          end
+          CRYSTAL
+      end
+
+      it "keeps the request origin through a number conversion" do
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          delete "/items/:id" do |env|
+            item = Item.find(env.params.url["id"].to_i64)
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not flag find?" do
+        expect_no_issues low, <<-CRYSTAL
+          delete "/items/:id" do |env|
+            item = Item.find?(env.params.url["id"])
+          end
+          CRYSTAL
+      end
+
+      it "does not treat a constant in constant case as a record class" do
+        expect_no_issues low, <<-CRYSTAL
+          delete "/items/:id" do |env|
+            item = ITEMS.find(env.params.url["id"])
+          end
+          CRYSTAL
+      end
+
+      it "reports a key that went through a project method one level lower" do
+        expect_issue low, <<-CRYSTAL, msg: may_msg
+          delete "/items/:id" do |env|
+            item = Item.find(normalize(env.params.url["id"]))
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_no_issues medium, <<-CRYSTAL
+          delete "/items/:id" do |env|
+            item = Item.find(normalize(env.params.url["id"]))
+          end
+          CRYSTAL
+      end
+
+      it "does not follow a request key into a table" do
+        expect_no_issues low, <<-CRYSTAL
+          delete "/items/:id" do |env|
+            item = Item.find(IDS[env.params.url["id"]])
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "scoping" do
+      it "does not count a call with only literal arguments" do
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          delete "/items/:id" do |env|
+            item = Item.limit(1).preload(:owner).find(env.params.url["id"])
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count an argument that is not a value of the current user" do
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          delete "/items/:id" do |env|
+            item = Item.where(shelf_id: shelf.id).find(env.params.url["id"])
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "counts a local variable named for the current user" do
+        expect_no_issues low, <<-CRYSTAL
+          delete "/items/:id" do |env|
+            current_owner = load_owner(env)
+            item = Item.where(owner_id: current_owner.id).find(env.params.url["id"])
+          end
+          CRYSTAL
+      end
+
+      it "counts an instance variable named for the current user" do
+        expect_no_issues low, <<-CRYSTAL
+          delete "/items/:id" do |env|
+            item = Item.where(owner: @current_owner).find(env.params.url["id"])
+          end
+          CRYSTAL
+      end
+
+      it "recognises an owner comparison with a local variable" do
+        expect_issue low, <<-CRYSTAL, msg: low_msg
+          delete "/items/:id" do |env|
+            current_owner = load_owner(env)
+            item = Item.find(env.params.url["id"])
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            halt 403 unless item.owner_id == current_owner.id
+          end
+          CRYSTAL
+        expect_no_issues low, <<-CRYSTAL, path: "src/items_spec.cr"
+          item = Item.find(env.params.url["id"])
+          CRYSTAL
+      end
+
+      it "honours configured current prefixes" do
+        expect_no_issues prefixed, <<-CRYSTAL
+          delete "/items/:id" do |env|
+            item = Item.where(owner: signed_in_owner).find(env.params.url["id"])
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "route annotations" do
+      it "matches the documented annotation names only" do
+        expect_no_issues medium, <<-CRYSTAL
+          class Items
+            @[Other::Delete("/items/:id")]
+            def remove(id : String)
+              Item.find(id)
+            end
+          end
+          CRYSTAL
+      end
+    end
+
     describe "exclusions" do
       it "ignores a chain scoped by a call with an argument" do
         expect_no_issues low, <<-CRYSTAL
@@ -380,7 +538,7 @@ module Ameba::Rule::Security
         expect_no_issues low, <<-CRYSTAL
           class Drafts::Delete < BrowserAction
             delete "/drafts/:draft_id" do
-              DraftQuery.find_by(draft_id)
+              DraftQuery.find_each(draft_id)
             end
           end
           CRYSTAL
@@ -412,8 +570,8 @@ module Ameba::Rule::Security
         expect_issue other_methods, <<-CRYSTAL, msg: medium_msg
           class Drafts::Delete < BrowserAction
             delete "/drafts/:draft_id" do
-              DraftQuery.find_by(draft_id)
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+              DraftQuery.fetch_record(draft_id)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             end
           end
           CRYSTAL

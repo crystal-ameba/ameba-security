@@ -45,6 +45,18 @@ module Ameba::Rule::Security
       Flow::HelperIndex.empty
     end
 
+    protected def traced_confidence(
+      tracer : Flow::Tracer,
+      node : Crystal::ASTNode,
+      frame : Flow::Frame,
+      direct : Confidence = Confidence::High,
+    ) : Confidence?
+      reach = tracer.reach(node, frame)
+      return unless reach
+
+      reach.direct ? direct : direct.lower
+    end
+
     protected def report(source : Source, node : Crystal::ASTNode, message : String, confidence : Confidence) : Nil
       return if confidence < min_confidence
       return if reported?(source, node)

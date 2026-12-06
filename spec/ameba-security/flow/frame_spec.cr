@@ -62,6 +62,23 @@ module Ameba::Security::Flow
       end
     end
 
+    describe "unit" do
+      it "is the method for code inside a method" do
+        frame = frame_at_sink("def run(items)\n  items.each { |item| sink }\nend")
+        frame.unit.node.should be_a(Crystal::Def)
+      end
+
+      it "is the outermost block for code outside a method" do
+        frame = frame_at_sink("get \"/a\" do |env|\n  items.each { |item| sink }\nend")
+        frame.unit.node.to_s.should start_with("do |env|")
+      end
+
+      it "is the file for a statement outside any block" do
+        frame = frame_at_sink("x = 1\nsink")
+        frame.unit.root?.should be_true
+      end
+    end
+
     describe "def frames" do
       it "declares parameters" do
         frame = frame_at_sink("def run(a, *rest, b = 1, &block)\n  sink\nend")

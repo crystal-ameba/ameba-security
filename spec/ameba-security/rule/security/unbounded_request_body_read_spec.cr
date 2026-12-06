@@ -3,8 +3,10 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe UnboundedRequestBodyRead do
     msg = UnboundedRequestBodyRead::MSG
+    checked_msg = UnboundedRequestBodyRead::CHECKED_MSG
     subject = UnboundedRequestBodyRead.new
     medium = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium")
+    low = UnboundedRequestBodyRead.from_yaml("MinConfidence: Low")
     custom = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium\nSizeLimiters: [LimitedIO]")
 
     describe "flagged reads" do
@@ -91,20 +93,67 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows a method that checks content_length" do
+      it "lowers a read after a comparison of content_length to low" do
         expect_no_issues medium, <<-CRYSTAL
           def read(env)
             return if env.request.content_length.to_i > 1_000
             env.request.body.not_nil!.gets_to_end
           end
           CRYSTAL
+        expect_issue low, <<-CRYSTAL, msg: checked_msg
+          def read(env)
+            return if env.request.content_length.to_i > 1_000
+            env.request.body.not_nil!.gets_to_end
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
       end
 
-      it "allows a method that reads the Content-Length header" do
-        expect_no_issues medium, <<-CRYSTAL
+      it "lowers a read after a comparison of the Content-Length header to low" do
+        expect_issue low, <<-CRYSTAL, msg: checked_msg
           def read(env)
             return if env.request.headers["Content-Length"].to_i > 1_000
             env.request.body.not_nil!.gets_to_end
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "lowers a read that is the branch of a length condition" do
+        expect_issue low, <<-CRYSTAL, msg: checked_msg
+          def read(env)
+            env.request.body.not_nil!.gets_to_end if env.request.content_length.to_i < 1_000
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count a test that sets no upper bound" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          def read(env)
+            return if env.request.content_length == 0
+            env.request.body.not_nil!.gets_to_end
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count a mention of the length" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          def read(env)
+            logger.info env.request.content_length
+            env.request.body.not_nil!.gets_to_end
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count a comparison that comes after the read" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          def read(env)
+            payload = env.request.body.not_nil!.gets_to_end
+                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            raise "big" if env.request.content_length.to_i > 1_000
           end
           CRYSTAL
       end
@@ -124,6 +173,55 @@ module Ameba::Rule::Security
     end
 
     describe "other reads" do
+      it "flags IO.copy of the body without a limit" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          IO.copy(env.request.body.not_nil!, target)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows IO.copy of the body with a limit" do
+        expect_no_issues medium, <<-CRYSTAL
+          IO.copy(env.request.body.not_nil!, target, 1_000_000)
+          CRYSTAL
+      end
+
+      it "allows IO.copy of a body wrapped in IO::Sized" do
+        expect_no_issues medium, <<-CRYSTAL
+          IO.copy(IO::Sized.new(env.request.body.not_nil!, 1_000_000), target)
+          CRYSTAL
+      end
+
+      it "flags a read through a cast" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          payload = env.request.body.as(IO).gets_to_end
+                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a read in a class-level route block" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          class Imports::Create < BrowserAction
+            post "/imports" do
+              payload = request.body.not_nil!.gets_to_end
+                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not report parsers that read the body themselves" do
+        expect_no_issues medium, <<-CRYSTAL
+          data = JSON.parse(env.request.body.not_nil!)
+          CRYSTAL
+      end
+
+      it "does not match a receiver that only ends in IO" do
+        expect_no_issues medium, <<-CRYSTAL
+          Other::IO.copy(env.request.body.not_nil!, target)
+          CRYSTAL
+      end
+
       it "allows reading a response body" do
         expect_no_issues medium, <<-CRYSTAL
           payload = response.body_io.gets_to_end

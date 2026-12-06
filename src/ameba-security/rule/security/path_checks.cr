@@ -1,43 +1,40 @@
 module Ameba::Rule::Security::PathChecks
   alias Flow = Ameba::Security::Flow
 
+  enum Guard
+    None
+    Checked
+    Rooted
+  end
+
+  record Traced, node : Crystal::ASTNode, frame : Flow::Frame
+
   EXPANDERS      = %w[expand_path expand realpath real_path normalize]
-  CONTAINERS     = %w[starts_with? relative_to?]
-  PARENT_SEGMENT = ".."
-  PARENT_REGEX   = "\\.\\."
+  ROOT_EXPANDERS = %w[expand_path expand]
   ROOT_FOLDER    = "/"
+  MAX_DEPTH      = 6
+  PASS_THROUGH   = %w[to_s not_nil!]
 
   ARGUMENT_METHODS = Flow::Tracer::ARGUMENT_METHODS + ["/"]
 
-  SANITIZERS = %w[
-    File.basename #basename File.extname #extname
-    sanitize_filename #sanitize_filename
-    UUID.new UUID.parse UUID.parse?
-  ]
+  BASE_NAMES = %w[File.basename #basename #stem]
+  SANITIZERS = %w[File.extname #extension UUID.new UUID.parse?]
 
   extend self
 
-  def tracer(sources : Array(Flow::TaintSource), sanitizers : Array(String)) : Flow::Tracer
-    patterns = Flow::CallPatternSet.from_config(sanitizers, SANITIZERS)
+  def tracer(sources : Array(Flow::TaintSource), sanitizers : Array(String), base_names : Bool = true) : Flow::Tracer
+    builtin = base_names ? SANITIZERS + BASE_NAMES : SANITIZERS
+    patterns = Flow::CallPatternSet.from_config(sanitizers, builtin)
     Flow::Tracer.new(sources, patterns, argument_methods: ARGUMENT_METHODS)
   end
 
-  def scope(frame : Flow::Frame) : Flow::Frame
-    root = frame.root
-    return root if root.node.is_a?(Crystal::Def)
+  def guard(tracer : Flow::Tracer, argument : Crystal::ASTNode, call : Crystal::Call?, frame : Flow::Frame) : Guard
+    traced = Array(Traced).new
+    collect(tracer, argument, frame, traced, Set(UInt64).new, 0)
+    return Guard::Rooted if rooted?(argument, frame, traced)
+    return Guard::Checked if checked?(traced, call, frame.unit)
 
-    current = frame
-    while parent = current.parent
-      break if parent.root?
-
-      current = parent
-    end
-    current
-  end
-
-  def contained?(frame : Flow::Frame) : Bool
-    scope = scope(frame)
-    expanded_and_checked?(scope) || parent_guard?(scope) || rooted_expansion?(scope)
+    Guard::None
   end
 
   def contains?(node : Crystal::ASTNode, &predicate : Crystal::ASTNode -> Bool) : Bool
@@ -46,31 +43,79 @@ module Ameba::Rule::Security::PathChecks
     finder.found?
   end
 
-  private def expanded_and_checked?(scope : Flow::Frame) : Bool
-    EXPANDERS.any? { |name| scope.calls?(name) } && CONTAINERS.any? { |name| scope.calls?(name) }
+  private def collect(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced), seen : Set(UInt64), depth : Int32) : Nil
+    return if depth > MAX_DEPTH || !seen.add?(node.object_id)
+
+    gather(node).each do |part|
+      next unless tracer.reach(part, frame)
+
+      traced << Traced.new(part, frame)
+      next unless part.is_a?(Crystal::Var)
+
+      frame.lookup(part.name).try(&.assignments.each { |assignment| collect(tracer, assignment.value, assignment.frame, traced, seen, depth + 1) })
+    end
   end
 
-  private def rooted_expansion?(scope : Flow::Frame) : Bool
-    contains?(scope.node) do |node|
-      node.is_a?(Crystal::Call) && node.name.in?(EXPANDERS) && node.args.any? { |argument| root_folder?(argument) }
+  private def gather(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
+    collector = NodeCollector.new
+    node.accept(collector)
+    collector.nodes
+  end
+
+  private def checked?(traced : Array(Traced), call : Crystal::Call?, scope : Flow::Frame) : Bool
+    expansions = expansions(scope.node)
+    checks = Flow::ValueChecks.new(scope.node) { |form| expansions[form]? || Array(String).new }
+    seeds = Set(String).new
+    traced.each { |entry| seeds.concat(checks.seeds(entry.node, entry.frame)) }
+    call ? checks.checked?(seeds, call) : checks.checked?(seeds)
+  end
+
+  private def expansions(scope : Crystal::ASTNode) : Hash(String, Array(String))
+    found = Hash(String, Array(String)).new { |hash, key| hash[key] = Array(String).new }
+    contains?(scope) do |node|
+      if node.is_a?(Crystal::Call) && node.name.in?(EXPANDERS)
+        ([node.obj] + node.args).compact.each { |part| found[part.to_s] << node.to_s }
+      end
+      false
     end
+    found
+  end
+
+  private def rooted?(argument : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced)) : Bool
+    traced.any? do |entry|
+      expansion = entry.node
+      rooted_expansion?(expansion) && !whole?(argument, frame, expansion, 0)
+    end
+  end
+
+  private def rooted_expansion?(node : Crystal::ASTNode) : Bool
+    node.is_a?(Crystal::Call) && node.name.in?(ROOT_EXPANDERS) && node.args.any? { |argument| root_folder?(argument) }
   end
 
   private def root_folder?(node : Crystal::ASTNode) : Bool
     node.is_a?(Crystal::StringLiteral) && node.value == ROOT_FOLDER
   end
 
-  private def parent_guard?(scope : Flow::Frame) : Bool
-    contains?(scope.node) { |node| parent_literal?(node) }
+  private def whole?(node : Crystal::ASTNode, frame : Flow::Frame, expansion : Crystal::ASTNode, depth : Int32) : Bool
+    return false if depth > MAX_DEPTH
+    return true if node.same?(expansion)
+
+    case node
+    when Crystal::Var
+      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      !assignments.empty? && assignments.all? { |assignment| whole?(assignment.value, assignment.frame, expansion, depth + 1) }
+    when Crystal::Call
+      node.args.empty? && node.name.in?(PASS_THROUGH) && !!node.obj.try { |obj| whole?(obj, frame, expansion, depth + 1) }
+    else false
+    end
   end
 
-  private def parent_literal?(node : Crystal::ASTNode) : Bool
-    case node
-    when Crystal::StringLiteral then node.value == PARENT_SEGMENT
-    when Crystal::RegexLiteral
-      value = node.value
-      value.is_a?(Crystal::StringLiteral) && value.value.includes?(PARENT_REGEX)
-    else false
+  private class NodeCollector < Crystal::Visitor
+    getter nodes = Array(Crystal::ASTNode).new
+
+    def visit(node : Crystal::ASTNode) : Bool
+      nodes << node
+      true
     end
   end
 

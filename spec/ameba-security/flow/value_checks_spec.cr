@@ -39,7 +39,7 @@ module Ameba::Security::Flow
     describe "#checked?" do
       it "finds each check method on the value" do
         ValueChecks::CHECK_METHODS.each do |method|
-          call = method.matches?(/\A\w+\??\z/) ? "x.#{method}(1)" : "x #{method} 1"
+          call = method.matches?(/\A\w+[?!]?\z/) ? "x.#{method}(1)" : "x #{method} 1"
           checked?("x = foo\n#{call}\nsink(x)").should be_true
         end
       end

@@ -5,6 +5,7 @@ module Ameba::Rule::Security
     request_msg = RawHtmlOutput::MSG_REQUEST
     msg = RawHtmlOutput::MSG
     text_msg = RawHtmlOutput::MSG_TEXT
+    may_msg = RawHtmlOutput::MSG_MAY
     subject = RawHtmlOutput.new
     medium = RawHtmlOutput.from_yaml("MinConfidence: Medium")
     low = RawHtmlOutput.from_yaml("MinConfidence: Low")
@@ -49,7 +50,7 @@ module Ameba::Rule::Security
 
       it "flags a routed parameter" do
         expect_issue subject, <<-CRYSTAL, msg: request_msg
-          @[Route::GET("/hello")]
+          @[AC::Route::GET("/hello")]
           def hello(name : String)
             raw name
               # ^^^^ error: %{msg}
@@ -208,7 +209,44 @@ module Ameba::Rule::Security
         expect_no_issues low, <<-CRYSTAL
           def show(env)
             raw HTML.escape(env.params.query["q"])
+          end
+          CRYSTAL
+      end
+
+      it "ignores the output of a Sanitize policy" do
+        expect_no_issues low, <<-CRYSTAL
+          POLICY = Sanitize::Policy::HTMLSanitizer.common
+
+          def show(env, user)
+            raw POLICY.process(env.params.query["q"])
+            raw Sanitize::Policy::HTMLSanitizer.common.process(user.bio)
+          end
+          CRYSTAL
+      end
+
+      it "ignores a policy held by a local" do
+        expect_no_issues low, <<-CRYSTAL
+          def show(env)
+            policy = Sanitize::Policy::HTMLSanitizer.common
+            raw policy.process(env.params.query["q"])
+          end
+          CRYSTAL
+      end
+
+      it "does not trust process on another object" do
+        expect_issue medium, <<-CRYSTAL, msg: may_msg
+          def show(env)
+            raw queue.process(env.params.query["q"])
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not trust a sanitize helper by default" do
+        expect_issue medium, <<-CRYSTAL, msg: may_msg
+          def show(env)
             raw sanitize(env.params.query["q"])
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -239,9 +277,16 @@ module Ameba::Rule::Security
     end
 
     describe "call shapes" do
-      it "ignores a call with a receiver" do
+      it "ignores a call on another receiver" do
         expect_no_issues low, <<-CRYSTAL
           page.raw params["bio"]
+          CRYSTAL
+      end
+
+      it "flags a call on self" do
+        expect_issue subject, <<-CRYSTAL, msg: request_msg
+          self.raw params["bio"]
+                 # ^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -257,9 +302,10 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "ignores a call with a named argument" do
-        expect_no_issues low, <<-CRYSTAL
+      it "flags a call with a named argument" do
+        expect_issue subject, <<-CRYSTAL, msg: request_msg
           raw params["bio"], indent: 2
+            # ^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -272,6 +318,111 @@ module Ameba::Rule::Security
       it "ignores another method name" do
         expect_no_issues low, <<-CRYSTAL
           text params["bio"]
+          CRYSTAL
+      end
+    end
+
+    describe "other documented raw outputs" do
+      it "flags a Marten safe string" do
+        expect_issue subject, <<-CRYSTAL, msg: request_msg
+          def show(env)
+            Marten::Template::SafeString.new(env.params.query["q"])
+                                           # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a Marten safe string through an alias of the file" do
+        expect_issue subject, <<-CRYSTAL, msg: request_msg
+          alias Safe = Marten::Template::SafeString
+
+          def show(env)
+            Safe.new(env.params.query["q"])
+                   # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores a safe string of another namespace" do
+        expect_no_issues low, <<-CRYSTAL
+          def show(env)
+            Other::SafeString.new(env.params.query["q"])
+          end
+          CRYSTAL
+      end
+
+      it "ignores a Marten safe string made from a literal" do
+        expect_no_issues low, <<-CRYSTAL
+          Marten::Template::SafeString.new("<hr>")
+          CRYSTAL
+      end
+    end
+
+    describe "levels of request data" do
+      it "reports the raw path and method one level below other request data" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(request)
+            raw request.path
+            raw request.method
+          end
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: request_msg
+          def show(request)
+            raw request.path
+              # ^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports request data that went through a method of the project one level lower" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(env)
+            raw render_all(env.params.query["q"])
+          end
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: may_msg
+          def show(env)
+            raw render_all(env.params.query["q"])
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "gives json the level of the value it is called on" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          def show(data)
+            raw data.to_json
+              # ^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_issue subject, <<-CRYSTAL, msg: request_msg
+          def show(env)
+            raw env.params.query["q"].to_json
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags request data whatever its name" do
+        expect_issue subject, <<-CRYSTAL, msg: request_msg
+          def show(env)
+            raw env.params.query["user_id"]
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "properties" do
+      it "uses the configured route helper suffixes and safe names" do
+        rule = RawHtmlOutput.from_yaml("{MinConfidence: Low, RouteHelperSuffixes: [_href], SafeNames: [code]}")
+        expect_no_issues rule, <<-CRYSTAL
+          raw users_href
+          raw item.code
+          CRYSTAL
+        expect_issue rule, <<-CRYSTAL, msg: msg
+          raw users_path
+            # ^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
     end

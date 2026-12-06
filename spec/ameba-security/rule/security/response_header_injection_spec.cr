@@ -5,6 +5,8 @@ module Ameba::Rule::Security
     high = ResponseHeaderInjection::HIGH_MSG
     medium_msg = ResponseHeaderInjection::MEDIUM_MSG
     low_msg = ResponseHeaderInjection::LOW_MSG
+    indirect_msg = ResponseHeaderInjection::INDIRECT_MSG
+    checked_msg = ResponseHeaderInjection::CHECKED_MSG
     subject = ResponseHeaderInjection.new
     medium = ResponseHeaderInjection.from_yaml("MinConfidence: Medium")
     low = ResponseHeaderInjection.from_yaml("MinConfidence: Low")
@@ -61,7 +63,7 @@ module Ameba::Rule::Security
 
       it "flags a routed parameter" do
         expect_issue subject, <<-'CRYSTAL', msg: high % "Content-Disposition"
-          @[Get("/download")]
+          @[ARTA::Get("/download")]
           def download(name : String)
             response.headers["Content-Disposition"] = "attachment; filename=#{name}"
                                                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -116,12 +118,32 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows a value that is checked in the same scope" do
+      it "lowers a value that is checked before the write to medium" do
         expect_no_issues subject, <<-CRYSTAL
           def show(env)
             type = env.params.query["type"]
             return unless type.in?(ALLOWED_TYPES)
             env.response.content_type = type
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: checked_msg % "Content-Type"
+          def show(env)
+            type = env.params.query["type"]
+            return unless type.in?(ALLOWED_TYPES)
+            env.response.content_type = type
+                                      # ^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores a check that comes after the write" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
+          def show(env)
+            type = env.params.query["type"]
+            env.response.content_type = type
+                                      # ^^^^ error: %{msg}
+            type.in?(ALLOWED_TYPES)
           end
           CRYSTAL
       end
@@ -135,6 +157,74 @@ module Ameba::Rule::Security
       it "allows numbers made from request data" do
         expect_no_issues subject, <<-CRYSTAL
           response.headers["Refresh"] = params["delay"].to_i
+          CRYSTAL
+      end
+    end
+
+    describe "forms of the write" do
+      it "flags merge! with a hash literal" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
+          response.headers.merge!({"Content-Type" => params["type"]})
+                                                   # ^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags merge! with a named tuple literal" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Refresh"
+          response.headers.merge!({"Refresh": params["to"]})
+                                            # ^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a write through a local that holds the headers" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
+          def show(env)
+            headers = env.response.headers
+            headers["Content-Type"] = env.params.query["type"]
+                                    # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags add?" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Refresh"
+          response.headers.add?("Refresh", params["to"])
+                                         # ^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not know set, which HTTP::Headers does not have" do
+        expect_no_issues low, <<-CRYSTAL
+          response.headers.set("Content-Type", params["type"])
+          CRYSTAL
+      end
+
+      it "finds a response by its position in a route" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
+          get "/file" do |ctx|
+            ctx.response.content_type = ctx.params.query["type"]
+                                      # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "finds a response by its declared type" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
+          def send(res : HTTP::Server::Response, params)
+            res.content_type = params["type"]
+                             # ^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports a value that went through a call the rule cannot see into one level lower" do
+        expect_no_issues subject, <<-CRYSTAL
+          response.content_type = known_type(params["type"])
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg % "Content-Type"
+          response.content_type = known_type(params["type"])
+                                # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
     end
@@ -208,6 +298,26 @@ module Ameba::Rule::Security
           def send(response)
             name = "report.csv"
             response.headers["Content-Disposition"] = "attachment; filename=#{name}"
+          end
+          CRYSTAL
+      end
+
+      it "does not trust a time name that is not a Time constructor" do
+        expect_issue medium, <<-'CRYSTAL', msg: medium_msg
+          def send(response, file)
+            stamp = Cache::Time.stamp
+            response.headers["Content-Disposition"] = "attachment; filename=#{stamp}.csv"
+                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not trust a variable because of its name" do
+        expect_issue medium, <<-'CRYSTAL', msg: medium_msg
+          def send(response, file)
+            time = file.label
+            response.headers["Content-Disposition"] = "attachment; filename=#{time}.csv"
+                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end

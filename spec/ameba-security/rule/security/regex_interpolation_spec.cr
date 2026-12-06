@@ -161,11 +161,47 @@ module Ameba::Rule::Security
 
       it "flags a regex built from a routed parameter" do
         expect_issue medium, <<-CRYSTAL, msg: request_msg
-          @[Get("/search")]
+          @[ARTA::Get("/search")]
           def search(q : String)
             Regex.new(q)
                     # ^ error: %{msg}
           end
+          CRYSTAL
+      end
+
+      it "flags a value given as the source argument" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          x = Regex.new(source: pattern)
+                              # ^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data given as the source argument" do
+        expect_issue medium, <<-CRYSTAL, msg: request_msg
+          x = Regex.new(source: params["q"], options: Regex::Options::IGNORE_CASE)
+                              # ^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a value through an alias of the class" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          alias Pattern = Regex
+          x = Pattern.new(pattern)
+                        # ^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "says may for request data that went through a method the rule cannot see into" do
+        expect_issue low, <<-CRYSTAL, msg: RegexInterpolation::MAYBE_MSG
+          x = Regex.new(Cleaner.clean(params["q"]))
+                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not call a lookup by a request key request data" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          x = Regex.new(PATTERNS[params["k"]])
+                      # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -202,6 +238,7 @@ module Ameba::Rule::Security
       it "ignores other classes" do
         expect_no_issues low, <<-CRYSTAL
           x = Matcher.new(pattern)
+          y = Other::Regex.new(pattern)
           CRYSTAL
       end
     end

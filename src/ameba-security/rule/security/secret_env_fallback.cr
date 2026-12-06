@@ -1,10 +1,21 @@
+require "./secret_names"
+
 module Ameba::Rule::Security
   # A rule that disallows literal fallbacks for secrets read from the environment.
   #
   # When the variable is missing, the literal becomes the real secret of
-  # every deployment that forgot to set it. A fallback inside a branch for
-  # a non-production environment is allowed, and so is a fallback in a file
-  # named after a development or test environment.
+  # every deployment that forgot to set it. A fallback under a condition on
+  # the environment is reported one level lower. Files named after a
+  # development or test environment are skipped. Secrets are found by naming
+  # convention: `SecretNames` and `NotSecretNames` hold words that a project
+  # can change, `NonProductionFileNames` and `EnvironmentPredicates` are
+  # conventions too. A `key` alone is not one of the words, because a key is
+  # often a name, such as the session key that names a cookie: add `key` when
+  # the keys of the project are secrets. A fallback of `true` or `false` is a
+  # switch and is not reported, and neither is a number. A fallback added with
+  # `try` or after a `nil` branch is not covered. With default settings the
+  # rule reports a literal fallback of a secret-named variable written
+  # directly after the read.
   #
   # For example, this is considered invalid:
   #
@@ -26,102 +37,130 @@ module Ameba::Rule::Security
   # Security/SecretEnvFallback:
   #   Enabled: true
   #   MinConfidence: High
-  #   SecretNames: SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|SALT|KEY_BASE|_TOKEN$|_KEY$
+  #   SecretNames: [secret, password, passwd, pwd, pass, token, api_key, apikey, private_key, secret_key, signing_key, encryption_key, access_key, master_key, credential, credentials, salt, key_base]
+  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count]
   #   AllowedLiterals: []
+  #   NonProductionFileNames: [development, dev, test, testing]
+  #   EnvironmentPredicates: [development?, test?, production?]
   # ```
   #
   # Reference: [CWE-798](https://cwe.mitre.org/data/definitions/798.html)
+  #
+  # Docs: [ENV](https://crystal-lang.org/api/latest/ENV.html)
   class SecretEnvFallback < Base
     properties do
       since_version "0.1.0"
       description "Disallows literal fallbacks for secrets read from the environment"
-      secret_names "SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|SALT|KEY_BASE|_TOKEN$|_KEY$"
+      secret_names %w[
+        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
+        encryption_key access_key master_key credential credentials salt key_base
+      ], as: Array(String)
+      not_secret_names %w[ttl max limit prefix format url path file name header type kind id size length count], as: Array(String)
       allowed_literals [] of String, as: Array(String)
+      non_production_file_names %w[development dev test testing], as: Array(String)
+      environment_predicates %w[development? test? production?], as: Array(String)
     end
 
     MSG = "Secret falls back to a literal when the variable is missing; fail at start-up when it is not set"
 
-    ENV_NAME                  = "ENV"
-    OPTIONAL_READ             = "[]?"
-    FETCH                     = "fetch"
-    MIN_LITERAL_SIZE          = 4
-    NOT_SECRETS               = /(_TTL|_MAX|_LIMIT|_PREFIX|_FORMAT|_URL|_PATH|_FILE|_NAME|_HEADER|TOKENS)$/
-    NON_PRODUCTION            = /\b(development|test)\?/
-    PRODUCTION                = /\bproduction\?/
-    ENV_VARIABLE              = /_ENV"\]\??/
-    ENV_COMPARISON            = /_ENV"\]\??\s*[!=]=/
-    NON_PRODUCTION_FILE_STEMS = %w[development dev test testing]
-
-    private enum Guard
-      NonProduction
-      Production
-      Comparison
-    end
+    ENV_NAME             = "ENV"
+    OPTIONAL_READ        = "[]?"
+    FETCH                = "fetch"
+    OR_ASSIGN            = "||"
+    CONCATENATION        = "+"
+    COMPARISONS          = %w[== != === =~ !~ in? includes? starts_with? ends_with? matches?]
+    MIN_LITERAL_SIZE     = 4
+    SWITCH_VALUES        = %w[true false]
+    MAX_DEPTH            = 8
+    CONSTANT_PLACEHOLDER = "x"
 
     @[YAML::Field(ignore: true)]
-    @name_pattern : Regex?
+    @matcher : SecretNames::Matcher?
 
     protected def non_production?(source : Source) : Bool
       super || non_production_file?(source)
     end
 
     def test(source, node : Crystal::Or, frame : Flow::Frame)
-      name = optional_read_name(node.left) || chained_read_name(node.left)
-      return unless secret_name?(name)
-      return unless confidence = or_confidence(node)
-      return if guarded?(node, frame)
+      return unless secret_read?(node.left, frame, 0)
+      return unless confidence = or_confidence(node, frame)
 
-      report(source, node, MSG, confidence)
+      report_guarded(source, node, confidence, frame)
+    end
+
+    def test(source, node : Crystal::OpAssign, frame : Flow::Frame)
+      return unless node.op == OR_ASSIGN
+      return unless secret_variable?(node.target, frame, 0)
+      return unless literal?(node.value, frame)
+
+      report_guarded(source, node, Confidence::High, frame)
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      return unless secret_name?(fetch_name(node))
-      return unless confidence = fetch_confidence(node)
-      return if guarded?(node, frame)
+      return unless secret_fetch?(node, frame)
+      return unless confidence = fetch_confidence(node, frame)
+
+      report_guarded(source, node, confidence, frame)
+    end
+
+    private def report_guarded(source : Source, node : Crystal::ASTNode, confidence : Confidence, frame : Flow::Frame) : Nil
+      confidence = confidence.lower if environment_guarded?(node, frame)
+      return unless confidence
 
       report(source, node, MSG, confidence)
     end
 
     private def non_production_file?(source : Source) : Bool
-      stem = File.basename(source.path).partition('.').first
-      NON_PRODUCTION_FILE_STEMS.includes?(stem.downcase)
+      stem = File.basename(source.path).partition('.').first.downcase
+      non_production_file_names.any? { |name| name.downcase == stem }
     end
 
-    private def or_confidence(node : Crystal::Or) : Confidence?
+    private def or_confidence(node : Crystal::Or, frame : Flow::Frame) : Confidence?
       right = node.right
-      return Confidence::High if literal?(right) && !node.left.is_a?(Crystal::Or)
+      return Confidence::High if literal?(right, frame) && !node.left.is_a?(Crystal::Or)
 
-      Confidence::Medium if trailing_literal?(right)
+      trailing_confidence(right, frame)
     end
 
-    private def fetch_confidence(call : Crystal::Call) : Confidence?
+    private def fetch_confidence(call : Crystal::Call, frame : Flow::Frame) : Confidence?
       fallback = call.args[1]? || call.block.try(&.body)
       return unless fallback
-      return Confidence::High if literal?(fallback)
+      return Confidence::High if literal?(fallback, frame)
 
-      Confidence::Medium if trailing_literal?(fallback)
+      trailing_confidence(fallback, frame)
     end
 
-    private def optional_read_name(node : Crystal::ASTNode) : String?
-      return unless node.is_a?(Crystal::Call) && node.name == OPTIONAL_READ && env?(node.obj)
+    private def secret_read?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+      return false if depth > MAX_DEPTH
 
-      string_value(node.args.first?)
+      case node
+      when Crystal::Call then secret_optional_read?(node, frame)
+      when Crystal::Or   then secret_read?(node.left, frame, depth + 1)
+      else                    secret_variable?(node, frame, depth)
+      end
     end
 
-    private def chained_read_name(node : Crystal::ASTNode) : String?
-      return unless node.is_a?(Crystal::Or)
+    private def secret_optional_read?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && node.name == OPTIONAL_READ && env?(node.obj, frame)
 
-      optional_read_name(node.left) || chained_read_name(node.left)
+      secret_name?(string_value(node.args.first?))
     end
 
-    private def fetch_name(call : Crystal::Call) : String?
-      return unless call.name == FETCH && env?(call.obj)
+    private def secret_variable?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+      return false unless node.is_a?(Crystal::Var | Crystal::InstanceVar)
 
-      string_value(call.args.first?)
+      assignments = frame.lookup(node.name).try(&.assignments) || return false
+      assignments.any? { |assignment| secret_read?(assignment.value, assignment.frame, depth + 1) }
     end
 
-    private def env?(node : Crystal::ASTNode?) : Bool
-      node.is_a?(Crystal::Path) && node.names == [ENV_NAME]
+    private def secret_fetch?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      return false unless call.name == FETCH && env?(call.obj, frame)
+
+      secret_name?(string_value(call.args.first?))
+    end
+
+    private def env?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+      Flow.constant_named?(node, ENV_NAME, frame)
     end
 
     private def string_value(node : Crystal::ASTNode?) : String?
@@ -129,87 +168,138 @@ module Ameba::Rule::Security
     end
 
     private def secret_name?(name : String?) : Bool
-      return false unless name
-
-      name_pattern.matches?(name) && !NOT_SECRETS.matches?(name)
+      !name.nil? && matcher.secret?(name)
     end
 
-    private def literal?(node : Crystal::ASTNode) : Bool
-      return false unless value = string_value(node)
+    private def literal?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false unless value = literal_text(node, frame)
 
-      value.size >= MIN_LITERAL_SIZE && value.to_f64?.nil? && !allowed_literals.includes?(value)
+      value.size >= MIN_LITERAL_SIZE && value.to_f64?.nil? && !value.in?(SWITCH_VALUES) && !allowed_literals.includes?(value)
     end
 
-    private def trailing_literal?(node : Crystal::ASTNode) : Bool
-      case node
-      when Crystal::StringLiteral then literal?(node)
-      when Crystal::Or            then trailing_literal?(node.right)
-      when Crystal::Expressions   then node.expressions.last?.try { |last| trailing_literal?(last) } || false
-      when Crystal::If, Crystal::Unless
-        open_arms(node).any? { |arm| trailing_literal?(arm) }
-      else
-        false
+    private def literal_text(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : String?
+      return if depth > MAX_DEPTH
+
+      case value = frame.constants.resolve(node)
+      when Crystal::StringLiteral
+        value.value
+      when Crystal::StringInterpolation
+        interpolated_text(value, frame, depth)
+      when Crystal::Call
+        concatenated_text(value, frame, depth)
       end
     end
 
-    private def open_arms(node : Crystal::If | Crystal::Unless) : Array(Crystal::ASTNode)
-      arms = [node.then, node.else]
-      guarded = non_production_arms(node)
-      arms.reject { |arm| guarded.any?(&.same?(arm)) }
+    private def interpolated_text(node : Crystal::StringInterpolation, frame : Flow::Frame, depth : Int32) : String?
+      parts = node.expressions.map { |part| literal_text(part, frame, depth + 1) || constant_placeholder(part, frame) }
+      parts.all? ? parts.join : nil
     end
 
-    private def guarded?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def constant_placeholder(node : Crystal::ASTNode, frame : Flow::Frame) : String?
+      CONSTANT_PLACEHOLDER if Flow.constant?(node, frame)
+    end
+
+    private def concatenated_text(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : String?
+      return unless Flow.concatenation?(call) && call.name == CONCATENATION
+
+      left = literal_text(call.obj.as(Crystal::ASTNode), frame, depth + 1) || return
+      right = literal_text(call.args.first, frame, depth + 1) || return
+      left + right
+    end
+
+    private def trailing_confidence(node : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
+      case node
+      when Crystal::Or
+        trailing_confidence(node.right, frame)
+      when Crystal::Expressions
+        node.expressions.last?.try { |last| trailing_confidence(last, frame) }
+      when Crystal::If, Crystal::Unless
+        branch_confidence(node, frame)
+      else
+        Confidence::Medium if literal?(node, frame)
+      end
+    end
+
+    private def branch_confidence(node : Crystal::If | Crystal::Unless, frame : Flow::Frame) : Confidence?
+      confidence = [node.then, node.else].compact_map { |arm| trailing_confidence(arm, frame) }.max?
+      return confidence unless environment_condition?(node.cond, frame)
+
+      confidence.try(&.lower)
+    end
+
+    private def environment_guarded?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
       chain = frame.ancestors + [node]
       chain.each_with_index.any? do |ancestor, index|
         branch = chain[index + 1]?
-        !branch.nil? && guarded_branch?(ancestor, branch)
+        !branch.nil? && guarded_branch?(ancestor, branch, frame)
       end
     end
 
-    private def guarded_branch?(ancestor : Crystal::ASTNode, branch : Crystal::ASTNode) : Bool
+    private def guarded_branch?(ancestor : Crystal::ASTNode, branch : Crystal::ASTNode, frame : Flow::Frame) : Bool
       case ancestor
       when Crystal::If, Crystal::Unless
-        non_production_arms(ancestor).any?(&.same?(branch))
+        !ancestor.cond.same?(branch) && environment_condition?(ancestor.cond, frame)
       when Crystal::Case
         condition = ancestor.cond
-        !condition.nil? && ENV_VARIABLE.matches?(condition.to_s) && !condition.same?(branch)
+        !condition.nil? && !condition.same?(branch) && environment_condition?(condition, frame)
       else
         false
       end
     end
 
-    private def non_production_arms(node : Crystal::If | Crystal::Unless) : Array(Crystal::ASTNode)
-      then_arm, else_arm = node.is_a?(Crystal::If) ? {node.then, node.else} : {node.else, node.then}
+    private def environment_condition?(condition : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      scan = EnvironmentScan.new(environment_predicates, frame)
+      condition.accept(scan)
+      scan.found?
+    end
 
-      case guard(node.cond)
-      in Guard::NonProduction then [then_arm]
-      in Guard::Production    then [else_arm]
-      in Guard::Comparison    then [then_arm, else_arm]
-      in Nil                  then Array(Crystal::ASTNode).new
+    private def matcher : SecretNames::Matcher
+      @matcher ||= SecretNames::Matcher.new(secret_names, not_secret_names)
+    end
+
+    private class EnvironmentScan < Crystal::Visitor
+      getter? found = false
+
+      def initialize(@predicates : Array(String), @frame : Flow::Frame)
+      end
+
+      def visit(node : Crystal::Call)
+        @found = true if node.name.in?(@predicates) || comparison_of_environment?(node)
+        !@found
+      end
+
+      def visit(node : Crystal::ASTNode)
+        !@found
+      end
+
+      private def comparison_of_environment?(call : Crystal::Call) : Bool
+        return false unless call.name.in?(COMPARISONS)
+
+        operands = [call.obj].compact + call.args
+        operands.any? { |operand| reads_environment?(operand) }
+      end
+
+      private def reads_environment?(node : Crystal::ASTNode) : Bool
+        reader = EnvironmentReader.new(@frame)
+        node.accept(reader)
+        reader.found?
       end
     end
 
-    private def guard(condition : Crystal::ASTNode) : Guard?
-      return negate(guard(condition.exp)) if condition.is_a?(Crystal::Not)
+    private class EnvironmentReader < Crystal::Visitor
+      getter? found = false
 
-      text = condition.to_s
-      case
-      when ENV_COMPARISON.matches?(text) then Guard::Comparison
-      when NON_PRODUCTION.matches?(text) then Guard::NonProduction
-      when PRODUCTION.matches?(text)     then Guard::Production
+      def initialize(@frame : Flow::Frame)
       end
-    end
 
-    private def negate(guard : Guard?) : Guard?
-      case guard
-      when Guard::NonProduction then Guard::Production
-      when Guard::Production    then Guard::NonProduction
-      else                           guard
+      def visit(node : Crystal::Call)
+        @found = true if Flow.constant_named?(node.obj, ENV_NAME, @frame)
+        !@found
       end
-    end
 
-    private def name_pattern : Regex
-      @name_pattern ||= Regex.new(secret_names)
+      def visit(node : Crystal::ASTNode)
+        !@found
+      end
     end
   end
 end

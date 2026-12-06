@@ -5,7 +5,9 @@ module Ameba::Rule::Security
     msg = CorsCredentialsWithAnyOrigin::MSG
     wildcard = CorsCredentialsWithAnyOrigin::WILDCARD_MSG
     subject = CorsCredentialsWithAnyOrigin.new
+    indirect = CorsCredentialsWithAnyOrigin::INDIRECT_MSG
     low = CorsCredentialsWithAnyOrigin.from_yaml("MinConfidence: Low")
+    medium = CorsCredentialsWithAnyOrigin.from_yaml("MinConfidence: Medium")
     sourced = CorsCredentialsWithAnyOrigin.from_yaml("ExtraSources: [current_origin]")
 
     describe "echoed origin at high" do
@@ -100,7 +102,99 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "other forms of the write" do
+      it "resolves the credentials value through a constant" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          CREDENTIALS = "true"
+
+          def call(context)
+            context.response.headers["Access-Control-Allow-Credentials"] = CREDENTIALS
+            context.response.headers["Access-Control-Allow-Origin"] = context.request.headers["Origin"]
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "accepts true.to_s as the credentials value" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def call(context)
+            context.response.headers["Access-Control-Allow-Credentials"] = true.to_s
+            context.response.headers["Access-Control-Allow-Origin"] = context.request.headers["Origin"]
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a named tuple literal that holds both headers" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def call(context)
+            context.response.headers.merge!({"Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Origin": context.request.headers["Origin"]})
+                                                                                                                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports a literal that holds both headers wherever it is written" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def options(request)
+            headers = {
+              "Access-Control-Allow-Credentials" => "true",
+              "Access-Control-Allow-Origin"      => request.headers["Origin"],
+                                                  # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            }
+          end
+          CRYSTAL
+      end
+
+      it "does not know set, which HTTP::Headers does not have" do
+        expect_no_issues subject, <<-CRYSTAL
+          def call(context)
+            context.response.headers.set("Access-Control-Allow-Credentials", "true")
+            context.response.headers.set("Access-Control-Allow-Origin", context.request.headers["Origin"])
+          end
+          CRYSTAL
+      end
+
+      it "ignores the headers of another object" do
+        expect_no_issues subject, <<-CRYSTAL
+          def call(context, settings)
+            settings["Access-Control-Allow-Credentials"] = "true"
+            settings["Access-Control-Allow-Origin"] = context.request.headers["Origin"]
+          end
+          CRYSTAL
+      end
+
+      it "reports an origin that went through a call the rule cannot see into at medium" do
+        expect_no_issues subject, <<-CRYSTAL
+          def call(context)
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+            context.response.headers["Access-Control-Allow-Origin"] = normalize(context.request.headers["Origin"])
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: indirect
+          def call(context)
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+            context.response.headers["Access-Control-Allow-Origin"] = normalize(context.request.headers["Origin"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
     describe "checked origin" do
+      it "lowers a checked origin to medium" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          def call(context)
+            origin = context.request.headers["Origin"]
+            return unless origin.starts_with?("https://")
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+            context.response.headers["Access-Control-Allow-Origin"] = origin
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
       it "does not flag an origin checked with includes?" do
         expect_no_issues subject, <<-CRYSTAL
           def call(context)

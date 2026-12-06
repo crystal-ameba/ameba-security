@@ -5,6 +5,7 @@ module Ameba::Rule::Security
     high = ExceptionDetailsInResponse::MSG_BACKTRACE
     serialised = ExceptionDetailsInResponse::MSG_SERIALISED
     soft = ExceptionDetailsInResponse::MSG_MESSAGE
+    guarded = ExceptionDetailsInResponse::MSG_GUARDED
     subject = ExceptionDetailsInResponse.new
     medium = ExceptionDetailsInResponse.from_yaml("MinConfidence: Medium")
     low = ExceptionDetailsInResponse.from_yaml("MinConfidence: Low")
@@ -44,8 +45,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags a backtrace passed to a render call" do
-        expect_issue subject, <<-CRYSTAL, msg: high
+      it "reports a backtrace given as a named argument at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          def handle
+            work
+          rescue ex
+            error_report(500, "failed", backtrace: ex.backtrace)
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: serialised
           def handle
             work
           rescue ex
@@ -66,13 +75,77 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags a named backtrace argument of any call" do
+      it "flags a backtrace passed to a documented response helper" do
         expect_issue subject, <<-CRYSTAL, msg: high
           def handle
             work
           rescue ex
-            respond(500, backtrace: ex.backtrace)
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            json({error: ex.backtrace})
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            plain_text ex.inspect_with_backtrace
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a backtrace passed to a helper of the context" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def handle(env)
+            work
+          rescue ex
+            env.text(ex.inspect_with_backtrace)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not treat any render-like name as a sink" do
+        expect_no_issues subject, <<-CRYSTAL
+          def handle
+            work
+          rescue ex
+            render_error(500, ex.inspect_with_backtrace)
+            reply(ex.backtrace)
+          end
+          CRYSTAL
+      end
+
+      it "finds a response by its declared type, its name or its position" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def handle(res : HTTP::Server::Response)
+            work
+          rescue ex
+            res.print(ex.backtrace.join)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+
+        expect_issue subject, <<-CRYSTAL, msg: high
+          get "/" do |ctx|
+            work
+          rescue ex
+            ctx.response.output << ex.backtrace.join
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def handle(env)
+            out = env.response
+            work
+          rescue ex
+            out.print(ex.backtrace.join)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores a write to an object that is not a response" do
+        expect_no_issues subject, <<-CRYSTAL
+          def handle(sink_io : IO)
+            work
+          rescue ex
+            sink_io.print(ex.backtrace.join)
           end
           CRYSTAL
       end
@@ -157,6 +230,60 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "ignores the structured form of the logger" do
+        expect_no_issues medium, <<-CRYSTAL
+          LOG = Log.for("app")
+
+          def handle
+            work
+          rescue ex
+            Log.error &.emit("failed", backtrace: ex.backtrace?)
+            LOG.error &.emit("failed", backtrace: ex.backtrace?)
+            log = Log.for("job")
+            log.warn { "failed" }
+            log.error &.emit("failed", backtrace: ex.backtrace)
+            Log.for("x").error &.emit("failed", backtrace: ex.backtrace)
+          end
+          CRYSTAL
+      end
+
+      it "treats the names of the logger property as a convention" do
+        expect_no_issues medium, <<-CRYSTAL
+          def handle
+            work
+          rescue ex
+            logger.error(backtrace: ex.backtrace)
+          end
+          CRYSTAL
+
+        rule = ExceptionDetailsInResponse.from_yaml("{MinConfidence: Medium, LoggerNames: [audit]}")
+        expect_no_issues rule, <<-CRYSTAL
+          def handle
+            work
+          rescue ex
+            audit.error(backtrace: ex.backtrace)
+          end
+          CRYSTAL
+        expect_issue rule, <<-CRYSTAL, msg: serialised
+          def handle
+            work
+          rescue ex
+            logger.error(backtrace: ex.backtrace)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not treat a count of frames as detail" do
+        expect_no_issues low, <<-CRYSTAL
+          def handle(env)
+            work
+          rescue ex
+            env.response.print(ex.backtrace.size)
+          end
+          CRYSTAL
+      end
+
       it "ignores a generic message" do
         expect_no_issues low, <<-CRYSTAL
           def handle(env)
@@ -168,18 +295,53 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "ignores a backtrace under a development guard" do
+      it "reports a backtrace under a setting at medium confidence" do
         expect_no_issues subject, <<-'CRYSTAL'
           def handle(env)
             work
           rescue ex
-            if env.development?
+            env.response.print(ex.backtrace.join("\n")) if Settings.verbose
+            halt env, 500, ex.inspect_with_backtrace unless production?
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-'CRYSTAL', msg: guarded
+          def handle(env)
+            work
+          rescue ex
+            if Settings.verbose
               env.response.print(ex.backtrace.join("\n"))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             end
-            error_report(500, "failed", backtrace: ex.backtrace?) unless Api.production?
-            halt env, 500, ex.inspect_with_backtrace if show_exceptions
-            body = Kemal.config.env == "development" ? ex.backtrace : nil
-            response.print(body.to_s) if Kemal.config.env == "development"
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: guarded
+          def handle(env)
+            work
+          rescue ex
+            halt env, 500, ex.inspect_with_backtrace unless production?
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "keeps the level when the condition involves the exception or request data" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def handle(env)
+            work
+          rescue ex
+            env.response.print(ex.backtrace.join) if ex.is_a?(IO::Error)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def handle(env)
+            work
+          rescue ex
+            env.response.print(ex.backtrace.join) if env.params.query["debug"]?
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -250,6 +412,29 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags inspect and the cause of a catch-all rescue" do
+        expect_issue low, <<-CRYSTAL, msg: soft
+          def handle(env)
+            work
+          rescue ex
+            env.response.print(ex.inspect)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            env.response.print(ex.cause.try(&.message))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "finds the catch-all type by its full name only" do
+        expect_no_issues low, <<-CRYSTAL
+          def handle(env)
+            work
+          rescue ex : Api::Exception
+            env.response.print(ex.message)
+          end
+          CRYSTAL
+      end
+
       it "ignores the message of a typed rescue" do
         expect_no_issues low, <<-CRYSTAL
           def handle(env)
@@ -260,13 +445,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports a backtrace at high confidence even with the message present" do
+      it "reports a backtrace at the level of its sink even with the message present" do
         expect_issue subject, <<-CRYSTAL, msg: high
           def handle(env)
             work
           rescue ex
-            error_report(500, ex.message, backtrace: ex.backtrace)
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            halt env, 500, ex.message, ex.backtrace
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -285,24 +470,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "accepts other development guards" do
-        rule = ExceptionDetailsInResponse.from_yaml("DevelopmentGuards: [verbose]")
-        expect_no_issues rule, <<-CRYSTAL
-          def handle(env)
-            work
-          rescue ex
-            env.response.print(ex.backtrace.join) if verbose
-          end
-          CRYSTAL
-      end
-
-      it "does not use the default guards when they are replaced" do
-        rule = ExceptionDetailsInResponse.from_yaml("DevelopmentGuards: [verbose]")
+      it "accepts extra sources for conditions" do
+        rule = ExceptionDetailsInResponse.from_yaml("ExtraSources: [current_flags]")
         expect_issue rule, <<-CRYSTAL, msg: high
           def handle(env)
             work
           rescue ex
-            env.response.print(ex.backtrace.join) if env.development?
+            env.response.print(ex.backtrace.join) if current_flags.debug
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
