@@ -21,9 +21,30 @@ module Ameba::Rule::Security
 
       it "flags a digest assigned to a local" do
         expect_issue subject, <<-CRYSTAL, msg: msg_high
-          expected = OpenSSL::HMAC.base64digest(:sha1, key, body)
+          expected = OpenSSL::HMAC.hexdigest(:sha1, key, body)
           halt if expected == value
                 # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the Base64 form of a digest" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          expected = Base64.strict_encode(OpenSSL::HMAC.digest(:sha1, key, body))
+          halt if expected == value
+                # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the hex string of a digest" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          bad = OpenSSL::HMAC.digest(:sha256, key, body).hexstring != received
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows an encoded value that is no digest" do
+        expect_no_issues subject, <<-CRYSTAL
+          same = Base64.strict_encode(body) == Base64.strict_encode(other)
           CRYSTAL
       end
 
@@ -84,6 +105,30 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "does not take a digest type from its last name only" do
+        expect_no_issues medium, <<-CRYSTAL
+          bad = Other::Digest::SHA256.hexdigest(input) == stored
+          CRYSTAL
+      end
+
+      it "reports a word that only contains a checksum word" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          bad = Digest::SHA256.hexdigest(data) == assumption
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "uses the configured checksum names" do
+        rule = TimingUnsafeComparison.from_yaml("MinConfidence: Medium\nChecksumNames: [stamp]")
+        expect_no_issues rule, <<-CRYSTAL
+          ok = Digest::SHA256.hexdigest(data) == file_stamp
+          CRYSTAL
+        expect_issue rule, <<-CRYSTAL, msg: msg
+          ok = Digest::SHA256.hexdigest(data) == file_checksum
+             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "allows a checksum name on the other side" do
         expect_no_issues low, <<-CRYSTAL
           ok = Digest::SHA256.hexdigest(data) == file_checksum
@@ -128,12 +173,75 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags a request value against an instance variable" do
+      it "flags a request value against an instance variable with a secret name" do
         expect_issue subject, <<-CRYSTAL, msg: msg_high
           def check(context)
             value = context.request.headers["X-Key"]?
-            value == @key
-          # ^^^^^^^^^^^^^ error: %{msg}
+            value == @api_key
+          # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "allows an instance variable that is no evidence of a secret" do
+        expect_no_issues low, <<-CRYSTAL
+          def check(context)
+            value = context.request.body
+            value == @expected
+          end
+          CRYSTAL
+      end
+
+      it "flags a request value with a secret name against an instance variable" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          def check(context)
+            context.params.query["token"]? == @expected
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "treats the credential headers of HTTP as secrets" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          def check(context)
+            context.request.headers["Authorization"]? == @expected
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          def check(context)
+            value = context.request.headers["proxy-authorization"]?
+            value == @expected
+          # ^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_no_issues low, <<-CRYSTAL
+          def check(context)
+            context.request.headers["X-Request-Origin"]? == @expected
+          end
+          CRYSTAL
+      end
+
+      it "reports a value that passed through a method at medium confidence" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          def check(context)
+            sign(context.params.query["a"]?) == ENV["HOOK_KEY"]
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_no_issues subject, <<-CRYSTAL
+          def check(context)
+            sign(context.params.query["a"]?) == ENV["HOOK_KEY"]
+          end
+          CRYSTAL
+      end
+
+      it "flags a value read from the environment by an alias of ENV" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          Settings = ENV
+          def check(context)
+            context.params.query["a"]? == Settings["HOOK_KEY"]
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -155,6 +263,25 @@ module Ameba::Rule::Security
             id, client_secret = Base64.decode_string(header[6..]).split(':', 2)
             client_secret == record.client_secret
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a request value against the secret of a record found by a request value" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          @[AC::Route::POST("/hook")]
+          def hook(id : String, secret : String)
+            record = Record.find(id)
+            halt unless record.hook_secret == secret
+                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "allows a request value against a value built from other request data" do
+        expect_no_issues medium, <<-CRYSTAL
+          def check(env)
+            env.params.query["password_confirmation"]? == normalize(env.params.query["password"]?)
           end
           CRYSTAL
       end
@@ -181,6 +308,15 @@ module Ameba::Rule::Security
         expect_no_issues low, <<-CRYSTAL
           def check(env)
             env.params.query["key"]? == "yes"
+          end
+          CRYSTAL
+      end
+
+      it "allows a credential header against a literal" do
+        expect_no_issues low, <<-CRYSTAL
+          def check(context)
+            context.request.headers["Authorization"]? == nil
+            context.request.headers["Authorization"]? == ""
           end
           CRYSTAL
       end
@@ -222,11 +358,26 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "finds a name by its words" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          def check(value)
+            stored.dbToken == value
+          # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_no_issues low, <<-CRYSTAL
+          def check(value)
+            stored.tokenizer == value
+            stored.passenger == value
+          end
+          CRYSTAL
+      end
+
       it "flags a literal key of an index call" do
         expect_issue low, <<-CRYSTAL, msg: msg
           def check(value)
-            params["api_key"]? == value
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            options["api_key"]? == value
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -281,6 +432,17 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "uses the configured not secret names" do
+        rule = TimingUnsafeComparison.from_yaml("MinConfidence: Low\nNotSecretNames: [handle]")
+        expect_no_issues rule, <<-CRYSTAL
+          a = token_handle == other
+          CRYSTAL
+        expect_issue rule, <<-CRYSTAL, msg: msg
+          a = token_type == other
+            # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "allows names ending in an excluded suffix" do
         expect_no_issues low, <<-CRYSTAL
           a = token.size == other.size
@@ -324,8 +486,15 @@ module Ameba::Rule::Security
       end
 
       it "skips lexer and parser files" do
-        expect_no_issues low, <<-CRYSTAL, path: "src/parser/core.cr"
+        expect_no_issues low, <<-CRYSTAL, path: "src/parser/rules.cr"
           bad = current == token
+          CRYSTAL
+      end
+
+      it "checks a file named after a token" do
+        expect_issue low, <<-CRYSTAL, path: "src/auth/token.cr", msg: msg
+          bad = current == token
+              # ^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -351,11 +520,41 @@ module Ameba::Rule::Security
     end
 
     describe "exemptions" do
-      it "allows methods that already compare in constant time" do
+      it "allows the comparison of the values that are compared in constant time" do
         expect_no_issues low, <<-CRYSTAL
           def check(token)
-            return false unless Crypto::Subtle.constant_time_compare(a, token)
+            return false unless Crypto::Subtle.constant_time_compare(@token, token)
             @token == token
+          end
+          CRYSTAL
+      end
+
+      it "follows a local and a slice conversion in the safe call" do
+        expect_no_issues low, <<-CRYSTAL
+          def check(value)
+            expected = OpenSSL::HMAC.hexdigest(:sha256, key, body)
+            return false unless Crypto::Subtle.constant_time_compare(expected.to_slice, value.to_slice)
+            expected == value
+          end
+          CRYSTAL
+      end
+
+      it "does not exempt another comparison in the same method" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          def check(token, other)
+            return false unless Crypto::Subtle.constant_time_compare(@token, token)
+            x = @token == other
+              # ^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not take a safe call of another type" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          def check(token)
+            Other::Subtle.constant_time_compare(@token, token)
+            x = @token == token
+              # ^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -407,10 +606,23 @@ module Ameba::Rule::Security
 
       it "flags a routed parameter against an environment secret" do
         expect_issue subject, <<-CRYSTAL, msg: msg_high
-          @[Route::POST("/hook")]
+          @[AC::Route::POST("/hook")]
           def hook(auth : String)
             halt unless auth == ENV["HOOK_KEY"]
                       # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name" do
+      it "flags a request value against the result of a call on an argument called params" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          class Check
+            def ok?(params, env)
+              env.request.headers["X-Token"] == expected_token(params["token"])
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
           end
           CRYSTAL
       end

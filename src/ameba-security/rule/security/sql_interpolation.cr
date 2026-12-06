@@ -1,16 +1,29 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
-  # A rule that disallows values quoted by hand inside SQL strings.
+  # A rule that disallows building SQL from interpolated values.
   #
-  # A value placed between single quotes in a SQL string, or a list whose
-  # elements are quoted one by one, is built by text instead of being bound
-  # as a query parameter. A value with a quote in it then changes the query.
+  # Request data that is seen going into a SQL string is reported at any
+  # position, quoted or not. A value of unknown origin is reported only
+  # between single quotes, or as an element of a list that is quoted one by
+  # one, because only there the code itself builds the literal. With default
+  # settings the first case (high confidence) is reported; `MinConfidence:
+  # Medium` shows the second. A string counts as SQL by its text, not by the
+  # call that receives it, and only interpolated strings are examined:
+  # `String.build`, `+` and `%` are not followed. Doubling quotes with `gsub`
+  # lowers the level by one step, since backslashes may still need escaping.
+  #
+  # `Sanitizers` lists the helpers that escape a value (the defaults are the
+  # ones of the PostgreSQL driver; add the helper of your own database layer).
+  # `IgnoredNames` lists names that hold identifiers and applies only to
+  # values of unknown origin. These are naming conventions that a project can
+  # change.
   #
   # For example, this is considered invalid:
   #
   # ```
   # db.query_all("select id from users where name = '#{name}'")
+  # db.query_all("select id from users where id = #{params["id"]}")
   # ids = list.join(",") { |id| "'#{id}'" }
   # db.query_all("select id from users where id in (#{ids})")
   # ```
@@ -25,29 +38,31 @@ module Ameba::Rule::Security
   # YAML configuration example:
   #
   # ```
-  # Security/SqlQuotedInterpolation:
+  # Security/SqlInterpolation:
   #   Enabled: true
   #   MinConfidence: High
-  #   Sanitizers: [quote, escape, escape_literal, escape_string, escape_identifier, quote_literal, quote_ident]
+  #   Sanitizers: [escape_literal, escape_identifier]
   #   IgnoredNames: [table_name, table, tables, columns, column]
   #   ExtraSources: []
   # ```
   #
   # Reference: [CWE-89](https://cwe.mitre.org/data/definitions/89.html)
-  class SqlQuotedInterpolation < Base
-    include RequestData
+  class SqlInterpolation < Base
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
-      description "Disallows values quoted by hand inside SQL strings"
-      sanitizers ["quote", "escape", "escape_literal", "escape_string", "escape_identifier", "quote_literal", "quote_ident"] of String, as: Array(String)
+      description "Disallows building SQL from interpolated values"
+      sanitizers ["escape_literal", "escape_identifier"] of String, as: Array(String)
       ignored_names ["table_name", "table", "tables", "columns", "column"] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
-    PIECE_MSG    = "Value is quoted by hand inside SQL; bind it as a query parameter"
-    LIST_MSG     = "List is quoted by hand for SQL; bind each element as a query parameter"
-    LIST_MAY_MSG = "List may be quoted by hand for SQL; bind each element as a query parameter"
+    PIECE_MSG       = "Value is quoted by hand inside SQL; bind it as a query parameter"
+    REQUEST_MSG     = "Request data is built into SQL by text; bind it as a query parameter"
+    REQUEST_MAY_MSG = "Request data may be built into SQL by text; bind it as a query parameter"
+    LIST_MSG        = "List is quoted by hand for SQL; bind each element as a query parameter"
+    LIST_MAY_MSG    = "List may be quoted by hand for SQL; bind each element as a query parameter"
 
     MIGRATION_FOLDERS = %w[migrations migration migrate]
 
@@ -70,7 +85,7 @@ module Ameba::Rule::Security
     end
 
     private def request_tracer : Flow::Tracer
-      @request_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
+      @request_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns)
     end
 
     private def sanitizer_patterns : Flow::CallPatternSet
@@ -129,8 +144,10 @@ module Ameba::Rule::Security
             list, list_frame = found
             @consumed << list.object_id
             @findings << list_finding(piece, list, list_frame) if statement
-          elsif (statement || like_before?(pieces, index)) && between_quotes?(pieces, index)
-            check_piece(piece, frame)
+          elsif statement
+            check_piece(piece, frame, between_quotes?(pieces, index))
+          elsif like_before?(pieces, index) && between_quotes?(pieces, index)
+            check_piece(piece, frame, true)
           end
         end
       end
@@ -166,14 +183,30 @@ module Ameba::Rule::Security
         literals.join(&.as(Crystal::StringLiteral).value)
       end
 
-      private def check_piece(piece : Crystal::ASTNode, frame : Flow::Frame) : Nil
-        return if safe?(piece, frame) || typed_parameter?(piece, frame) { |restriction, _| !text_type?(restriction) }
+      private def check_piece(piece : Crystal::ASTNode, frame : Flow::Frame, quoted : Bool) : Nil
+        return if fixed?(piece, frame)
 
-        @findings << Finding.new(piece, PIECE_MSG, piece_confidence(piece, frame))
+        reach = @request_tracer.reach(piece, frame)
+        return add_finding(piece, PIECE_MSG, unknown_confidence(piece, frame)) if reach.nil? && quoted
+        return unless reach
+
+        direct = reach.direct
+        add_finding(piece, direct ? REQUEST_MSG : REQUEST_MAY_MSG, direct ? Confidence::High : Confidence::Medium)
       end
 
-      private def piece_confidence(piece : Crystal::ASTNode, frame : Flow::Frame) : Confidence
-        untrusted_text?(piece, frame) { |restriction, _| text_type?(restriction) } ? Confidence::High : Confidence::Medium
+      private def add_finding(piece : Crystal::ASTNode, message : String, confidence : Confidence?) : Nil
+        confidence = confidence.try(&.lower) if quote_escaped?(piece)
+        @findings << Finding.new(piece, message, confidence) if confidence
+      end
+
+      private def fixed?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+        Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || @sanitizers.matches?(piece, frame)
+      end
+
+      private def unknown_confidence(piece : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
+        return if constant_rooted?(piece) || ignored?(piece) || typed_parameter?(piece, frame) { |restriction, _| Flow::RequestTypes.scalar?(restriction) }
+
+        typed_parameter?(piece, frame) { |restriction, _| text_type?(restriction) } ? Confidence::High : Confidence::Medium
       end
 
       private def list_finding(piece : Crystal::ASTNode, list : Crystal::Call, frame : Flow::Frame) : Finding
@@ -211,7 +244,7 @@ module Ameba::Rule::Security
       end
 
       private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-        Flow.constant?(piece, frame) || constant_rooted?(piece) || Flow::Tracer.neutral?(piece) || quote_escaped?(piece) || @sanitizers.matches?(piece) || ignored?(piece)
+        fixed?(piece, frame) || constant_rooted?(piece) || ignored?(piece)
       end
 
       private def quote_escaped?(piece : Crystal::ASTNode) : Bool
@@ -265,7 +298,7 @@ module Ameba::Rule::Security
       private def text_collection?(restriction : Crystal::ASTNode, splat : Bool) : Bool
         case restriction
         when Crystal::Generic
-          restriction.name.is_a?(Crystal::Path) && restriction.name.as(Crystal::Path).names.last.in?(TEXT_COLLECTIONS) &&
+          exact_name?(restriction.name, TEXT_COLLECTIONS) &&
             restriction.type_vars.size == 1 && text_type?(restriction.type_vars.first)
         when Crystal::Union
           restriction.types.any? { |type| !nil_type?(type) && text_collection?(type, splat) }
@@ -275,12 +308,16 @@ module Ameba::Rule::Security
       end
 
       private def nil_type?(type : Crystal::ASTNode) : Bool
-        type.is_a?(Crystal::Path) && type.names.last == NIL_TYPE
+        exact_name?(type, [NIL_TYPE])
+      end
+
+      private def exact_name?(node : Crystal::ASTNode, names : Array(String)) : Bool
+        node.is_a?(Crystal::Path) && node.names.size == 1 && node.names.first.in?(names)
       end
 
       private def text_type?(restriction : Crystal::ASTNode) : Bool
         case restriction
-        when Crystal::Path  then restriction.names.last == TEXT_TYPE
+        when Crystal::Path  then exact_name?(restriction, [TEXT_TYPE])
         when Crystal::Union then restriction.types.any? { |type| text_type?(type) }
         else                     false
         end

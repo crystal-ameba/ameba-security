@@ -5,6 +5,9 @@ module Ameba::Rule::Security
     no_algorithm = JwtUnverifiedDecode::MSG_NO_ALGORITHM
     no_verify = JwtUnverifiedDecode::MSG_NO_VERIFY
     no_validate = JwtUnverifiedDecode::MSG_NO_VALIDATE
+    unsigned = JwtUnverifiedDecode::MSG_UNSIGNED
+    unknown = JwtUnverifiedDecode::MSG_UNKNOWN
+    may_skip = JwtUnverifiedDecode::MSG_MAY_SKIP
     subject = JwtUnverifiedDecode.new
     medium = JwtUnverifiedDecode.from_yaml("MinConfidence: Medium")
     low = JwtUnverifiedDecode.from_yaml("MinConfidence: Low")
@@ -103,22 +106,88 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "unsigned tokens" do
+      it "flags the algorithm None" do
+        expect_issue subject, <<-CRYSTAL, msg: unsigned
+          x = JWT.decode(token, key, JWT::Algorithm::None)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a named algorithm None" do
+        expect_issue subject, <<-CRYSTAL, msg: unsigned
+          x = JWT.decode(token, key, algorithm: ::JWT::Algorithm::None)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the algorithm None in the block form" do
+        expect_issue subject, <<-CRYSTAL, msg: unsigned
+          x = JWT.decode(token, JWT::Algorithm::None) { |header| key_for(header) }
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows another algorithm with the same last name" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = JWT.decode(token, key, Other::Algorithm::None)
+          CRYSTAL
+      end
+    end
+
+    describe "calls with a splat" do
+      it "reports a splat without an algorithm at low confidence" do
+        expect_issue low, <<-CRYSTAL, msg: unknown
+          x = JWT.decode(token, *rest)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+        expect_no_issues subject, <<-CRYSTAL
+          x = JWT.decode(token, *rest)
+          CRYSTAL
+      end
+
+      it "allows a splat next to a pinned algorithm" do
+        expect_no_issues low, <<-CRYSTAL
+          x = JWT.decode(token, key, JWT::Algorithm::HS256, **options)
+          CRYSTAL
+      end
+    end
+
+    describe "aliases of the receiver" do
+      it "follows an alias defined in the file" do
+        expect_issue subject, <<-CRYSTAL, msg: no_algorithm
+          alias Tok = JWT
+          x = Tok.decode(token, key)
+            # ^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "follows a constant defined in the file" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          Tok = JWT
+          x = Tok.decode(token, key, JWT::Algorithm::HS256, verify: false)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not follow an alias of another type" do
+        expect_no_issues subject, <<-CRYSTAL
+          alias Tok = Other::Codec
+          x = Tok.decode(token, key)
+          CRYSTAL
+      end
+    end
+
     describe "verification turned off" do
-      it "flags a lone decode at medium confidence" do
-        expect_issue medium, <<-CRYSTAL, msg: no_verify
+      it "flags a literal verify false at the default level" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
           x = JWT.decode(token, key, JWT::Algorithm::HS256, verify: false)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
-      it "hides the lone decode by default" do
-        expect_no_issues subject, <<-CRYSTAL
-          x = JWT.decode(token, key, JWT::Algorithm::HS256, verify: false)
-          CRYSTAL
-      end
-
       it "reports the verify shape instead of the missing algorithm" do
-        expect_issue medium, <<-CRYSTAL, msg: no_verify
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
           x = JWT.decode(token, verify: false)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
@@ -142,13 +211,57 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "keeps medium when the other decode also skips verification" do
-        expect_issue medium, <<-CRYSTAL, msg: no_verify
+      it "keeps the level when the other decode also skips verification" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
           def run(token)
             a = JWT.decode(token, verify: false)
               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             b = JWT.decode(other, verify: false)
               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "keeps the level when the other decode is for another token" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          def run(token, other)
+            peek = JWT.decode(token, verify: false)
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            JWT.decode(other, key, JWT::Algorithm::HS256)
+          end
+          CRYSTAL
+      end
+
+      it "lowers the level for the token that a local variable holds" do
+        expect_no_issues medium, <<-CRYSTAL
+          def run(request)
+            token = request.headers["X-Token"]
+            peek = JWT.decode(token, verify: false)
+            JWT.decode(request.headers["X-Token"], key, JWT::Algorithm::HS256)
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level for a decode in another method" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          def peek(token)
+            x = JWT.decode(token, verify: false)
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+
+          def verified(token)
+            JWT.decode(token, key, JWT::Algorithm::HS256)
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level when the other decode is unsigned" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify, unsigned: unsigned
+          def run(token)
+            x = JWT.decode(token, verify: false)
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            y = JWT.decode(token, key, JWT::Algorithm::None)
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{unsigned}
           end
           CRYSTAL
       end
@@ -159,8 +272,34 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "ignores a verify value that is not a literal" do
+      it "flags a positional verify false" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          x = JWT.decode(token, key, JWT::Algorithm::HS256, false)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a positional verify false in the block form" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          x = JWT.decode(token, JWT::Algorithm::HS256, false) do |header|
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            key_for(header)
+          end
+          CRYSTAL
+      end
+
+      it "does not read a position after a splat" do
         expect_no_issues low, <<-CRYSTAL
+          x = JWT.decode(token, key, JWT::Algorithm::HS256, *rest)
+          CRYSTAL
+      end
+
+      it "reports a verify value that is not a literal at low confidence" do
+        expect_issue low, <<-CRYSTAL, msg: may_skip
+          x = JWT.decode(token, key, JWT::Algorithm::HS256, verify: flag)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+        expect_no_issues medium, <<-CRYSTAL
           x = JWT.decode(token, key, JWT::Algorithm::HS256, verify: flag)
           CRYSTAL
       end
@@ -171,6 +310,13 @@ module Ameba::Rule::Security
         expect_issue low, <<-CRYSTAL, msg: no_validate
           x = JWT.decode(token, key, JWT::Algorithm::HS256, validate: false)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a positional validate false at low confidence" do
+        expect_issue low, <<-CRYSTAL, msg: no_validate
+          x = JWT.decode(token, key, JWT::Algorithm::HS256, true, false)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 

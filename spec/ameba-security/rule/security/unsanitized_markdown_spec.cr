@@ -4,8 +4,12 @@ module Ameba::Rule::Security
   describe UnsanitizedMarkdown do
     high = UnsanitizedMarkdown::MSG
     soft = UnsanitizedMarkdown::MSG_SOURCE
+    may = UnsanitizedMarkdown::MSG_MAY
+    file_msg = UnsanitizedMarkdown::MSG_FILE
+    processed = UnsanitizedMarkdown::MSG_PROCESSED
     subject = UnsanitizedMarkdown.new
     medium = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium")
+    low = UnsanitizedMarkdown.from_yaml("MinConfidence: Low")
 
     describe "request data" do
       it "flags request data at high confidence" do
@@ -27,11 +31,21 @@ module Ameba::Rule::Security
 
       it "flags a routed parameter" do
         expect_issue subject, <<-CRYSTAL, msg: high
-          @[Route::POST("/preview")]
+          @[AC::Route::POST("/preview")]
           def preview(text : String)
             Markd.to_html(text)
           # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
+          CRYSTAL
+      end
+
+      it "reports request data that went through a method of the project one level lower" do
+        expect_no_issues subject, <<-CRYSTAL
+          html = Markd.to_html(clean_text(params["body"]))
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: may
+          html = Markd.to_html(clean_text(params["body"]))
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -112,6 +126,40 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "does not take a setter on another value or one that turns the option off" do
+        expect_issue medium, <<-CRYSTAL, msg: soft
+          def render_body(text)
+            options = Markd::Options.new
+            other.safe = true
+            options.safe = false
+            Markd.to_html(text, options)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores safe options held in a constant of the same file with a constant flag" do
+        expect_no_issues medium, <<-CRYSTAL
+          module Notes
+            SAFE_FLAG = true
+            OPTIONS   = Markd::Options.new(safe: SAFE_FLAG)
+
+            def self.render(env)
+              Markd.to_html(env.params.body["text"], OPTIONS)
+            end
+          end
+          CRYSTAL
+      end
+
+      it "flags options of another type" do
+        expect_issue medium, <<-CRYSTAL, msg: soft
+          def render_body(text)
+            Markd.to_html(text, Other::Options.new(safe: true))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
       it "flags options with safe set to false" do
         expect_issue medium, <<-CRYSTAL, msg: soft
           def render_body(text)
@@ -123,34 +171,128 @@ module Ameba::Rule::Security
     end
 
     describe "sanitisers" do
-      it "ignores a result passed to a sanitizer" do
+      it "ignores a result passed to the output of a Sanitize policy" do
         expect_no_issues medium, <<-CRYSTAL
           def render_body(env)
-            sanitizer.process(Markd.to_html(env.params.body["text"]))
+            Sanitize::Policy::HTMLSanitizer.common.process(Markd.to_html(env.params.body["text"]))
           end
           CRYSTAL
       end
 
-      it "ignores a result that a local variable passes to a sanitizer" do
+      it "ignores a result passed to a policy held by a local" do
+        expect_no_issues medium, <<-CRYSTAL
+          def render_body(env)
+            policy = Sanitize::Policy::HTMLSanitizer.common
+            policy.process(Markd.to_html(env.params.body["text"]))
+          end
+          CRYSTAL
+      end
+
+      it "ignores a result passed to a policy held by a constant" do
+        expect_no_issues medium, <<-CRYSTAL
+          POLICY = Sanitize::Policy::HTMLSanitizer.common
+
+          def render_body(env)
+            POLICY.process(Markd.to_html(env.params.body["text"]))
+          end
+          CRYSTAL
+      end
+
+      it "ignores a result passed to a policy held by an instance variable of the file" do
+        expect_no_issues medium, <<-CRYSTAL
+          class Notes
+            def initialize
+              @policy = Sanitize::Policy::HTMLSanitizer.common
+            end
+
+            def render_body(env)
+              @policy.process(Markd.to_html(env.params.body["text"]))
+            end
+          end
+          CRYSTAL
+      end
+
+      it "ignores a result that a local variable passes to a policy" do
+        expect_no_issues medium, <<-CRYSTAL
+          POLICY = Sanitize::Policy::HTMLSanitizer.common
+
+          def render_body(env)
+            html = Markd.to_html(env.params.body["text"])
+            POLICY.process(html)
+          end
+          CRYSTAL
+      end
+
+      it "flags a result passed to process of an unknown value one level lower" do
+        code = <<-CRYSTAL
+          def render_body(env, policy)
+            policy.process(Markd.to_html(env.params.body["text"]))
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_issue medium, code, msg: processed
+        expect_no_issues subject, code.lines.reject(&.includes?("error:")).join("\n")
+      end
+
+      it "flags a result passed to process of a policy from another file one level lower" do
+        expect_issue medium, <<-CRYSTAL, msg: processed
+          def render_body(env)
+            html = Markd.to_html(env.params.body["text"])
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            POLICY.process(html)
+          end
+          CRYSTAL
+      end
+
+      it "accepts process of a value that Sanitizers names" do
+        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Low\nSanitizers: [POLICY.process]")
+        expect_no_issues rule, <<-CRYSTAL
+          def render_body(env)
+            POLICY.process(Markd.to_html(env.params.body["text"]))
+          end
+          CRYSTAL
+      end
+
+      it "flags another source that goes through process of an unknown value at low confidence" do
+        code = <<-CRYSTAL
+          def render_body(text, policy)
+            policy.process(Markd.to_html(text))
+                         # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_issue low, code, msg: processed
+        expect_no_issues medium, code.lines.reject(&.includes?("error:")).join("\n")
+      end
+
+      it "ignores escaped output" do
+        expect_no_issues medium, <<-CRYSTAL
+          def render_body(env)
+            HTML.escape(Markd.to_html(env.params.body["text"]))
+          end
+          CRYSTAL
+      end
+
+      it "ignores a result that a local variable passes to an escape" do
         expect_no_issues medium, <<-CRYSTAL
           def render_body(env)
             html = Markd.to_html(env.params.body["text"])
-            policy.process(html)
+            HTML.escape(html)
           end
           CRYSTAL
       end
 
-      it "ignores a result that is sanitised by a method call on it" do
-        expect_no_issues medium, <<-CRYSTAL
-          def render_body(text)
-            html = Markd.to_html(text)
-            html.sanitize_html
+      it "does not use a sanitize helper by default" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def render_body(env)
+            sanitize(Markd.to_html(env.params.body["text"]))
+                   # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
 
       it "flags a result that another variable passes to a sanitizer" do
-        expect_issue medium, <<-CRYSTAL, msg: soft
+        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nSanitizers: [sanitize]")
+        expect_issue rule, <<-CRYSTAL, msg: soft
           def render_body(text, other)
             html = Markd.to_html(text)
                  # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -169,12 +311,12 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "no longer uses the default sanitizers when they are replaced" do
-        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nSanitizers: [Clean.html]")
-        expect_issue rule, <<-CRYSTAL, msg: soft
+      it "accepts a configured sanitizer called on the result" do
+        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nSanitizers: [sanitize_html]")
+        expect_no_issues rule, <<-CRYSTAL
           def render_body(text)
-            sanitize(Markd.to_html(text))
-                   # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            html = Markd.to_html(text)
+            html.sanitize_html
           end
           CRYSTAL
       end
@@ -193,10 +335,50 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "ignores a file read" do
+      it "ignores a method called on a constant that the file sets to a literal" do
+        expect_no_issues medium, <<-CRYSTAL
+          ABOUT = "# About"
+          html = Markd.to_html(ABOUT.strip)
+          CRYSTAL
+      end
+
+      it "flags a value that a class method returns" do
+        expect_issue medium, <<-CRYSTAL, msg: soft
+          html = Markd.to_html(Note.first.content)
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a file read at low confidence" do
         expect_no_issues medium, <<-CRYSTAL
           html = Markd.to_html(File.read("docs/about.md"))
+          CRYSTAL
+        expect_issue low, <<-CRYSTAL, msg: file_msg
+          html = Markd.to_html(File.read("docs/about.md"))
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           page = Markd.to_html(ARGF.gets_to_end)
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not treat read_file as a file read" do
+        expect_issue medium, <<-CRYSTAL, msg: soft
+          html = Markd.to_html(read_file("docs/about.md"))
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a file read with a path from request data" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          html = Markd.to_html(File.read(params["page"]))
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not cover the parser and renderer pair" do
+        expect_no_issues low, <<-CRYSTAL
+          document = Markd::Parser.parse(params["body"], Markd::Options.new)
+          html = Markd::HTMLRenderer.new(Markd::Options.new).render(document)
           CRYSTAL
       end
 
@@ -206,11 +388,18 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "ignores a variable that holds a file read" do
+      it "reports a variable that holds a file read at low confidence" do
         expect_no_issues medium, <<-CRYSTAL
           def page
             text = File.read("docs/about.md")
             Markd.to_html(text)
+          end
+          CRYSTAL
+        expect_issue low, <<-CRYSTAL, msg: file_msg
+          def page
+            text = File.read("docs/about.md")
+            Markd.to_html(text)
+          # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -244,6 +433,34 @@ module Ameba::Rule::Security
         expect_no_issues subject, <<-CRYSTAL
           macro render(text)
             Markd.to_html(params["body"])
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def render_body
+            Markd.to_html(params["body"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-CRYSTAL
+          def render_body(params)
+            Markd.to_html(params["body"])
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium, <<-CRYSTAL, msg: may
+          def render_body(params)
+            Markd.to_html(params["body"])
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end

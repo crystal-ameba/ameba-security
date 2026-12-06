@@ -1,4 +1,4 @@
-require "./html_safety"
+require "../../support/html_safety"
 
 module Ameba::Rule::Security
   # A rule that disallows interpolating unescaped values into HTML strings.
@@ -6,11 +6,22 @@ module Ameba::Rule::Security
   # Markup built in a string has no template engine that could escape the
   # values. A value that holds markup or a quote breaks out of the page text
   # or of an attribute, so it has to be escaped when it is put in the string.
+  # A string counts as HTML when a value follows a tag of the HTML standard or
+  # a custom element (a name with a hyphen). Interpolation, `+`, the `%`
+  # operator, `sprintf` and `join` on an array literal are followed;
+  # `String.build` and `<<` chains are not.
   #
-  # A value that comes from request data has high confidence, and any other
-  # unescaped value has low confidence. So the rule reports only request data
-  # by default, and `MinConfidence: Low` turns it into an audit of every
-  # string that builds HTML.
+  # With default settings the rule reports request data only (the raw path,
+  # query and method, and request data that went through a method the rule
+  # cannot see into, are medium). Any other unescaped value is low, so
+  # `MinConfidence: Low` turns the rule into an audit of every string that
+  # builds HTML. `to_json` is not an HTML escape, so it has the level of the
+  # value it is called on, and a value escaped with `HTML.escape` inside a
+  # script block is reported one level lower.
+  #
+  # The names in `EscapeHelpers`, `SafeHelpers`, `RouteHelperSuffixes` and
+  # `SafeNames` are common naming conventions, not standard library methods:
+  # a project can change them.
   #
   # For example, this is considered invalid:
   #
@@ -30,14 +41,16 @@ module Ameba::Rule::Security
   # Security/HtmlStringInterpolation:
   #   Enabled: true
   #   MinConfidence: High
-  #   EscapeHelpers: [HTML.escape, h, escape_html, sanitize]
+  #   EscapeHelpers: [HTML.escape, h, escape_html]
   #   SafeHelpers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
+  #   RouteHelperSuffixes: [_path, _url]
+  #   SafeNames: [id, index, idx, _id, token, _token]
   #   ExtraSources: []
   # ```
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class HtmlStringInterpolation < Base
-    include HtmlSafety
+    include Support::HtmlSafety
 
     html_safety_properties do
       since_version "0.1.0"
@@ -46,17 +59,24 @@ module Ameba::Rule::Security
 
     MSG         = "Value is interpolated into HTML and may not be escaped; wrap it in `HTML.escape`"
     REQUEST_MSG = "Request data is interpolated into HTML without escaping; wrap it in `HTML.escape`"
+    MAY_MSG     = "Request data may be interpolated into HTML without escaping; wrap it in `HTML.escape`"
+    SCRIPT_MSG  = "HTML escaping does not make a value safe in a script block; pass the data in an escaped attribute instead"
 
     PLACEHOLDER = '\0'
-    CODE_SPAN   = '`'
     SCRIPT_TAG  = "script"
     CLOSING_TAG = "</"
-    TAG_PATTERN = /\A<\/?([a-zA-Z][a-zA-Z0-9]*)(?=[\s>\/])/
+    CUSTOM_MARK = '-'
+    TAG_PATTERN = /\A<\/?([a-zA-Z][a-zA-Z0-9\-]*)(?=[\s>\/])/
     ELEMENTS    = %w[
-      a p div span b i em strong h1 h2 h3 h4 h5 h6 ul ol li table tr td th img script style link meta
-      form input select option textarea button label title body html head pre code iframe video audio
-      source br
+      a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite
+      code col colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure
+      footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link
+      main map mark math menu meta meter nav noscript object ol optgroup option output p picture pre
+      progress q rp rt ruby s samp script search section select slot small source span strong style sub summary
+      sup svg table tbody td template textarea tfoot th thead time title tr track u ul var video wbr
     ]
+
+    private record Finding, piece : Crystal::ASTNode, confidence : Confidence, message : String
 
     private record Tag, name : String, closing : Bool do
       def script? : Bool
@@ -69,29 +89,22 @@ module Ameba::Rule::Security
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      check(source, node, frame) if Flow.concatenation?(node)
+      check(source, node, frame) if Flow.composed?(node)
     end
 
     private def check(source : Source, node : Crystal::ASTNode, frame : Flow::Frame) : Nil
       return if nested?(frame)
 
-      unsafe = unsafe_pieces(Flow.pieces(node), frame)
-      return if unsafe.empty?
-
-      request = unsafe.find { |piece| request_data?(piece, frame) }
-      if request
-        report(source, request, REQUEST_MSG, Confidence::High)
-      else
-        report(source, unsafe.first, MSG, Confidence::Low)
-      end
+      finding = findings(Flow.pieces(node), frame).max_by?(&.confidence)
+      report(source, finding.piece, finding.message, finding.confidence) if finding
     end
 
     private def nested?(frame : Flow::Frame) : Bool
       parent = frame.enclosing.last?
-      parent.is_a?(Crystal::StringInterpolation) || parent.is_a?(Crystal::RegexLiteral) || (!parent.nil? && Flow.concatenation?(parent))
+      parent.is_a?(Crystal::StringInterpolation) || parent.is_a?(Crystal::RegexLiteral) || (!parent.nil? && Flow.composed?(parent))
     end
 
-    private def unsafe_pieces(pieces : Array(Crystal::ASTNode), frame : Flow::Frame) : Array(Crystal::ASTNode)
+    private def findings(pieces : Array(Crystal::ASTNode), frame : Flow::Frame) : Array(Finding)
       text = ""
       pieces.compact_map do |piece|
         if piece.is_a?(Crystal::StringLiteral)
@@ -101,8 +114,24 @@ module Ameba::Rule::Security
 
         tag = last_tag(text)
         text += PLACEHOLDER
-        piece if tag && (request_data?(piece, frame) || !html_safe?(piece, frame, tag.script?))
+        finding_for(piece, frame, tag.script?) if tag
       end
+    end
+
+    private def finding_for(piece : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Finding?
+      if request = request_finding(piece, frame, script)
+        return Finding.new(piece, request.confidence, request_message(request))
+      end
+      return if html_safe?(piece, frame, script)
+
+      escaped = script && escaped_for_script?(piece, frame)
+      Finding.new(piece, Confidence::Low, escaped ? SCRIPT_MSG : MSG)
+    end
+
+    private def request_message(finding : RequestFinding) : String
+      return SCRIPT_MSG if finding.escaped
+
+      finding.direct ? REQUEST_MSG : MAY_MSG
     end
 
     private def last_tag(text : String) : Tag?
@@ -110,11 +139,10 @@ module Ameba::Rule::Security
       return unless start
 
       tag = text[start..]
-      match = TAG_PATTERN.match(tag)
-      return if match.nil? || tag.includes?(CODE_SPAN)
+      match = TAG_PATTERN.match(tag) || return
 
       name = match[1].downcase
-      Tag.new(name, tag.starts_with?(CLOSING_TAG)) if name.in?(ELEMENTS)
+      Tag.new(name, tag.starts_with?(CLOSING_TAG)) if name.in?(ELEMENTS) || name.includes?(CUSTOM_MARK)
     end
   end
 end

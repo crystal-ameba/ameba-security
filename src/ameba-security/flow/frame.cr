@@ -31,6 +31,7 @@ module Ameba::Security::Flow
     getter annotations : Array(Crystal::Annotation)
     @call_names : Set(String)?
     @request_declarations : RequestDeclarations?
+    @constants : ConstantTable?
 
     def initialize(
       @node,
@@ -38,12 +39,33 @@ module Ameba::Security::Flow
       helpers : HelperIndex? = nil,
       @annotations = Array(Crystal::Annotation).new,
       @request_declarations = nil,
+      @constants = nil,
     )
       @helpers = helpers || parent.try(&.helpers) || HelperIndex.empty
     end
 
     def request_declarations : RequestDeclarations
       @request_declarations || parent.try(&.request_declarations) || RequestDeclarations.empty
+    end
+
+    def accessor_variable(call : Crystal::Call) : String?
+      request_declarations.accessor_variable(call.name) if own_call?(call)
+    end
+
+    def own_method?(call : Crystal::Call) : Bool
+      own_call?(call) && request_declarations.method?(call.name)
+    end
+
+    def own_member?(call : Crystal::Call) : Bool
+      !accessor_variable(call).nil? || own_method?(call)
+    end
+
+    private def own_call?(call : Crystal::Call) : Bool
+      call.obj.nil? && call.args.empty? && call.block.nil? && call.block_arg.nil? && !call.named_args.try(&.present?) && lookup(call.name).nil?
+    end
+
+    def constants : ConstantTable
+      @constants || parent.try(&.constants) || ConstantTable.empty
     end
 
     def with_request_declarations(declarations : RequestDeclarations, &) : Nil
@@ -75,6 +97,13 @@ module Ameba::Security::Flow
 
     def root : Frame
       parent.try(&.root) || self
+    end
+
+    def unit : Frame
+      outer = parent
+      return self if outer.nil? || (outer.root? && !outer.node.is_a?(Crystal::Def))
+
+      outer.unit
     end
 
     def lookup(name : String) : Binding?

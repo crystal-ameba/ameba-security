@@ -2,7 +2,7 @@ require "../../spec_helper"
 
 private def index_for(code : String, sanitizers : Array(String) = Array(String).new) : {Crystal::ASTNode, Flow::HelperIndex}
   ast = Crystal::Parser.parse(code)
-  index = Flow::HelperIndex.new(ast, Flow::CallPatternSet.new(sanitizers)) do |call|
+  index = Flow::HelperIndex.new(ast, Flow::CallPatternSet.new(sanitizers)) do |call, _frame|
     call.name == "danger" ? call.args.first? : nil
   end
   {ast, index}

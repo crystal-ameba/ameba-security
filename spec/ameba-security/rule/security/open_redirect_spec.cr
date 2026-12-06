@@ -4,7 +4,8 @@ module Ameba::Rule::Security
   describe OpenRedirect do
     high = OpenRedirect::HIGH_MSG
     medium_msg = OpenRedirect::MEDIUM_MSG
-    low_msg = OpenRedirect::LOW_MSG
+    low_msg = OpenRedirect::CHECKED_MSG
+    indirect_msg = OpenRedirect::INDIRECT_MSG
     subject = OpenRedirect.new
     medium = OpenRedirect.from_yaml("MinConfidence: Medium")
     low = OpenRedirect.from_yaml("MinConfidence: Low")
@@ -61,7 +62,7 @@ module Ameba::Rule::Security
       it "flags a routed string parameter" do
         expect_issue subject, <<-CRYSTAL, msg: high
           class Login
-            @[Route::GET("/login")]
+            @[AC::Route::GET("/login")]
             def show(next_url : String)
               redirect(next_url)
                      # ^^^^^^^^ error: %{msg}
@@ -73,7 +74,7 @@ module Ameba::Rule::Security
       it "allows a routed parameter with another type" do
         expect_no_issues subject, <<-CRYSTAL
           class Login
-            @[Route::GET("/login")]
+            @[AC::Route::GET("/login")]
             def show(id : Int64)
               redirect(id)
             end
@@ -162,9 +163,104 @@ module Ameba::Rule::Security
       it "allows request data appended to a local path" do
         expect_no_issues subject, <<-'CRYSTAL'
           def show(env)
-            url = "/watch?v=#{id}"
+            url = "/items?id=#{id}"
             url += "&#{env.params.query}"
             env.redirect(url)
+          end
+          CRYSTAL
+      end
+
+      it "flags request data appended to a value that does not fix the host" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def show(env)
+            url = "https://example.com"
+            url += env.params.query["next"]
+            env.redirect(url)
+                       # ^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "allows a query string appended to a value that starts empty" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def show(env)
+            url = ""
+            url = "/lists/#{id}" if list
+            url += "?#{env.params.query}"
+            env.redirect(url)
+          end
+          CRYSTAL
+      end
+
+      it "allows a target that is only a query string or a fragment" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          env.redirect("?#{env.params.query}")
+          env.redirect("##{env.params.query["section"]}")
+          CRYSTAL
+      end
+
+      it "does not join an append with a value that is assigned after it" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def show(env)
+            url = "/items?id=#{id}"
+            url += "&#{env.params.query}"
+            return env.redirect(url) if short
+            url = mirror.address
+            env.redirect(url)
+          end
+          CRYSTAL
+      end
+
+      it "flags request data appended to a value that starts with a lone slash" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def show(env)
+            url = "/"
+            url += env.params.query["next"]
+            env.redirect(url)
+                       # ^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags request data appended to a parameter of unknown content" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def show(env, url)
+            url += env.params.query["next"]
+            env.redirect(url)
+                       # ^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a route parameter that only gets a fixed suffix" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          @[AC::Route::GET("/go")]
+          def go(target : String)
+            target += "?from=app"
+            redirect target
+                   # ^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a route parameter that is reassigned from itself" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          @[AC::Route::GET("/go")]
+          def go(target : String)
+            target = target.strip
+            redirect target
+                   # ^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "takes a conditional assignment as a full value" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def show(env)
+            url = "/home"
+            url ||= env.params.query["next"]
+            env.redirect(url)
+                       # ^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -180,11 +276,63 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows the request path and host" do
+      it "reports the request path and host at medium confidence" do
         expect_no_issues subject, <<-CRYSTAL
-          env.redirect(env.request.path.sub("a", "b"))
           env.redirect(env.request.resource)
-          env.redirect("https://" + env.request.headers["Host"])
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          env.redirect(env.request.resource)
+                     # ^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          def call(context : HTTP::Server::Context)
+            uri = context.request.uri.dup
+            uri.path = normalized
+            context.response.redirect uri
+                                    # ^^^ error: %{msg}
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          env.redirect(env.request.path + "/")
+                     # ^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          env.redirect(env.request.headers["X-Forwarded-Host"])
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "lowers a request path with a check" do
+        expect_issue low, <<-CRYSTAL, msg: low_msg
+          def show(env)
+            path = env.request.path
+            return unless path.starts_with?("/")
+            env.redirect(path)
+                       # ^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "lowers a request path again after a double slash check" do
+        expect_no_issues medium, <<-CRYSTAL
+          def show(env)
+            path = env.request.path
+            return if path.starts_with?("//")
+            env.redirect(path)
+          end
+          CRYSTAL
+
+        expect_issue low, <<-CRYSTAL, msg: low_msg
+          def show(env)
+            path = env.request.path
+            return if path.starts_with?("//")
+            env.redirect(path)
+                       # ^^^^ error: %{msg}
+          end
           CRYSTAL
       end
 
@@ -192,13 +340,57 @@ module Ameba::Rule::Security
         expect_no_issues subject, <<-CRYSTAL
           redirect to: Show.with(params["id"])
           redirect to: Users::Show.path(params["id"])
-          redirect to: repository.show_path(params["id"])
+          redirect to: show_path(user.id)
+          redirect to: user_url(id: user.id)
           CRYSTAL
       end
 
-      it "allows a value that an application class builds" do
+      it "reports a route-like helper that gets request data at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          redirect to: show_path(params["id"])
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg
+          redirect to: repository.show_path(params["id"])
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          redirect to: show_path(params["id"])
+                     # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports an unknown helper around request data at medium confidence" do
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg
+          redirect_to clean(params["next"])
+                    # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a value placed into a template at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          env.redirect(TEMPLATE.gsub("{target}", params["target"]))
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg
+          env.redirect(TEMPLATE.gsub("{target}", params["target"]))
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "still follows request data that is the receiver of a replacement" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          env.redirect(params["next"].gsub(" ", "+"))
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a value that an application class builds at medium confidence" do
         expect_no_issues subject, <<-CRYSTAL
           env.redirect(Archive.link_for(params["id"]))
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg
+          env.redirect(Archive.link_for(params["id"]))
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -209,8 +401,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows a value that an application class builds inside begin" do
-        expect_no_issues subject, <<-CRYSTAL
+      it "reports a value that an application class builds inside begin at medium confidence" do
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg
           def show(env)
             link = begin
               Archive.link_for(params["id"])
@@ -218,6 +410,7 @@ module Ameba::Rule::Security
               raise "missing"
             end
             env.redirect(link)
+                       # ^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -228,6 +421,52 @@ module Ameba::Rule::Security
             url = DB.scalar("SELECT url FROM links WHERE slug = ?", env.params.url["slug"])
             env.response.headers.add("Location", url)
           end
+          CRYSTAL
+      end
+    end
+
+    describe "redirect receivers" do
+      it "flags a response, a context and a typed response" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          response.redirect(params["next"])
+                          # ^^^^^^^^^^^^^^ error: %{msg}
+          context.response.redirect(params["next"])
+                                  # ^^^^^^^^^^^^^^ error: %{msg}
+          self.redirect_to(params["next"])
+                         # ^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a context found by its position in a route" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          get "/go" do |ctx|
+            ctx.redirect(params["next"])
+                       # ^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a response found by its declared type" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def go(res : HTTP::Server::Response)
+            res.redirect(params["next"])
+                       # ^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a redirect response of Athena" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          AHTTP::RedirectResponse.new(params["next"])
+                                    # ^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a redirect on another object" do
+        expect_no_issues subject, <<-CRYSTAL
+          Stats.redirect(params["code"])
+          counter.redirect(params["code"])
+          Other::RedirectResponse.new(params["code"])
           CRYSTAL
       end
     end
@@ -251,6 +490,29 @@ module Ameba::Rule::Security
         expect_issue subject, <<-CRYSTAL, msg: high
           response.headers.add("LOCATION", params["return_to"])
                                          # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags merge! with a literal" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          response.headers.merge!({"Location" => params["return_to"]})
+                                               # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a write through a local that holds the headers" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def show(env)
+            headers = env.response.headers
+            headers["Location"] = env.params.query["next"]
+                                # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "ignores the headers of another object" do
+        expect_no_issues subject, <<-CRYSTAL
+          client.headers["Location"] = params["return_to"]
           CRYSTAL
       end
 
@@ -290,13 +552,6 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports the referrer spelling" do
-        expect_issue medium, <<-CRYSTAL, msg: medium_msg
-          redirect_to request.headers["Referrer"]
-                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-          CRYSTAL
-      end
-
       it "reports a referer given to a header" do
         expect_issue medium, <<-CRYSTAL, msg: medium_msg
           response.headers["Location"] = request.headers["Referer"]
@@ -304,17 +559,31 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "treats another request header as request data" do
-        expect_issue subject, <<-CRYSTAL, msg: high
+      it "reports any other request header at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          env.redirect(env.request.headers["X-Next"])
+          env.redirect(env.request.headers.get("X-Next").first)
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
           env.redirect(env.request.headers["X-Next"])
                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          env.redirect(env.request.headers.get("X-Next").first)
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "keeps a cookie value at high confidence" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          env.redirect(env.request.cookies["next"].value)
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
     end
 
     describe "checked values" do
-      it "reports at low confidence after a starts_with? check" do
-        expect_no_issues medium, <<-CRYSTAL
+      it "lowers the level by one step after a starts_with? check" do
+        expect_no_issues subject, <<-CRYSTAL
           def show(env)
             target = env.params.query["next"]
             return unless target.starts_with?("/")
@@ -322,7 +591,7 @@ module Ameba::Rule::Security
           end
           CRYSTAL
 
-        expect_issue low, <<-CRYSTAL, msg: low_msg
+        expect_issue medium, <<-CRYSTAL, msg: low_msg
           def show(env)
             target = env.params.query["next"]
             return unless target.starts_with?("/")
@@ -332,8 +601,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports at low confidence after a host check" do
-        expect_issue low, <<-CRYSTAL, msg: low_msg
+      it "lowers the level by one step after a host check" do
+        expect_issue medium, <<-CRYSTAL, msg: low_msg
           def show(env)
             target = env.params.query["next"]
             return unless URI.parse(target).host == "example.com"
@@ -343,8 +612,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports at low confidence after an allow-list check" do
-        expect_issue low, <<-CRYSTAL, msg: low_msg
+      it "lowers the level by one step after an allow-list check" do
+        expect_issue medium, <<-CRYSTAL, msg: low_msg
           def show(env)
             host = URI.parse(env.params.query["next"]).host
             return unless ALLOWED.includes?(host)
@@ -354,8 +623,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports at low confidence after an equality check" do
-        expect_issue low, <<-CRYSTAL, msg: low_msg
+      it "lowers the level by one step after an equality check" do
+        expect_issue medium, <<-CRYSTAL, msg: low_msg
           def show(env)
             target = env.params.query["next"]
             return unless target == "/home"
@@ -365,8 +634,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports at low confidence after in? and match checks" do
-        expect_issue low, <<-'CRYSTAL', msg: low_msg
+      it "lowers the level by one step after in? and match checks" do
+        expect_issue medium, <<-'CRYSTAL', msg: low_msg
           def show(env)
             target = env.params.query["next"]
             return unless target.in?(PAGES) || target =~ /\A\/\w+\z/
@@ -376,13 +645,44 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports a checked referer at low confidence" do
+      it "lowers a checked referer to low" do
         expect_issue low, <<-CRYSTAL, msg: low_msg
           def back(env)
             referer = env.request.headers["Referer"]
             return unless referer.starts_with?("/")
             env.redirect(referer)
                        # ^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "counts a check on the value that the target is derived from" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(env)
+            target = env.params.body["next"]
+            return unless ALLOWED.includes?(target)
+            target = URI.parse(target)
+            env.redirect(target.to_s)
+          end
+          CRYSTAL
+      end
+
+      it "ignores a check that comes after the redirect" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def show(env)
+            target = env.params.query["next"]
+            env.redirect(target)
+                       # ^^^^^^ error: %{msg}
+            target.starts_with?("/")
+          end
+          CRYSTAL
+      end
+
+      it "counts a check written as a trailing condition" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(env)
+            target = env.params.query["next"]
+            env.redirect(target) if target.starts_with?("/")
           end
           CRYSTAL
       end
@@ -459,6 +759,34 @@ module Ameba::Rule::Security
         expect_no_issues subject, <<-CRYSTAL
           macro redirect_back
             env.redirect(env.params.query["next"])
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def go
+            redirect_to params["return_to"]
+                      # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-CRYSTAL
+          def go(params)
+            redirect_to params["return_to"]
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium, <<-CRYSTAL, msg: indirect_msg
+          def go(params)
+            redirect_to params["return_to"]
+                      # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end

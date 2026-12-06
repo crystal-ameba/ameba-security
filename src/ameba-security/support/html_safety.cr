@@ -1,0 +1,267 @@
+require "./request_data"
+
+module Ameba::Security::Support::SanitizePolicy
+  NAMESPACE      = "Sanitize"
+  PROCESS_METHOD = "process"
+  MAX_HOPS       = 8
+
+  def self.output?(node : Crystal::ASTNode, frame : Flow::Frame, instance_names : Set(String) = Set(String).new) : Bool
+    node.is_a?(Crystal::Call) && node.name == PROCESS_METHOD && policy?(node.obj, frame, instance_names, 0)
+  end
+
+  def self.policy?(node : Crystal::ASTNode?, frame : Flow::Frame, instance_names : Set(String) = Set(String).new, depth : Int32 = 0) : Bool
+    return false if node.nil? || depth > MAX_HOPS
+
+    case node
+    when Crystal::Path        then namespace?(node, frame) || constant_policy?(node, frame, instance_names, depth)
+    when Crystal::Call        then policy?(node.obj, frame, instance_names, depth + 1)
+    when Crystal::Var         then variable_policy?(node, frame, instance_names, depth)
+    when Crystal::InstanceVar then variable_policy?(node, frame, instance_names, depth) || node.name.in?(instance_names)
+    else                           false
+    end
+  end
+
+  private def self.namespace?(path : Crystal::Path, frame : Flow::Frame) : Bool
+    frame.constants.canonical(path).try(&.first?) == NAMESPACE
+  end
+
+  private def self.constant_policy?(path : Crystal::Path, frame : Flow::Frame, instance_names : Set(String), depth : Int32) : Bool
+    value = frame.constants.resolve(path)
+    !value.same?(path) && policy?(value, frame, instance_names, depth + 1)
+  end
+
+  private def self.variable_policy?(node : Crystal::Var | Crystal::InstanceVar, frame : Flow::Frame, instance_names : Set(String), depth : Int32) : Bool
+    assignments = frame.lookup(node.name).try(&.assignments)
+    return false if assignments.nil? || assignments.empty?
+
+    assignments.all? { |assignment| policy?(assignment.value, assignment.frame, instance_names, depth + 1) }
+  end
+
+  class PolicyAwareSet < Flow::CallPatternSet
+    def initialize(@inner : Flow::CallPatternSet)
+      super()
+    end
+
+    def matches?(node : Crystal::ASTNode) : Bool
+      @inner.matches?(node)
+    end
+
+    def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      @inner.matches?(node, frame) || SanitizePolicy.output?(node, frame)
+    end
+  end
+end
+
+module Ameba::Security::Support::HtmlSafety
+  include RequestData
+
+  macro html_safety_properties(&block)
+    properties do
+      {{ block.body }}
+      escape_helpers ["HTML.escape", "h", "escape_html"] of String, as: Array(String)
+      safe_helpers ["render", "rendered", "ecr", "content_for", "yield_content", "embed", "partial", "translate", "t"] of String, as: Array(String)
+      route_helper_suffixes ["_path", "_url"] of String, as: Array(String)
+      safe_names ["id", "index", "idx", "_id", "token", "_token"] of String, as: Array(String)
+      extra_sources [] of String, as: Array(String)
+    end
+  end
+
+  URL_ENCODERS          = %w[URI.encode_path URI.encode_path_segment URI.encode_www_form HTTP::Params.encode]
+  PASS_THROUGH          = %w[to_s not_nil! strip downcase upcase underscore gsub sub to_json to_pretty_json]
+  STDLIB_RAW_MEMBERS    = %w[path query resource uri method]
+  FRAMEWORK_RAW_MEMBERS = %w[full_path]
+  RAW_REQUEST_MEMBERS   = STDLIB_RAW_MEMBERS + FRAMEWORK_RAW_MEMBERS
+  VALUE_GETTERS         = %w[
+    []? dig? get? first? last? min? max? min_by? max_by? minmax? minmax_by? minmax_of? min_of? max_of? reduce?
+    first_key? first_value? last_key? last_value? key_for? byte_at? byte_slice? lchop? rchop? hexbytes? pop? shift?
+    as_s? as_a? as_h?
+  ]
+  PARAMETER_SETS    = %w[query_params form_params]
+  PARAMETERS_MEMBER = "params"
+  QUERY_MEMBER      = "query"
+  PREDICATE_SUFFIX  = "?"
+  INDEX_METHOD      = "[]"
+  SUFFIX_MARK       = '_'
+
+  record RequestFinding, confidence : Confidence, direct : Bool, escaped : Bool
+
+  abstract def escape_helpers : Array(String)
+  abstract def safe_helpers : Array(String)
+  abstract def route_helper_suffixes : Array(String)
+  abstract def safe_names : Array(String)
+
+  @[YAML::Field(ignore: true)]
+  @safe_patterns : Flow::CallPatternSet?
+
+  @[YAML::Field(ignore: true)]
+  @escape_patterns : Flow::CallPatternSet?
+
+  @[YAML::Field(ignore: true)]
+  @html_tracer : Flow::Tracer?
+
+  @[YAML::Field(ignore: true)]
+  @script_tracer : Flow::Tracer?
+
+  protected def request_finding(expression : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : RequestFinding?
+    reach = (script ? script_tracer : html_tracer).reach(expression, frame)
+    return unless reach
+    return if reach.route.through_call? && html_safe?(expression, frame, script)
+
+    level = reach.direct ? Confidence::High : Confidence::Medium
+    level = level.lower || Confidence::Low if raw_request_member?(reach.origin, frame) || whole_parameters?(expression, reach.origin, frame)
+    escaped = script && html_tracer.reach(expression, frame).nil?
+    level = level.lower || Confidence::Low if escaped
+    RequestFinding.new(level, reach.direct, escaped)
+  end
+
+  protected def html_safe?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : Bool
+    html_safe?(node, frame, script, Set(Flow::Binding).new)
+  end
+
+  protected def escaped_for_script?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    html_safe?(node, frame, false) && !html_safe?(node, frame, true)
+  end
+
+  protected def final_name(node : Crystal::ASTNode) : String?
+    case node
+    when Crystal::Var         then node.name
+    when Crystal::InstanceVar then node.name.lchop('@')
+    when Crystal::Call        then call_name(node)
+    end
+  end
+
+  private def raw_request_member?(origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    node = origin
+    while node.is_a?(Crystal::Call) && (receiver = node.obj)
+      return node.name.in?(RAW_REQUEST_MEMBERS) if Flow::Roots.request?(receiver, frame)
+
+      node = receiver
+    end
+    false
+  end
+
+  private def whole_parameters?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    node = strip_pass_through(origin)
+    return false unless node.is_a?(Crystal::Call) && node.args.empty? && strip_pass_through(expression).same?(node)
+
+    receiver = node.obj
+    return false unless receiver
+    return node.name.in?(PARAMETER_SETS) if Flow::Roots.request?(receiver, frame)
+
+    node.name == QUERY_MEMBER && receiver.is_a?(Crystal::Call) && receiver.name == PARAMETERS_MEMBER
+  end
+
+  private def strip_pass_through(node : Crystal::ASTNode) : Crystal::ASTNode
+    while node.is_a?(Crystal::Call) && node.name.in?(PASS_THROUGH) && (receiver = node.obj)
+      node = receiver
+    end
+    node
+  end
+
+  private def html_safe?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+    return true if neutral_value?(node, frame, script)
+
+    case node
+    when Crystal::Nop         then true
+    when Crystal::Expressions then node.expressions.last?.try { |last| html_safe?(last, frame, script, visited) } || false
+    when Crystal::If, Crystal::Unless
+      html_safe?(node.then, frame, script, visited) && html_safe?(node.else, frame, script, visited)
+    when Crystal::Or   then safe_fallback?(node, frame, script, visited)
+    when Crystal::Call then safe_call_result?(node, frame, script, visited)
+    when Crystal::Var  then safe_variable?(node, frame, script, visited)
+    else                    false
+    end
+  end
+
+  private def safe_fallback?(node : Crystal::Or, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+    return false if nilable_value?(node.left, frame, script)
+
+    html_safe?(node.left, frame, script, visited) && html_safe?(node.right, frame, script, visited)
+  end
+
+  private def nilable_value?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+    predicate?(node) && !known_value?(node, frame, script)
+  end
+
+  private def neutral_value?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+    known_value?(node, frame, script) || predicate?(node)
+  end
+
+  private def known_value?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+    return true if helper_call?(node, frame, script) || Flow.constant?(node, frame) || Flow::Tracer.neutral?(node)
+
+    safe_name?(node) || constant_lookup?(node, frame)
+  end
+
+  private def helper_call?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+    return false unless node.is_a?(Crystal::Call)
+    return true if safe_patterns.matches?(node, frame) || route_helper?(node)
+
+    !script && (escape_patterns.matches?(node, frame) || SanitizePolicy.output?(node, frame))
+  end
+
+  private def route_helper?(call : Crystal::Call) : Bool
+    call.obj.nil? && route_helper_suffixes.any? { |suffix| call.name.ends_with?(suffix) }
+  end
+
+  private def safe_call_result?(call : Crystal::Call, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+    receiver = call.obj
+    return false unless receiver && pass_through?(call)
+
+    call.args.all? { |argument| Flow.constant?(argument, frame) } && html_safe?(receiver, frame, script, visited)
+  end
+
+  private def safe_variable?(var : Crystal::Var, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+    binding = frame.lookup(var.name)
+    return false unless binding && binding.kind.local? && visited.add?(binding)
+    return false if binding.assignments.empty?
+
+    binding.assignments.all? { |assignment| html_safe?(assignment.value, assignment.frame, script, visited) }
+  end
+
+  private def safe_name?(node : Crystal::ASTNode) : Bool
+    name = final_name(node)
+    !name.nil? && safe_names.any? { |entry| entry.starts_with?(SUFFIX_MARK) ? name.ends_with?(entry) : name == entry }
+  end
+
+  private def predicate?(node : Crystal::ASTNode) : Bool
+    node.is_a?(Crystal::Call) && node.name.ends_with?(PREDICATE_SUFFIX) && !node.name.in?(VALUE_GETTERS)
+  end
+
+  private def constant_lookup?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    node.is_a?(Crystal::Call) && node.obj.is_a?(Crystal::Path) && node.args.all? { |argument| Flow.constant?(argument, frame) }
+  end
+
+  private def pass_through?(call : Crystal::Call) : Bool
+    call.name.in?(PASS_THROUGH) && !call.obj.nil?
+  end
+
+  private def call_name(call : Crystal::Call) : String?
+    key = call.args.first?
+    return key.value if call.name == INDEX_METHOD && key.is_a?(Crystal::StringLiteral)
+
+    receiver = call.obj
+    return final_name(receiver) if receiver && pass_through?(call)
+
+    call.name
+  end
+
+  private def html_tracer : Flow::Tracer
+    @html_tracer ||= Flow::Tracer.new(
+      [request_source] of Flow::TaintSource,
+      SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + safe_helpers, URL_ENCODERS))
+    )
+  end
+
+  private def script_tracer : Flow::Tracer
+    @script_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, safe_patterns)
+  end
+
+  private def safe_patterns : Flow::CallPatternSet
+    @safe_patterns ||= Flow::CallPatternSet.from_config(safe_helpers, URL_ENCODERS)
+  end
+
+  private def escape_patterns : Flow::CallPatternSet
+    @escape_patterns ||= Flow::CallPatternSet.from_config(escape_helpers)
+  end
+end

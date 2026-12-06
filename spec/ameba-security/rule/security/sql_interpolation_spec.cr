@@ -1,29 +1,32 @@
 require "../../../spec_helper"
 
 module Ameba::Rule::Security
-  describe SqlQuotedInterpolation do
-    piece_msg = SqlQuotedInterpolation::PIECE_MSG
-    list_msg = SqlQuotedInterpolation::LIST_MSG
-    list_may_msg = SqlQuotedInterpolation::LIST_MAY_MSG
-    subject = SqlQuotedInterpolation.new
-    medium = SqlQuotedInterpolation.from_yaml("MinConfidence: Medium")
-    sourced = SqlQuotedInterpolation.from_yaml("ExtraSources: [current_input]")
-    sanitized = SqlQuotedInterpolation.from_yaml("Sanitizers: [Shield.wrap]")
-    ignoring = SqlQuotedInterpolation.from_yaml("{IgnoredNames: [label], MinConfidence: Medium}")
+  describe SqlInterpolation do
+    piece_msg = SqlInterpolation::PIECE_MSG
+    request_msg = SqlInterpolation::REQUEST_MSG
+    request_may_msg = SqlInterpolation::REQUEST_MAY_MSG
+    list_msg = SqlInterpolation::LIST_MSG
+    list_may_msg = SqlInterpolation::LIST_MAY_MSG
+    subject = SqlInterpolation.new
+    medium = SqlInterpolation.from_yaml("MinConfidence: Medium")
+    sourced = SqlInterpolation.from_yaml("ExtraSources: [current_input]")
+    sanitized = SqlInterpolation.from_yaml("Sanitizers: [Shield.wrap]")
+    low = SqlInterpolation.from_yaml("MinConfidence: Low")
+    ignoring = SqlInterpolation.from_yaml("{IgnoredNames: [label], MinConfidence: Medium}")
 
     describe "quoted pieces" do
       it "flags a value traced to request data" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
           db.query("select id from users where name = '#{params["name"]}'")
-                                                       # ^^^^^^^^^^^^^^ error: %{piece_msg}
+                                                       # ^^^^^^^^^^^^^^ error: %{request_msg}
           CRYSTAL
       end
 
       it "flags a local that holds request data" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
           name = params["name"]
           db.query("select id from users where name = '#{name}'")
-                                                       # ^^^^ error: %{piece_msg}
+                                                       # ^^^^ error: %{request_msg}
           CRYSTAL
       end
 
@@ -227,10 +230,28 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows other restricted parameters" do
+      it "allows scalar parameters" do
         expect_no_issues medium, <<-'CRYSTAL'
-          def find(flag : Bool, uuid : UUID, at : Time, kind : Kind)
-            db.query("select id from users where a = '#{flag}' and b = '#{uuid}' and c = '#{at}' and d = '#{kind}'")
+          def find(flag : Bool, uuid : UUID, at : Time)
+            db.query("select id from users where a = '#{flag}' and b = '#{uuid}' and c = '#{at}'")
+          end
+          CRYSTAL
+      end
+
+      it "flags a parameter typed with a class at medium confidence" do
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
+          def find(kind : Kind)
+            db.query("select id from users where d = '#{kind}'")
+                                                      # ^^^^ error: %{piece_msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags request data held in a parameter typed as the context" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          def find(context : HTTP::Server::Context)
+            db.query("select id from users where d = '#{context.request.query_params["d"]}'")
+                                                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{request_msg}
           end
           CRYSTAL
       end
@@ -258,11 +279,25 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows values with quotes replaced by hand" do
+      it "lowers a value with quotes replaced by hand by one step" do
         expect_no_issues medium, <<-'CRYSTAL'
           db.query("select id from t where a = '#{a.gsub("'", "''")}'")
           db.query("select id from t where a = '#{b.gsub('\'', "''")}'")
           db.query("select id from t where a = '#{c.gsub({'\'' => "\\'"})}'")
+          CRYSTAL
+        expect_issue low, <<-'CRYSTAL', piece_msg: piece_msg
+          db.query("select id from t where a = '#{a.gsub("'", "''")}'")
+                                                # ^^^^^^^^^^^^^^^^^ error: %{piece_msg}
+          CRYSTAL
+      end
+
+      it "lowers request data with quotes replaced by hand to medium" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          db.query("select id from t where a = '#{params["a"].gsub("'", "''")}'")
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', request_msg: request_msg
+          db.query("select id from t where a = '#{params["a"].gsub("'", "''")}'")
+                                                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{request_msg}
           CRYSTAL
       end
 
@@ -270,6 +305,14 @@ module Ameba::Rule::Security
         expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           db.query("select id from t where a = '#{a.gsub("x", "y")}'")
                                                 # ^^^^^^^^^^^^^^^^ error: %{piece_msg}
+          CRYSTAL
+      end
+
+      it "does not let a name hide request data" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          table = params["table"]
+          db.query("select id from t where a = '#{table}'")
+                                                # ^^^^^ error: %{request_msg}
           CRYSTAL
       end
 
@@ -299,13 +342,17 @@ module Ameba::Rule::Security
     end
 
     describe "Sanitizers" do
-      it "allows the default escape helpers" do
+      it "allows the escape helpers of the database library" do
         expect_no_issues medium, <<-'CRYSTAL'
-          db.query("select id from t where a = '#{quote(a)}' and b = '#{escape(b)}'")
-          db.query("select id from t where a = '#{Esc.escape_literal(a)}' and b = '#{escape_string(b)}'")
-          db.query("select id from t where a = '#{escape_identifier(a)}' and b = '#{quote_literal(b)}'")
-          db.query("select id from t where a = '#{quote_ident(a)}' and b = '#{PG::EscapeHelper.escape_literal(b)}'")
-          db.query("select id from t where a = '#{a.escape}'")
+          db.query("select id from t where a = '#{Esc.escape_literal(a)}' and b = '#{escape_identifier(b)}'")
+          db.query("select id from t where a = '#{PG::EscapeHelper.escape_literal(b)}'")
+          CRYSTAL
+      end
+
+      it "does not accept names that no library defines" do
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
+          db.query("select id from t where a = '#{quote(a)}'")
+                                                # ^^^^^^^^ error: %{piece_msg}
           CRYSTAL
       end
 
@@ -319,6 +366,47 @@ module Ameba::Rule::Security
         expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           db.query("select id from t where a = '#{Shield.wrap(a)}'")
                                                 # ^^^^^^^^^^^^^^ error: %{piece_msg}
+          CRYSTAL
+      end
+    end
+
+    describe "values without quotes" do
+      it "flags request data in a comparison" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.query("select id from users where id = #{params["id"]}")
+                                                    # ^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "flags request data in an order clause" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          sort = params["sort"]
+          db.query("select id from users order by #{sort}")
+                                                  # ^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "reports request data that went through a project method at medium confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          db.query("select id from users where id = #{clean(params["id"])}")
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', request_may_msg: request_may_msg
+          db.query("select id from users where id = #{clean(params["id"])}")
+                                                    # ^^^^^^^^^^^^^^^^^^^ error: %{request_may_msg}
+          CRYSTAL
+      end
+
+      it "does not flag a number conversion" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          db.query("select id from users where id = #{params["id"].to_i}")
+          CRYSTAL
+      end
+
+      it "does not flag a value of unknown origin without quotes" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          def find(order : String)
+            db.query("select id from users order by #{order}")
+          end
           CRYSTAL
       end
     end
@@ -548,7 +636,7 @@ module Ameba::Rule::Security
 
       it "allows lists of escaped elements" do
         expect_no_issues medium, <<-'CRYSTAL'
-          ids = list.join(",") { |i| "'#{escape(i)}'" }
+          ids = list.join(",") { |i| "'#{escape_literal(i)}'" }
           db.query("select id from t where id in (#{ids})")
           CRYSTAL
       end
@@ -613,15 +701,43 @@ module Ameba::Rule::Security
 
     describe "request sources" do
       it "flags a value from ExtraSources" do
-        expect_issue sourced, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue sourced, <<-'CRYSTAL', request_msg: request_msg
           db.query("select id from users where name = '#{ctx.current_input}'")
-                                                       # ^^^^^^^^^^^^^^^^^ error: %{piece_msg}
+                                                       # ^^^^^^^^^^^^^^^^^ error: %{request_msg}
           CRYSTAL
       end
 
       it "does not report the value at high confidence without ExtraSources" do
         expect_no_issues subject, <<-'CRYSTAL'
           db.query("select id from users where name = '#{ctx.current_input}'")
+          CRYSTAL
+      end
+    end
+
+    describe "request data under a parameters name" do
+      it "reports the accessor of the framework without receiver" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          def find
+            db.query("select id from items where name = '#{params["name"]}'")
+                                                         # ^^^^^^^^^^^^^^ error: %{request_msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not report an argument called params at the default level" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def find(params)
+            db.query("select id from items where name = '#{params["name"]}'")
+          end
+          CRYSTAL
+      end
+
+      it "reports an argument called params one level lower" do
+        expect_issue medium, <<-'CRYSTAL', request_msg: request_may_msg
+          def find(params)
+            db.query("select id from items where name = '#{params["name"]}'")
+                                                         # ^^^^^^^^^^^^^^ error: %{request_msg}
+          end
           CRYSTAL
       end
     end

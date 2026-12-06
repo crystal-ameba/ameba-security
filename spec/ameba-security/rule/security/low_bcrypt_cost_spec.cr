@@ -51,6 +51,21 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a cost just below the minimum" do
+        expect_issue subject, <<-CRYSTAL, msg: "Bcrypt cost 9 is too low for password hashing; use 10 or more"
+          hash = Crypto::Bcrypt::Password.create(password, cost: 9)
+                                                               # ^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a cost through an alias of the password class" do
+        expect_issue subject, <<-CRYSTAL, msg: "Bcrypt cost 4 is too low for password hashing; use 10 or more"
+          alias Hasher = Crypto::Bcrypt::Password
+          hash = Hasher.create(password, cost: 4)
+                                             # ^ error: %{msg}
+          CRYSTAL
+      end
+
       it "does not flag the default cost" do
         expect_no_issues subject, <<-CRYSTAL
           a = Crypto::Bcrypt::Password.create(password, cost: Crypto::Bcrypt::DEFAULT_COST)
@@ -70,6 +85,8 @@ module Ameba::Rule::Security
       it "does not flag other receivers" do
         expect_no_issues subject, <<-CRYSTAL
           a = Other::Bcrypt::Password.create(password, cost: 4)
+          alias Hasher = Other::Password
+          c = Hasher.create(password, cost: 4)
           b = Crypto::Bcrypt::Password.new(hash)
           CRYSTAL
       end

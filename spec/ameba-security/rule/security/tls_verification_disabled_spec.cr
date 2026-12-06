@@ -4,29 +4,31 @@ module Ameba::Rule::Security
   describe TlsVerificationDisabled do
     high = TlsVerificationDisabled::MSG_UNCONDITIONAL
     soft = TlsVerificationDisabled::MSG_CONDITIONAL
+    passed_on = TlsVerificationDisabled::MSG_PASSED_ON
     subject = TlsVerificationDisabled.new
     medium = TlsVerificationDisabled.from_yaml("MinConfidence: Medium")
     low = TlsVerificationDisabled.from_yaml("MinConfidence: Low")
+    lenient = TlsVerificationDisabled.from_yaml("OptInNamePattern: lenient")
 
     describe "unconditional shapes" do
       it "flags an assignment of VerifyMode::NONE" do
         expect_issue subject, <<-CRYSTAL, msg: high
-            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "flags an assignment on a nested receiver" do
         expect_issue subject, <<-CRYSTAL, msg: high
-            client.tls.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          client.tls.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
-      it "flags a named argument" do
+      it "flags a global path" do
         expect_issue subject, <<-CRYSTAL, msg: high
-          x = Connection.new(host, verify_mode: OpenSSL::SSL::VerifyMode::NONE)
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          context.verify_mode = ::OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -34,6 +36,28 @@ module Ameba::Rule::Security
         expect_issue subject, <<-CRYSTAL, msg: high
           x = HTTP::Client.new(host, tls: OpenSSL::SSL::Context::Client.insecure)
                                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a client context built from a hash with no verification" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          x = OpenSSL::SSL::Context::Client.from_hash({"key" => "a.key", "cert" => "a.crt", "verify_mode" => "none"})
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a client context built from a named tuple with no verification" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          x = OpenSSL::SSL::Context::Client.from_hash({key: "a.key", cert: "a.crt", verify_mode: "none"})
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a client context built from a hash that verifies" do
+        expect_no_issues low, <<-CRYSTAL
+          a = OpenSSL::SSL::Context::Client.from_hash({"key" => "a.key", "cert" => "a.crt", "verify_mode" => "peer"})
+          b = OpenSSL::SSL::Context::Client.from_hash({"key" => "a.key", "cert" => "a.crt"})
+          c = OpenSSL::SSL::Context::Server.from_hash({"key" => "a.key", "cert" => "a.crt", "verify_mode" => "none"})
           CRYSTAL
       end
 
@@ -56,16 +80,8 @@ module Ameba::Rule::Security
       end
     end
 
-    describe "opt-in helpers" do
-      it "reports an unconditional site in an insecure helper at medium" do
-        code = <<-CRYSTAL
-          def insecure_context
-            context = OpenSSL::SSL::Context::Client.new
-            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-            context
-          end
-          CRYSTAL
-        expect_no_issues subject, code
+    describe "methods with an opt-in name" do
+      it "reports the code of such a method one level lower" do
         expect_issue medium, <<-CRYSTAL, msg: soft
           def insecure_context
             context = OpenSSL::SSL::Context::Client.new
@@ -73,6 +89,140 @@ module Ameba::Rule::Security
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             context
           end
+          CRYSTAL
+        expect_no_issues subject, <<-CRYSTAL
+          def skip_verification(client)
+            client.tls.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          end
+          CRYSTAL
+      end
+
+      it "keeps the full level for a method with another name" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def build_context
+            OpenSSL::SSL::Context::Client.insecure
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "uses the configured name pattern" do
+        expect_issue lenient, <<-CRYSTAL, msg: high
+          def insecure_context
+            OpenSSL::SSL::Context::Client.insecure
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+        expect_no_issues lenient, <<-CRYSTAL
+          def lenient_context
+            OpenSSL::SSL::Context::Client.insecure
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "values that travel" do
+      it "follows a local variable" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          mode = OpenSSL::SSL::VerifyMode::NONE
+          context.verify_mode = mode
+          # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "follows a constant of the file" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          LAX = OpenSSL::SSL::VerifyMode::NONE
+          context.verify_mode = LAX
+          # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "follows an alias of the file" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          alias Mode = OpenSSL::SSL::VerifyMode
+          context.verify_mode = Mode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a branch of a ternary at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          context.verify_mode = lax ? OpenSSL::SSL::VerifyMode::NONE : OpenSSL::SSL::VerifyMode::PEER
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: soft
+          context.verify_mode = lax ? OpenSSL::SSL::VerifyMode::NONE : OpenSSL::SSL::VerifyMode::PEER
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "keeps the report when the value is replaced later" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          mode = OpenSSL::SSL::VerifyMode::NONE
+          mode = OpenSSL::SSL::VerifyMode::PEER
+          context.verify_mode = mode
+          # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a variable that holds a verifying mode" do
+        expect_no_issues low, <<-CRYSTAL
+          mode = OpenSSL::SSL::VerifyMode::PEER
+          context.verify_mode = mode
+          CRYSTAL
+      end
+    end
+
+    describe "other uses of the NONE constant" do
+      it "reports an argument of an unknown method at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          x = Connection.new(host, OpenSSL::SSL::VerifyMode::NONE)
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: passed_on
+          x = Connection.new(host, OpenSSL::SSL::VerifyMode::NONE)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a named argument that is not documented at medium confidence" do
+        expect_issue medium, <<-CRYSTAL, msg: passed_on
+          x = Connection.new(host, verify_mode: OpenSSL::SSL::VerifyMode::NONE)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a hash value at medium confidence" do
+        expect_issue medium, <<-CRYSTAL, msg: passed_on
+          x = Connection.new(host, {"verify_mode" => OpenSSL::SSL::VerifyMode::NONE})
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports the use under a condition at low confidence" do
+        expect_no_issues medium, <<-CRYSTAL
+          if insecure
+            x = Connection.new(host, OpenSSL::SSL::VerifyMode::NONE)
+          end
+          CRYSTAL
+        expect_issue low, <<-CRYSTAL, msg: passed_on
+          if insecure
+            x = Connection.new(host, OpenSSL::SSL::VerifyMode::NONE)
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "allows a comparison with the constant" do
+        expect_no_issues low, <<-CRYSTAL
+          a = context.verify_mode == OpenSSL::SSL::VerifyMode::NONE
+          b = context.verify_mode != OpenSSL::SSL::VerifyMode::NONE
+          CRYSTAL
+      end
+
+      it "allows a constant of another type with the same last names" do
+        expect_no_issues low, <<-CRYSTAL
+          a = Connection.new(host, Other::SSL::VerifyMode::NONE)
+          context.verify_mode = Other::SSL::VerifyMode::NONE
           CRYSTAL
       end
     end
@@ -116,8 +266,9 @@ module Ameba::Rule::Security
 
       it "flags a modifier condition at medium" do
         expect_issue medium, <<-CRYSTAL, msg: soft
-            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE if skip_verify
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          x = 1
+          context.verify_mode = OpenSSL::SSL::VerifyMode::NONE if skip_verify
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -130,19 +281,13 @@ module Ameba::Rule::Security
 
       it "flags a conditional insecure context at medium" do
         expect_issue medium, <<-CRYSTAL, msg: soft
-              tls = OpenSSL::SSL::Context::Client.insecure if insecure
-                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          tls = OpenSSL::SSL::Context::Client.insecure if insecure
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
-      it "reports a test environment condition only at low" do
-        code = <<-CRYSTAL
-          if ENV["APP_ENV"] == "test"
-            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-          end
-          CRYSTAL
-        expect_no_issues medium, code
-        expect_issue low, <<-CRYSTAL, msg: soft
+      it "gives the same level to a test environment condition" do
+        expect_issue medium, <<-CRYSTAL, msg: soft
           if ENV["APP_ENV"] == "test"
             context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -150,16 +295,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports a site whose other arm verifies only at low" do
-        code = <<-CRYSTAL
-          if insecure
-            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-          else
-            context.verify_mode = OpenSSL::SSL::VerifyMode::PEER
-          end
-          CRYSTAL
-        expect_no_issues medium, code
-        expect_issue low, <<-CRYSTAL, msg: soft
+      it "gives the same level when the other arm verifies" do
+        expect_issue medium, <<-CRYSTAL, msg: soft
           if insecure
             context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -188,11 +325,25 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows the insecure server context" do
+        expect_no_issues low, <<-CRYSTAL
+          x = OpenSSL::SSL::Context::Server.insecure
+          CRYSTAL
+      end
+
+      it "does not take a server type of another namespace" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          context = Other::Context::Server.new
+          context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "still flags a client context" do
         expect_issue subject, <<-CRYSTAL, msg: high
-            context = OpenSSL::SSL::Context::Client.new
-            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          context = OpenSSL::SSL::Context::Client.new
+          context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
     end
@@ -209,6 +360,12 @@ module Ameba::Rule::Security
         expect_no_issues low, <<-CRYSTAL
           context = OpenSSL::SSL::Context::Client.new
           context.ca_certificates = "ca.pem"
+          CRYSTAL
+      end
+
+      it "allows the insecure call of another type" do
+        expect_no_issues low, <<-CRYSTAL
+          x = Other::Context::Client.insecure
           CRYSTAL
       end
 

@@ -6,6 +6,12 @@ module Ameba::Rule::Security
   # still accepts them in comments, strings, characters, heredocs, symbols,
   # regular expressions, percent literals and identifiers.
   #
+  # The reported set is the embedding, override and isolate characters
+  # (U+202A to U+202E and U+2066 to U+2069). The left-to-right and
+  # right-to-left marks (U+200E, U+200F) and the Arabic letter mark (U+061C)
+  # are not reported. Findings have high confidence, so they show with default
+  # settings.
+  #
   # For example, this is considered invalid, where `<U+202E>` stands for the character itself:
   #
   # ```

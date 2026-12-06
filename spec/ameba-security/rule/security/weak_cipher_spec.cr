@@ -19,8 +19,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags RC4, RC2, Blowfish and CAST names" do
-        %w[rc4 rc2-cbc bf-cbc blowfish cast5-cbc].each do |name|
+      it "flags RC4 and the other ciphers with 64-bit blocks" do
+        %w[rc4 rc2-cbc rc5-cbc idea-cbc bf-cbc blowfish cast5-cbc].each do |name|
           expect_issue subject, <<-CRYSTAL, msg: "`#{name}` is a weak cipher; use `aes-256-gcm`"
             cipher = OpenSSL::Cipher.new("#{name}")
                    # #{"^" * (name.size + 23)} error: %{msg}
@@ -40,6 +40,37 @@ module Ameba::Rule::Security
           ALGORITHM = "bf-ecb"
           cipher = OpenSSL::Cipher.new(ALGORITHM)
                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags the OpenSSL aliases written as one part" do
+        %w[bf des des3 desx cast5].each do |name|
+          expect_issue subject, <<-CRYSTAL, msg: "`#{name}` is a weak cipher; use `aes-256-gcm`"
+            cipher = OpenSSL::Cipher.new("#{name}")
+                   # #{"^" * (name.size + 23)} error: %{msg}
+            CRYSTAL
+        end
+      end
+
+      it "flags a name given as a named argument" do
+        expect_issue subject, <<-CRYSTAL, msg: "`des-cbc` is a weak cipher; use `aes-256-gcm`"
+          cipher = OpenSSL::Cipher.new(name: "des-cbc")
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a weak name in one branch of a ternary" do
+        expect_issue subject, <<-CRYSTAL, msg: "`aes-128-ecb` is a weak cipher; use `aes-256-gcm`"
+          cipher = OpenSSL::Cipher.new(legacy ? "aes-128-ecb" : "aes-256-gcm")
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a constructor reached through an alias" do
+        expect_issue subject, <<-CRYSTAL, msg: "`rc2-cbc` is a weak cipher; use `aes-256-gcm`"
+          alias Ciphers = OpenSSL::Cipher
+          cipher = Ciphers.new("rc2-cbc")
+                 # ^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -64,6 +95,21 @@ module Ameba::Rule::Security
           a = OpenSSL::Cipher.new(name)
           b = OpenSSL::Cipher.new("aes-#{bits}-ecb")
           c = OpenSSL::Cipher.new(Settings::ALGORITHM)
+          CRYSTAL
+      end
+
+      it "compares whole parts of the name" do
+        expect_no_issues subject, <<-CRYSTAL
+          a = OpenSSL::Cipher.new("desert")
+          b = OpenSSL::Cipher.new("castle")
+          c = OpenSSL::Cipher.new("bfx-cbc")
+          d = OpenSSL::Cipher.new("rc40")
+          CRYSTAL
+      end
+
+      it "does not flag a ternary with strong names" do
+        expect_no_issues subject, <<-CRYSTAL
+          cipher = OpenSSL::Cipher.new(legacy ? "aes-128-cbc" : "aes-256-gcm")
           CRYSTAL
       end
 

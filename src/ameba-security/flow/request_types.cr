@@ -7,22 +7,28 @@ module Ameba::Security::Flow
       Float Float32 Float64 Number Bool UUID Time Nil
     ]
 
+    SEQUENCES = %w[Array Set Deque Slice Bytes StaticArray Tuple Enumerable Indexable Iterator]
+
     def self.text?(type : Crystal::ASTNode?) : Bool
       type.nil? || mentions_text?(type)
     end
 
     def self.scalar?(type : Crystal::ASTNode?) : Bool
       case type
-      when Crystal::Path    then type.names.last.in?(SCALARS)
+      when Crystal::Path    then type.names.size == 1 && type.names.first.in?(SCALARS)
       when Crystal::Union   then type.types.all? { |member| scalar?(member) }
       when Crystal::Generic then type.type_vars.all? { |argument| scalar?(argument) }
       else                       false
       end
     end
 
+    def self.sequence?(type : Crystal::ASTNode?) : Bool
+      type.is_a?(Crystal::Path) && type.names.size == 1 && type.names.first.in?(SEQUENCES)
+    end
+
     private def self.mentions_text?(type : Crystal::ASTNode) : Bool
       case type
-      when Crystal::Path    then type.names.last == TEXT
+      when Crystal::Path    then type.names == [TEXT]
       when Crystal::Union   then type.types.any? { |member| mentions_text?(member) }
       when Crystal::Generic then generic_arguments(type).any? { |argument| mentions_text?(argument) }
       else                       false

@@ -1,11 +1,11 @@
-require "./text_fields"
+require "../../support/text_fields"
 
 module Ameba::Rule::Security
   # A rule that disallows printing unescaped values in HTML templates.
   #
-  # ECR never escapes output: `<%= value %>` writes the value as it is. A
-  # value that holds markup or a quote breaks out of the page text or of an
-  # attribute, so the template has to escape it on output.
+  # ECR writes `<%= value %>` as it is (the value is only converted with
+  # `to_s`), so a value that holds markup or a quote breaks out of the page
+  # text or of an attribute. The template has to escape it with `HTML.escape`.
   #
   # For example, this is considered invalid:
   #
@@ -21,10 +21,24 @@ module Ameba::Rule::Security
   # <meta name="description" content="<%= HTML.escape(user.bio) %>">
   # ```
   #
-  # Request data, and common text fields such as `name` or `title` inside an
-  # attribute or a script block, are reported with high confidence. Other
-  # values inside an attribute or a script block, and common text fields in
-  # page text, are medium. Any other value is low.
+  # With default settings the rule reports request data (except the raw path,
+  # query and method, which are medium) and common text fields inside an
+  # attribute or a script block. Other values inside an attribute or a script
+  # block, and text fields in page text, are medium. Any other value is low.
+  # Browsers percent-encode the raw path and query, and a link or a form on
+  # another site cannot set the request method freely, so these three are
+  # reported one level below other request data.
+  #
+  # `to_json` is not an HTML escape: the result keeps `<`, `>` and `'`, so
+  # it has the level of the value it is called on. `HTML.escape` is not
+  # enough inside a script block, where an escaped value is reported one level
+  # lower. Request data that went through a method the rule cannot see into
+  # is reported one level lower, with "may" in the message.
+  #
+  # The helper names in `EscapeHelpers`, `SafeHelpers` and `RouteHelperSuffixes`,
+  # the name endings in `SafeNames` and the `TextFieldNames` are common naming
+  # conventions, not standard library methods: a project can change them. Only
+  # `HTML.escape` and the URL encoders of the standard library are documented.
   #
   # YAML configuration example:
   #
@@ -32,23 +46,27 @@ module Ameba::Rule::Security
   # Security/EcrUnescapedOutput:
   #   Enabled: true
   #   MinConfidence: High
-  #   EscapeHelpers: [HTML.escape, h, escape_html, sanitize]
+  #   EscapeHelpers: [HTML.escape, h, escape_html]
   #   SafeHelpers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
+  #   RouteHelperSuffixes: [_path, _url]
+  #   SafeNames: [id, index, idx, _id, token, _token]
   #   TextFieldNames: [name, title, description, display_name, message, error, flash, comment, bio]
   #   ExtraSources: []
   # ```
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class EcrUnescapedOutput < Base
-    include TextFields
+    include Support::TextFields
 
     text_field_properties do
       since_version "0.1.0"
       description "Disallows printing unescaped values in HTML templates"
     end
 
-    MSG     = "Unescaped template output; wrap the value in `HTML.escape`"
-    MSG_LOW = "Template output may need escaping; wrap the value in `HTML.escape` unless it is markup on purpose"
+    MSG        = "Unescaped template output; wrap the value in `HTML.escape`"
+    MSG_MAY    = "Template output may hold request data; wrap the value in `HTML.escape`"
+    MSG_LOW    = "Template output may need escaping; wrap the value in `HTML.escape` unless it is markup on purpose"
+    MSG_SCRIPT = "HTML escaping does not make a value safe in a script block; pass the data in an escaped attribute instead"
 
     ECR_EXTENSION  = ".ecr"
     HTML_EXTENSION = ".html"
@@ -147,9 +165,9 @@ module Ameba::Rule::Security
     private class Collector
       include Flow::Listener
 
-      record Output, expression : Crystal::ASTNode, confidence : Confidence
+      record Output, expression : Crystal::ASTNode, confidence : Confidence, message : String
 
-      alias Classifier = Crystal::ASTNode, Flow::Frame, Context -> Confidence?
+      alias Classifier = Crystal::ASTNode, Flow::Frame, Context -> {Confidence, String}?
 
       getter outputs = Array(Output).new
       getter? markup = false
@@ -170,8 +188,8 @@ module Ameba::Rule::Security
       end
 
       private def record(expression : Crystal::ASTNode, frame : Flow::Frame) : Nil
-        confidence = @classifier.call(expression, frame, @scanner.context)
-        outputs << Output.new(expression, confidence) if confidence
+        finding = @classifier.call(expression, frame, @scanner.context)
+        outputs << Output.new(expression, finding[0], finding[1]) if finding
       end
 
       private def literal_text(call : Crystal::Call) : String?
@@ -206,7 +224,7 @@ module Ameba::Rule::Security
       return unless html_template?(source.path, collector.markup?)
 
       collector.outputs.each do |output|
-        report(source, output.expression, message_for(output.confidence), output.confidence)
+        report(source, output.expression, output.message, output.confidence)
       end
     end
 
@@ -217,14 +235,26 @@ module Ameba::Rule::Security
       !stem.includes?('.') && markup
     end
 
-    private def message_for(confidence : Confidence) : String
-      confidence.low? ? MSG_LOW : MSG
+    private def confidence_for(expression : Crystal::ASTNode, frame : Flow::Frame, context : Context) : {Confidence, String}?
+      script = context.script?
+      if request = request_finding(expression, frame, script)
+        return {request.confidence, request_message(request)}
+      end
+      return if html_safe?(expression, frame, script)
+
+      confidence = unknown_confidence(expression, context)
+      return {confidence, confidence.low? ? MSG_LOW : MSG} unless script && escaped_for_script?(expression, frame)
+
+      {confidence.lower || Confidence::Low, MSG_SCRIPT}
     end
 
-    private def confidence_for(expression : Crystal::ASTNode, frame : Flow::Frame, context : Context) : Confidence?
-      return Confidence::High if request_data?(expression, frame)
-      return if html_safe?(expression, frame, context.script?)
+    private def request_message(finding : RequestFinding) : String
+      return MSG_SCRIPT if finding.escaped
 
+      finding.direct ? MSG : MSG_MAY
+    end
+
+    private def unknown_confidence(expression : Crystal::ASTNode, context : Context) : Confidence
       stored_text = text_field?(expression)
       return stored_text ? Confidence::Medium : Confidence::Low if context.text?
 

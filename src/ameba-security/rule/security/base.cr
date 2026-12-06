@@ -2,6 +2,7 @@ module Ameba::Rule::Security
   abstract class Base < Ameba::Rule::Base
     alias Flow = Ameba::Security::Flow
     alias Confidence = Ameba::Security::Confidence
+    alias Support = Ameba::Security::Support
 
     macro inherited
       @[YAML::Field(key: "MinConfidence")]
@@ -43,6 +44,18 @@ module Ameba::Rule::Security
 
     protected def helper_index(ast : Crystal::ASTNode) : Flow::HelperIndex
       Flow::HelperIndex.empty
+    end
+
+    protected def traced_confidence(
+      tracer : Flow::Tracer,
+      node : Crystal::ASTNode,
+      frame : Flow::Frame,
+      direct : Confidence = Confidence::High,
+    ) : Confidence?
+      reach = tracer.reach(node, frame)
+      return unless reach
+
+      reach.direct ? direct : direct.lower
     end
 
     protected def report(source : Source, node : Crystal::ASTNode, message : String, confidence : Confidence) : Nil

@@ -106,9 +106,10 @@ module Ameba::Security::Flow
         origin_of("sink(\"a\" + params[\"b\"])").should eq "params[\"b\"]"
         origin_of("sink(\"a %s\" % params[\"b\"])").should eq "params[\"b\"]"
         origin_of("sink([\"a\", params[\"b\"]].join(\" \"))").should eq "params[\"b\"]"
-        origin_of("sink(foo.fetch(\"a\", params[\"b\"]))").should eq "params[\"b\"]"
+        origin_of("sink(\"a\".sub(\"a\", params[\"b\"]))").should eq "params[\"b\"]"
+        origin_of("sink(\"a\".gsub(\"a\", params[\"b\"]))").should eq "params[\"b\"]"
+        origin_of("sink(\"a\".insert(1, params[\"b\"]))").should eq "params[\"b\"]"
         origin_of("sink(sprintf(\"%s\", params[\"b\"]))").should eq "params[\"b\"]"
-        origin_of("sink(format(\"%s\", params[\"b\"]))").should eq "params[\"b\"]"
       end
 
       it "is unknown for calls without receiver" do

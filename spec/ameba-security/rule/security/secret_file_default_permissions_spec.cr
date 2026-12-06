@@ -87,6 +87,95 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags File.new for writing" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          file = File.new(secret_path, "w")
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not flag File.new for reading or for update of an existing file" do
+        expect_no_issues low, <<-CRYSTAL
+          File.new(secret_path)
+          File.new(secret_path, "r+")
+          CRYSTAL
+      end
+
+      it "flags a folder created with the default mode" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          Dir.mkdir(secret_dir)
+          # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          Dir.mkdir_p(File.join(home, "token_store"))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a folder created with an open mode" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          Dir.mkdir(secret_dir, 0o755)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          Dir.mkdir_p(secret_dir, mode: 0o777)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not flag a folder with an owner-only mode" do
+        expect_no_issues low, <<-CRYSTAL
+          Dir.mkdir(secret_dir, 0o700)
+          Dir.mkdir_p(secret_dir, mode: 0o700)
+          CRYSTAL
+      end
+
+      it "does not flag a folder whose name is no secret" do
+        expect_no_issues low, <<-CRYSTAL
+          Dir.mkdir(reports_dir)
+          CRYSTAL
+      end
+
+      it "follows a path built with the Path operator" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          File.write(Path["home"] / "token", data)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "follows a path built with Path#join" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          File.write(Path.new(home).join("credentials.json"), data)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "follows a path kept in a local variable" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          path = Path.new(home) / "api_key.txt"
+          File.write(path, data)
+          # ^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not flag a path built from plain names" do
+        expect_no_issues low, <<-CRYSTAL
+          File.write(Path["home"] / "report.txt", data)
+          CRYSTAL
+      end
+
+      it "finds a name by its words" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          File.write("api_key.txt", data)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          File.write(dbPasswordFile, data)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not flag a name that only contains a secret word" do
+        expect_no_issues low, <<-CRYSTAL
+          File.write("tokenizer_output.txt", data)
+          File.write(passenger_list, data)
+          CRYSTAL
+      end
+
       it "does not flag a path without a secret name" do
         expect_no_issues low, <<-CRYSTAL
           File.write(report_path, data)
@@ -132,6 +221,57 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a permissions object that lets the group in" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          File.write(token_file, token, perm: File::Permissions.new(0o644))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not flag a permissions object for the owner only" do
+        expect_no_issues low, <<-CRYSTAL
+          File.write(token_file, token, perm: File::Permissions.new(0o600))
+          CRYSTAL
+      end
+
+      it "evaluates a combination of the documented flags" do
+        expect_no_issues low, <<-CRYSTAL
+          File.write(token_file, token, perm: File::Permissions::OwnerRead | File::Permissions::OwnerWrite)
+          File.write(token_file, token, perm: File::Permissions::OwnerAll)
+          CRYSTAL
+        expect_issue low, <<-CRYSTAL, msg: msg
+          File.write(token_file, token, perm: File::Permissions::OwnerRead | File::Permissions::GroupRead)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          File.write(token_file, token, perm: File::Permissions::All)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "evaluates a constant of the file" do
+        expect_no_issues low, <<-CRYSTAL
+          PRIVATE = File::Permissions.new(0o600)
+          File.write(token_file, token, perm: PRIVATE)
+          CRYSTAL
+        expect_issue low, <<-CRYSTAL, msg: msg
+          OPEN = 0o644
+          File.write(token_file, token, perm: OPEN)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "evaluates a local variable" do
+        expect_no_issues low, <<-CRYSTAL
+          mode = File::Permissions.new(0o600)
+          File.write(token_file, token, perm: mode)
+          CRYSTAL
+      end
+
+      it "does not flag a type with the same last name" do
+        expect_no_issues low, <<-CRYSTAL
+          Other::File.write(token_file, token)
+          CRYSTAL
+      end
+
       it "does not flag a mode that is not a literal" do
         expect_no_issues low, <<-CRYSTAL
           File.write(token_file, token, perm: mode)
@@ -161,9 +301,28 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "does not flag a cache" do
-        expect_no_issues low, <<-CRYSTAL
+      it "flags a cache of a token" do
+        expect_issue low, <<-CRYSTAL, msg: msg
           File.write(token_cache_path, data)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a key file by its extension" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          File.write("cache/server.key", data)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "uses the configured not secret names" do
+        rule = SecretFileDefaultPermissions.from_yaml("{MinConfidence: Low, NotSecretNames: [handle]}")
+        expect_no_issues rule, <<-CRYSTAL
+          File.write(token_handle, data)
+          CRYSTAL
+        expect_issue rule, <<-CRYSTAL, msg: msg
+          File.write(File.join(token_dir, "list.txt"), data)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
     end

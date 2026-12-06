@@ -17,13 +17,25 @@ module Ameba::Security::Flow
     end
 
     def matches?(node : Crystal::ASTNode) : Bool
+      call_matches?(node, nil)
+    end
+
+    def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+      call_matches?(node, frame.constants)
+    end
+
+    private def call_matches?(node : Crystal::ASTNode, constants : ConstantTable?) : Bool
       return false unless node.is_a?(Crystal::Call) && node.name == name
 
       obj = node.obj
       return true if any_receiver?
       return obj.nil? unless receiver = @receiver
 
-      obj.is_a?(Crystal::Path) && obj.names.last(receiver.size) == receiver
+      obj.is_a?(Crystal::Path) && (obj.names == receiver || canonical?(obj, receiver, constants))
+    end
+
+    private def canonical?(obj : Crystal::Path, receiver : Array(String), constants : ConstantTable?) : Bool
+      !constants.nil? && constants.canonical(obj) == receiver
     end
   end
 
@@ -50,6 +62,10 @@ module Ameba::Security::Flow
 
     def matches?(node : Crystal::ASTNode) : Bool
       any?(&.matches?(node))
+    end
+
+    def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+      any?(&.matches?(node, frame))
     end
   end
 end

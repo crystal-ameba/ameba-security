@@ -1,16 +1,24 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows interpolating values into shell commands.
   #
   # A command string runs through a shell when it is passed to backticks,
-  # `system`, `Process.run` with `shell: true` or `sh -c`. Interpolated
-  # values can then inject extra commands.
+  # `system`, `Process.run` (also `new` and `exec`) with `shell: true`, or
+  # when a shell is started with a script option (`sh -c`, `bash -lc`) by
+  # `Process.run`, `run?`, `new`, `exec`, `capture`, `capture?`,
+  # `capture_result` or `capture_result?`, with the arguments in an array
+  # or listed one by one. Interpolated values can then inject extra commands.
   #
-  # A command with a value that comes from request data has high
-  # confidence. A command with any other interpolated value has medium
+  # With default settings only commands that contain request data are
+  # reported. A command with any other interpolated value has medium
   # confidence, and one that only reads `ENV` has low confidence, so
-  # `MinConfidence: Medium` reports every interpolated command.
+  # `MinConfidence: Medium` reports every interpolated command. Strings built
+  # with `+`, `+=`, `%`, `sprintf` and `join` on an array literal are followed;
+  # `String.build` and an args array held in a variable are not.
+  #
+  # `Shells` lists the program names that count as shells. A project can
+  # change the list.
   #
   # For example, this is considered invalid:
   #
@@ -35,11 +43,12 @@ module Ameba::Rule::Security
   #   ExtraSinks: []
   #   ExtraSources: []
   #   Sanitizers: []
+  #   Shells: [sh, bash, zsh, dash, ksh, ash, fish]
   # ```
   #
   # Reference: [CWE-78](https://cwe.mitre.org/data/definitions/78.html)
   class ShellCommandInterpolation < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
@@ -47,16 +56,21 @@ module Ameba::Rule::Security
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
       sanitizers [] of String, as: Array(String)
+      shells %w[sh bash zsh dash ksh ash fish], as: Array(String)
     end
 
     MSG         = "Shell command contains interpolated values; pass the arguments as an array or wrap values in `Process.quote`"
     REQUEST_MSG = "Shell command contains request data; pass the arguments as an array or wrap values in `Process.quote`"
 
     SHELL_FUNCTIONS = Flow::CallPatternSet.new(%w[` system])
-    PROCESS_CALLS   = Flow::CallPatternSet.new(%w[Process.run Process.new Process.exec])
-    QUOTE_CALLS     = %w[Process.quote Process.quote_posix Process.quote_windows]
-    SHELLS          = %w[sh bash zsh]
-    SHELL_FLAG      = "-c"
+    SHELL_PROCESSES = Flow::CallPatternSet.new(%w[Process.run Process.new Process.exec])
+    PROCESS_CALLS   = Flow::CallPatternSet.new(%w[
+      Process.run Process.run? Process.new Process.exec
+      Process.capture Process.capture? Process.capture_result Process.capture_result?
+    ])
+    QUOTE_CALLS     = %w[Process.quote Process.quote_posix]
+    SCRIPT_OPTION   = /\A-[A-Za-z]*c\z/
+    APPEND_OPERATOR = "+"
     ENV_READERS     = %w[[] []? fetch]
 
     @[YAML::Field(ignore: true)]
@@ -69,7 +83,7 @@ module Ameba::Rule::Security
     @request_tracer : Flow::Tracer?
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      command = command_argument(node) || frame.helpers.dangerous_argument(node)
+      command = command_argument(node, frame) || frame.helpers.dangerous_argument(node)
       return unless command
 
       command_strings(command, frame).each do |string, string_frame|
@@ -82,19 +96,19 @@ module Ameba::Rule::Security
     end
 
     protected def helper_index(ast : Crystal::ASTNode) : Flow::HelperIndex
-      Flow::HelperIndex.new(ast, sanitizer_patterns) { |call| command_argument(call) }
+      Flow::HelperIndex.new(ast, sanitizer_patterns) { |call, frame| command_argument(call, frame) }
     end
 
-    protected def command_argument(call : Crystal::Call) : Crystal::ASTNode?
+    protected def command_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
       case
-      when SHELL_FUNCTIONS.matches?(call)     then argument(call, 0, "command")
-      when PROCESS_CALLS.matches?(call)       then process_command(call)
-      when extra_sink_patterns.matches?(call) then call.args.first?
+      when SHELL_FUNCTIONS.matches?(call, frame)     then argument(call, 0, "command")
+      when PROCESS_CALLS.matches?(call, frame)       then process_command(call, frame)
+      when extra_sink_patterns.matches?(call, frame) then call.args.first?
       end
     end
 
-    private def process_command(call : Crystal::Call) : Crystal::ASTNode?
-      return argument(call, 0, "command") if shell_enabled?(call)
+    private def process_command(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+      return argument(call, 0, "command") if SHELL_PROCESSES.matches?(call, frame) && shell_enabled?(call)
 
       shell_script(call)
     end
@@ -106,14 +120,34 @@ module Ameba::Rule::Security
     end
 
     private def shell_script(call : Crystal::Call) : Crystal::ASTNode?
-      binary = argument(call, 0, "command")
-      return unless binary.is_a?(Crystal::StringLiteral) && File.basename(binary.value).in?(SHELLS)
+      words = command_words(call)
+      shell = words.first?
+      return unless shell.is_a?(Crystal::StringLiteral) && File.basename(shell.value).in?(shells)
 
-      args = argument(call, 1, "args")
-      return unless args.is_a?(Crystal::ArrayLiteral) || args.is_a?(Crystal::TupleLiteral)
+      option = words.index { |word| word.is_a?(Crystal::StringLiteral) && word.value.matches?(SCRIPT_OPTION) }
+      option.try { |index| words[index + 1]? }
+    end
 
-      flag = args.elements.index { |element| element.is_a?(Crystal::StringLiteral) && element.value == SHELL_FLAG }
-      flag.try { |index| args.elements[index + 1]? }
+    private def command_words(call : Crystal::Call) : Array(Crystal::ASTNode)
+      command = argument(call, 0, "command")
+      return Array(Crystal::ASTNode).new unless command
+      return literal_elements(command) if literal_list?(command)
+
+      list = argument(call, 1, "args")
+      return [command] + literal_elements(list) if list && literal_list?(list)
+
+      call.args.size > 1 ? call.args : [command]
+    end
+
+    private def literal_list?(node : Crystal::ASTNode) : Bool
+      node.is_a?(Crystal::ArrayLiteral) || node.is_a?(Crystal::TupleLiteral)
+    end
+
+    private def literal_elements(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
+      case node
+      when Crystal::ArrayLiteral, Crystal::TupleLiteral then node.elements
+      else                                                   Array(Crystal::ASTNode).new
+      end
     end
 
     private def argument(call : Crystal::Call, index : Int32, name : String) : Crystal::ASTNode?
@@ -124,8 +158,35 @@ module Ameba::Rule::Security
       return [{command, frame}] if Flow.composed?(command)
       return Array({Crystal::ASTNode, Flow::Frame}).new unless command.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(command.name).try(&.assignments) || Array(Flow::Assignment).new
-      assignments.select { |assignment| Flow.composed?(assignment.value) }.map { |assignment| {assignment.value, assignment.frame} }
+      binding = frame.lookup(command.name)
+      return Array({Crystal::ASTNode, Flow::Frame}).new unless binding
+
+      appended = AppendedValues.of(binding.frame.node, command.name)
+      assignments = binding.assignments.select { |assignment| Flow.composed?(assignment.value) || appended.includes?(assignment.value.object_id) }
+      assignments.map { |assignment| {assignment.value, assignment.frame} }
+    end
+
+    private class AppendedValues < Crystal::Visitor
+      getter ids = Set(UInt64).new
+
+      def initialize(@name : String)
+      end
+
+      def self.of(scope : Crystal::ASTNode, name : String) : Set(UInt64)
+        collector = new(name)
+        scope.accept(collector)
+        collector.ids
+      end
+
+      def visit(node : Crystal::OpAssign)
+        target = node.target
+        @ids << node.value.object_id if node.op == APPEND_OPERATOR && target.is_a?(Crystal::Var) && target.name == @name
+        true
+      end
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
     end
 
     private def unsafe_pieces(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
@@ -133,24 +194,23 @@ module Ameba::Rule::Security
     end
 
     private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || quoted?(piece)
+      Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || quoted?(piece, frame)
     end
 
-    private def quoted?(piece : Crystal::ASTNode) : Bool
-      sanitizer_patterns.matches?(piece)
+    private def quoted?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      sanitizer_patterns.matches?(piece, frame)
     end
 
     private def confidence_for(unsafe : Array(Crystal::ASTNode), frame : Flow::Frame) : Confidence
       return Confidence::High if unsafe.any? { |piece| request_tracer.origin(piece, frame) }
 
-      unsafe.all? { |piece| env_read?(piece) } ? Confidence::Low : Confidence::Medium
+      unsafe.all? { |piece| env_read?(piece, frame) } ? Confidence::Low : Confidence::Medium
     end
 
-    private def env_read?(piece : Crystal::ASTNode) : Bool
+    private def env_read?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
       return false unless piece.is_a?(Crystal::Call) && piece.name.in?(ENV_READERS)
 
-      obj = piece.obj
-      obj.is_a?(Crystal::Path) && obj.names == ["ENV"]
+      Flow.constant_named?(piece.obj, "ENV", frame)
     end
 
     private def extra_sink_patterns : Flow::CallPatternSet

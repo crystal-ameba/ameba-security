@@ -35,7 +35,7 @@ module Ameba::Security::Flow
     end
 
     def initialize(@ast : Crystal::ASTNode, helpers : HelperIndex? = nil, &@callback : Callback)
-      @frame = Frame.new(@ast, helpers: helpers)
+      @frame = Frame.new(@ast, helpers: helpers, constants: ConstantTable.deferred(@ast))
       @ast.accept(self)
     end
 
@@ -99,13 +99,13 @@ module Ameba::Security::Flow
 
     private def definition?(expression : Crystal::ASTNode) : Bool
       expression = expression.exp if expression.is_a?(Crystal::VisibilityModifier)
-      expression.is_a?(Crystal::Def)
+      expression.is_a?(Crystal::Def) || expression.is_a?(Crystal::ClassDef)
     end
 
     private def enter(node : Crystal::Def) : Bool
       annotations = @preceding_annotations
       @preceding_annotations = Array(Crystal::Annotation).new
-      frame = Frame.new(node, helpers: @frame.helpers, annotations: annotations, request_declarations: @frame.request_declarations)
+      frame = Frame.new(node, helpers: @frame.helpers, annotations: annotations, request_declarations: @frame.request_declarations, constants: @frame.constants)
       within(frame) do
         declare_parameters(node.args, Binding::Kind::Parameter)
         declare_parameters([node.block_arg].compact, Binding::Kind::Parameter)
@@ -115,12 +115,15 @@ module Ameba::Security::Flow
     end
 
     private def enter(node : Crystal::ClassDef) : Bool
-      @frame.with_request_declarations(RequestDeclarations.of(node)) { node.body.accept(self) }
+      annotations = @preceding_annotations
+      @preceding_annotations = Array(Crystal::Annotation).new
+      declarations = RequestDeclarations.of(node, annotations, @frame.constants)
+      @frame.with_request_declarations(declarations) { node.body.accept(self) }
       false
     end
 
     private def enter(node : Crystal::ModuleDef) : Bool
-      @frame.with_request_declarations(RequestDeclarations.empty) { node.body.accept(self) }
+      @frame.with_request_declarations(RequestDeclarations.of_module(node)) { node.body.accept(self) }
       false
     end
 
@@ -155,7 +158,8 @@ module Ameba::Security::Flow
 
     private def enter(node : Crystal::TypeDeclaration) : Bool
       node.value.try(&.accept(self))
-      return false unless var = node.var.as?(Crystal::Var)
+      var = node.var
+      return false unless var.is_a?(Crystal::Var) || var.is_a?(Crystal::InstanceVar)
 
       @frame.declare(var.name)
       node.value.try { |value| @frame.assign(var.name, value) }
@@ -177,11 +181,13 @@ module Ameba::Security::Flow
     end
 
     private def block_parameter_names(block : Crystal::Block) : Array(String)
-      names = block.args.map(&.name)
-      block.unpacks.try &.each_value do |unpack|
-        unpack.accept(UnpackNames.new(names))
+      unpacks = block.unpacks
+      names = Array(String).new
+      block.args.each_with_index do |arg, index|
+        names << arg.name unless unpacks.try(&.has_key?(index))
       end
-      names.reject(&.starts_with?("__arg"))
+      unpacks.try &.each_value(&.accept(UnpackNames.new(names)))
+      names
     end
 
     private def declare_parameters(args : Array(Crystal::Arg), kind : Binding::Kind) : Nil
@@ -191,7 +197,7 @@ module Ameba::Security::Flow
     end
 
     private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
-      @frame.assign(target.name, value) if target.is_a?(Crystal::Var)
+      @frame.assign(target.name, value) if target.is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
     end
 
     private def within(frame : Frame, &) : Nil

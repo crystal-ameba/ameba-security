@@ -1,11 +1,11 @@
 require "../../spec_helper"
 
 private def mapped(marker : String, type : String, body : String = "sink(dto)") : String
-  "@[Route::GET(\"/\")]\ndef show(#{marker} dto : #{type})\n  #{body}\nend"
+  "@[AC::Route::GET(\"/\")]\ndef show(#{marker} dto : #{type})\n  #{body}\nend"
 end
 
 private def with_body(name : String, parameters : String, body : String = "sink(user)") : String
-  "@[Route::POST(\"/\", body: #{name})]\ndef create(#{parameters})\n  #{body}\nend"
+  "@[AC::Route::POST(\"/\", body: #{name})]\ndef create(#{parameters})\n  #{body}\nend"
 end
 
 module Ameba::Security::Flow
@@ -13,29 +13,29 @@ module Ameba::Security::Flow
     describe "mapped parameters" do
       %w[MapRequestBody MapQueryString].each do |name|
         it "matches a class-typed parameter marked with #{name}" do
-          origin_of(mapped("@[Api::#{name}]", "Input")).should eq "dto"
+          origin_of(mapped("@[ATHA::#{name}]", "Input")).should eq "dto"
         end
       end
 
       it "follows the members of the mapped parameter" do
-        origin_of(mapped("@[Api::MapRequestBody]", "Input", "sink(dto.name.strip)")).should eq "dto"
+        origin_of(mapped("@[ATHA::MapRequestBody]", "Input", "sink(dto.name.strip)")).should eq "dto"
       end
 
       it "does not match a mapped parameter of a scalar type" do
         %w[Int32 Int64? Bool UUID Time Float64].each do |type|
-          origin_of(mapped("@[Api::MapRequestBody]", type)).should be_nil
+          origin_of(mapped("@[ATHA::MapRequestBody]", type)).should be_nil
         end
       end
 
       it "does not match a class-typed parameter without a mapping annotation" do
         origin_of(mapped("", "Input")).should be_nil
-        origin_of(mapped("@[Api::MapTime]", "Input")).should be_nil
-        origin_of(mapped("@[Api::MapUploadedFile]", "Input")).should be_nil
-        origin_of(mapped("@[Api::Param::Info(description: \"x\")]", "Input")).should be_nil
+        origin_of(mapped("@[ATHA::MapTime]", "Input")).should be_nil
+        origin_of(mapped("@[ATHA::MapUploadedFile]", "Input")).should be_nil
+        origin_of(mapped("@[ATHA::Param::Info(description: \"x\")]", "Input")).should be_nil
       end
 
       it "does not match a mapped parameter of a def without a route annotation" do
-        origin_of("def show(@[Api::MapRequestBody] dto : Input)\n  sink(dto)\nend").should be_nil
+        origin_of("def show(@[ATHA::MapRequestBody] dto : Input)\n  sink(dto)\nend").should be_nil
       end
     end
 
@@ -68,7 +68,7 @@ module Ameba::Security::Flow
       end
 
       it "does not match when the route names no parameter" do
-        origin_of("@[Route::POST(\"/\")]\ndef create(user : User)\n  sink(user)\nend").should be_nil
+        origin_of("@[AC::Route::POST(\"/\")]\ndef create(user : User)\n  sink(user)\nend").should be_nil
         origin_of(with_body("1", "user : User")).should be_nil
         origin_of(with_body("Api.user", "user : User")).should be_nil
         origin_of(with_body(":account", "user : User")).should be_nil
@@ -76,6 +76,10 @@ module Ameba::Security::Flow
 
       it "does not match a def without a route annotation" do
         origin_of("@[Documented(body: :user)]\ndef create(user : User)\n  sink(user)\nend").should be_nil
+      end
+
+      it "does not read a body name from a route annotation of a library that has no such argument" do
+        origin_of("@[ARTA::Post(\"/\", body: :user)]\ndef create(user : User)\n  sink(user)\nend").should be_nil
       end
     end
 

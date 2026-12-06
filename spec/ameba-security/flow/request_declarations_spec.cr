@@ -151,5 +151,33 @@ module Ameba::Security::Flow
         names.should eq [true, false]
       end
     end
+
+    describe "accessor macros" do
+      it "maps the readers declared by the class to their instance variables" do
+        code = "class A\n  getter params : Hash(String, String)\n  property cookies\n  getter! form_params : Hash(String, String)?\n  property? ready = false\n  setter query_params : Hash(String, String)\nend"
+        accessors = Flow::RequestDeclarations.of(Crystal::Parser.parse(code).as(Crystal::ClassDef)).accessors
+        accessors.should eq({"cookies" => "@cookies", "form_params" => "@form_params", "form_params?" => "@form_params", "params" => "@params", "ready?" => "@ready"})
+      end
+
+      it "records nothing for a class without accessor macros" do
+        Flow::RequestDeclarations.of(Crystal::Parser.parse("class A\n  def params\n  end\nend").as(Crystal::ClassDef)).accessors.should be_empty
+      end
+    end
+
+    describe "methods of the type" do
+      it "records the names and return types of the methods" do
+        code = "class A\n  def params\n  end\n\n  private def items : Array(String)\n  end\nend"
+        methods = Flow::RequestDeclarations.of(Crystal::Parser.parse(code).as(Crystal::ClassDef)).methods
+        methods.keys.should eq %w[params items]
+        methods["params"].should be_nil
+        methods["items"].to_s.should eq "Array(String)"
+      end
+
+      it "records the members of a module body" do
+        declarations = Flow::RequestDeclarations.of_module(Crystal::Parser.parse("module A\n  getter params\n\n  def files\n  end\nend").as(Crystal::ModuleDef))
+        declarations.method?("files").should be_true
+        declarations.accessor_variable("params").should eq "@params"
+      end
+    end
   end
 end

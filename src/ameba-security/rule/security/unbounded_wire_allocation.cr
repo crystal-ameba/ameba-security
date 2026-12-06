@@ -5,10 +5,20 @@ module Ameba::Rule::Security
   # A parser that trusts a length field lets a few bytes of input ask for
   # gigabytes of memory. The rule flags `Bytes.new`, `Slice.new`, `String.new`,
   # `Array.new`, `Pointer.malloc` and `read_string` when the size is read from
-  # the input in the same method, or when the buffer is filled right after the
-  # allocation with the same size. A comparison with the size, `in?`, a
-  # `Math.min` or `clamp` call, or a name that starts with `max_` counts as a
-  # bound.
+  # the input in the same method (`IO#read_bytes`, `IO::ByteFormat#decode`,
+  # `Int.from_io`, a number parsed from a line read with `gets` or
+  # `read_line`, or a method from `ReadMethods`), or when the buffer is filled
+  # right after the allocation with the same size. A comparison with the size
+  # that is not against the literal 0 or 1 (or an open range), `in?`, a
+  # `Math.min` or `clamp` call, or a comparison with a name from `BoundNames`
+  # counts as a bound when it comes before the allocation.
+  #
+  # This is an audit rule for libraries that decode data from outside and for
+  # servers: it cannot see who controls the stream, so it reports nothing by
+  # default. A buffer that is filled right after the allocation has medium
+  # confidence, every other shape low confidence. The names in `ReadMethods`
+  # and `BoundNames` are common names of decoder helpers and bounds, not
+  # standard library methods, and a project can change them.
   #
   # For example, this is considered invalid:
   #
@@ -32,7 +42,7 @@ module Ameba::Rule::Security
   # ```
   # Security/UnboundedWireAllocation:
   #   Enabled: true
-  #   MinConfidence: High
+  #   MinConfidence: Low
   #   ReadMethods: [read_u32, read_i32, read_u64, read_i64, read_uint32, read_int32, read_varint, read_length, read_size]
   #   BoundNames: [max_]
   #   ExtraAllocators: []
@@ -48,32 +58,36 @@ module Ameba::Rule::Security
       extra_allocators [] of String, as: Array(String)
     end
 
-    MSG        = "Allocation size comes from the input without an upper bound; check it against a maximum first"
-    MSG_MEDIUM = "Allocation size may come from the input; check it against a maximum first"
+    MSG       = "Allocation size comes from the input without an upper bound; check it against a maximum first"
+    MAYBE_MSG = "Allocation size may come from the input; check it against a maximum first"
 
+    ALLOCATION_TYPES = %w[Bytes Slice String Array Pointer]
     NEW_TYPES        = %w[Bytes Slice String Array]
     POINTER_TYPE     = "Pointer"
     WIDE_INTEGERS    = %w[UInt32 Int32 UInt64 Int64 UInt128 Int128]
     NARROW_INTEGERS  = %w[UInt8 Int8 UInt16 Int16]
-    NARROW_READS     = %w[read_byte read_u8 read_i8 read_u16 read_i16 read_uint8 read_int8 read_uint16 read_int16]
+    BYTE_FORMATS     = %w[IO::ByteFormat::BigEndian IO::ByteFormat::LittleEndian IO::ByteFormat::NetworkEndian IO::ByteFormat::SystemEndian]
+    NARROW_READS     = %w[read_byte]
+    TEXT_READS       = %w[gets read_line]
     FILL_METHODS     = %w[read_fully read]
     COMPARISONS      = %w[> >= < <=]
     MEMBERSHIP       = "in?"
+    TRIVIAL_LIMITS   = %w[0 1]
     SIZE_METHODS     = %w[size bytesize count digest_size]
     CONVERSION_START = "to_"
-    HELPER_PREFIX    = "read_"
-    BYTE_FORMAT      = "ByteFormat"
     NEW_METHOD       = "new"
     MALLOC_METHOD    = "malloc"
     READ_STRING      = "read_string"
     READ_BYTES       = "read_bytes"
     DECODE_METHOD    = "decode"
+    FROM_IO_METHOD   = "from_io"
     STRING_TYPE      = "String"
     ARRAY_TYPE       = "Array"
-    SELF_NAME        = "self"
 
     SANITIZERS      = Flow::CallPatternSet.new(%w[Math.min #min #clamp])
     NEUTRAL_METHODS = Flow::Tracer::NEUTRAL_METHODS.reject(&.starts_with?(CONVERSION_START))
+
+    private record SizeForms, variables : Set(String), texts : Set(String)
 
     @[YAML::Field(ignore: true)]
     @extra_allocator_patterns : Flow::CallPatternSet?
@@ -84,34 +98,27 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     @narrow_tracer : Flow::Tracer?
 
-    protected def examine(source : Source) : Nil
-      helpers = collect(source.ast).defs.select(&.starts_with?(HELPER_PREFIX)).to_set
-      Flow::Visitor.new(source.ast) do |node, frame|
-        check(source, node, frame, helpers) if node.is_a?(Crystal::Call)
-      end
+    @[YAML::Field(ignore: true)]
+    @text_tracer : Flow::Tracer?
+
+    def test(source, node : Crystal::Call, frame : Flow::Frame)
+      return unless size = size_argument(node, frame)
+      return unless confidence = confidence_for(node, size, frame)
+      return if bounded?(node, size, frame)
+
+      report(source, node, confidence.medium? ? MSG : MAYBE_MSG, confidence)
     end
 
-    private def check(source : Source, call : Crystal::Call, frame : Flow::Frame, helpers : Set(String)) : Nil
-      size = size_argument(call)
-      return unless size
-
-      confidence = confidence_for(call, size, frame, helpers)
-      return unless confidence
-      return if bounded?(size, frame)
-
-      report(source, call, confidence.high? ? MSG : MSG_MEDIUM, confidence)
-    end
-
-    private def size_argument(call : Crystal::Call) : Crystal::ASTNode?
-      return unless allocation?(call)
+    private def size_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+      return unless allocation?(call, frame)
 
       call.args.first?
     end
 
-    private def allocation?(call : Crystal::Call) : Bool
-      return true if extra_allocator_patterns.matches?(call)
+    private def allocation?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      return true if extra_allocator_patterns.matches?(call, frame)
 
-      type = type_name(call.obj)
+      type = type_name(call.obj, frame)
       case call.name
       when NEW_METHOD    then type.in?(NEW_TYPES) && size_arguments?(call, type)
       when MALLOC_METHOD then type == POINTER_TYPE && call.args.size == 1
@@ -126,22 +133,22 @@ module Ameba::Rule::Security
       call.args.size == 1 || (type == ARRAY_TYPE && call.args.size == 2)
     end
 
-    private def type_name(node : Crystal::ASTNode?) : String?
-      case node
-      when Crystal::Path    then node.names.last
-      when Crystal::Generic then type_name(node.name)
-      end
+    private def type_name(node : Crystal::ASTNode?, frame : Flow::Frame) : String?
+      target = node.is_a?(Crystal::Generic) ? node.name : node
+      ALLOCATION_TYPES.find { |name| Flow.constant_named?(target, name, frame) }
     end
 
-    private def confidence_for(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame, helpers : Set(String)) : Confidence?
+    private def confidence_for(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
       return if narrow_tracer.origin(size, frame)
 
-      filled = fills_buffer?(call, size, frame)
       wire = wire_tracer.origin(size, frame)
-      return Confidence::High if filled && (wire || untrusted_variable?(size, frame))
-      return Confidence::Medium if wire || tracer(HelperSource.new(helpers)).origin(size, frame)
+      return Confidence::Low if wire.nil? && text_tracer.origin(size, frame)
 
-      Confidence::Medium if parameter?(call, size, frame)
+      filled = fills_buffer?(call, size, frame)
+      return Confidence::Medium if filled && (wire || untrusted_variable?(size, frame))
+      return Confidence::Low if wire
+
+      Confidence::Low if parameter?(call, size, frame)
     end
 
     private def tracer(*sources : Flow::TaintSource) : Flow::Tracer
@@ -149,7 +156,7 @@ module Ameba::Rule::Security
     end
 
     private def parameter?(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return false if type_name(call.obj) == ARRAY_TYPE
+      return false if type_name(call.obj, frame) == ARRAY_TYPE
 
       size.is_a?(Crystal::Var) && frame.lookup(size.name).try(&.kind.parameter?) == true
     end
@@ -176,7 +183,7 @@ module Ameba::Rule::Security
     end
 
     private def derived_from_collection?(value : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return true if Flow.constant?(value, frame) || SANITIZERS.matches?(value) || value.is_a?(Crystal::InstanceVar)
+      return true if Flow.constant?(value, frame) || SANITIZERS.matches?(value, frame) || value.is_a?(Crystal::InstanceVar)
       return false unless value.is_a?(Crystal::Call)
       return true if value.name.in?(SIZE_METHODS)
 
@@ -211,31 +218,61 @@ module Ameba::Rule::Security
       end
     end
 
-    private def bounded?(size : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      sizes = Set(String).new
-      expand_variables(size, frame, sizes)
-      collect(frame.root.node).calls.any? { |call| bound_check?(call, sizes) }
+    private def bounded?(allocation : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      forms = SizeForms.new(Set(String).new, Set{size.to_s})
+      expand_variables(size, frame, forms)
+      collect(frame.unit.node).calls.any? { |call| bound_check?(call, forms, allocation, frame) }
     end
 
-    private def expand_variables(node : Crystal::ASTNode, frame : Flow::Frame, names : Set(String)) : Nil
+    private def expand_variables(node : Crystal::ASTNode, frame : Flow::Frame, forms : SizeForms) : Nil
       collect(node).variables.each do |name|
-        next unless names.add?(name)
+        next unless forms.variables.add?(name)
 
-        frame.lookup(name).try(&.assignments.each { |assignment| expand_variables(assignment.value, assignment.frame, names) })
+        frame.lookup(name).try(&.assignments.each do |assignment|
+          forms.texts << assignment.value.to_s
+          expand_variables(assignment.value, assignment.frame, forms)
+        end)
       end
     end
 
-    private def bound_check?(call : Crystal::Call, sizes : Set(String)) : Bool
+    private def bound_check?(call : Crystal::Call, forms : SizeForms, allocation : Crystal::Call, frame : Flow::Frame) : Bool
       return false unless call.name.in?(COMPARISONS) || call.name == MEMBERSHIP
+      return false unless guards?(call, allocation, frame)
 
       operands = call.args.dup
       call.obj.try { |obj| operands << obj }
-      operands.any? { |operand| bounds?(operand, sizes) }
+      return true if operands.any? { |operand| collect(operand).names.any? { |name| bound_name?(name) } }
+
+      limits = operands.reject { |operand| sized?(operand, forms) }
+      limits.size < operands.size && limits.none? { |limit| trivial_limit?(limit) }
     end
 
-    private def bounds?(operand : Crystal::ASTNode, sizes : Set(String)) : Bool
-      collected = collect(operand)
-      collected.variables.intersects?(sizes) || collected.names.any? { |name| bound_name?(name) }
+    private def guards?(check : Crystal::Call, allocation : Crystal::Call, frame : Flow::Frame) : Bool
+      return true if precedes?(check, allocation)
+
+      frame.ancestors.any? do |ancestor|
+        (ancestor.is_a?(Crystal::If) || ancestor.is_a?(Crystal::Unless)) && collect(ancestor.cond).calls.any?(&.same?(check))
+      end
+    end
+
+    private def precedes?(check : Crystal::Call, allocation : Crystal::Call) : Bool
+      first = check.location
+      second = allocation.location
+      return true unless first && second
+
+      {first.line_number, first.column_number} < {second.line_number, second.column_number}
+    end
+
+    private def sized?(operand : Crystal::ASTNode, forms : SizeForms) : Bool
+      forms.texts.includes?(operand.to_s) || collect(operand).variables.intersects?(forms.variables)
+    end
+
+    private def trivial_limit?(limit : Crystal::ASTNode) : Bool
+      case limit
+      when Crystal::NumberLiteral then limit.value.in?(TRIVIAL_LIMITS)
+      when Crystal::RangeLiteral  then limit.to.is_a?(Crystal::Nop)
+      else                             false
+      end
     end
 
     private def bound_name?(name : String) : Bool
@@ -256,6 +293,10 @@ module Ameba::Rule::Security
       @narrow_tracer ||= tracer(ReadSource.new(NARROW_READS, NARROW_INTEGERS))
     end
 
+    private def text_tracer : Flow::Tracer
+      @text_tracer ||= tracer(TextSource.new)
+    end
+
     private def extra_allocator_patterns : Flow::CallPatternSet
       @extra_allocator_patterns ||= Flow::CallPatternSet.from_config(extra_allocators)
     end
@@ -264,7 +305,6 @@ module Ameba::Rule::Security
       getter variables = Set(String).new
       getter names = Set(String).new
       getter calls = Array(Crystal::Call).new
-      getter defs = Set(String).new
 
       def visit(node : Crystal::Var) : Bool
         variables << node.name
@@ -283,11 +323,6 @@ module Ameba::Rule::Security
         true
       end
 
-      def visit(node : Crystal::Def) : Bool
-        defs << node.name
-        true
-      end
-
       def visit(node : Crystal::ASTNode) : Bool
         true
       end
@@ -300,33 +335,30 @@ module Ameba::Rule::Security
       def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
         return false unless node.is_a?(Crystal::Call)
 
-        node.name.in?(@read_methods) || binary_read?(node)
+        node.name.in?(@read_methods) || binary_read?(node, frame)
       end
 
-      private def binary_read?(call : Crystal::Call) : Bool
-        return false unless wide_integer?(call.args.first?)
-
-        call.name == READ_BYTES || (call.name == DECODE_METHOD && byte_format?(call.obj))
+      private def binary_read?(call : Crystal::Call, frame : Flow::Frame) : Bool
+        case call.name
+        when READ_BYTES     then integer?(call.args.first?, frame)
+        when DECODE_METHOD  then integer?(call.args.first?, frame) && byte_format?(call.obj, frame)
+        when FROM_IO_METHOD then @integers.any? { |name| Flow.constant_named?(call.obj, name, frame) }
+        else                     false
+        end
       end
 
-      private def wide_integer?(node : Crystal::ASTNode?) : Bool
-        node.is_a?(Crystal::Path) && node.names.last.in?(@integers)
+      private def integer?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+        @integers.any? { |name| Flow.constant_named?(node, name, frame) }
       end
 
-      private def byte_format?(node : Crystal::ASTNode?) : Bool
-        node.is_a?(Crystal::Path) && node.names.includes?(BYTE_FORMAT)
+      private def byte_format?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+        BYTE_FORMATS.any? { |name| Flow.constant_named?(node, name, frame) }
       end
     end
 
-    private class HelperSource < Flow::TaintSource
-      def initialize(@names : Set(String))
-      end
-
+    private class TextSource < Flow::TaintSource
       def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-        return false unless node.is_a?(Crystal::Call) && node.name.in?(@names)
-
-        receiver = node.obj
-        receiver.nil? || (receiver.is_a?(Crystal::Var) && receiver.name == SELF_NAME)
+        node.is_a?(Crystal::Call) && node.name.in?(TEXT_READS)
       end
     end
   end
