@@ -6,13 +6,34 @@ on:
   pull_request:
 
 jobs:
-  test:
+  spec:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: crystal-lang/install-crystal@v1
+        id: crystal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            lib
+            ~/.cache/crystal
+          key: spec-crystal-${{ steps.crystal.outputs.crystal }}-${{ hashFiles('shard.yml') }}
+      - run: shards install
+      - run: crystal spec
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: crystal-lang/install-crystal@v1
+        id: crystal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            lib
+            ~/.cache/crystal
+          key: lint-crystal-${{ steps.crystal.outputs.crystal }}-${{ hashFiles('shard.yml') }}
       - run: shards install
       - run: crystal tool format --check
-      - run: crystal spec
       - run: shards build
       - run: bin/ameba
