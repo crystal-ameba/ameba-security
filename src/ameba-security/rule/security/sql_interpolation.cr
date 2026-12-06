@@ -1,4 +1,4 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows building SQL from interpolated values.
@@ -48,7 +48,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-89](https://cwe.mitre.org/data/definitions/89.html)
   class SqlInterpolation < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"

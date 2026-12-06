@@ -1,5 +1,6 @@
 require "ameba"
 require "./ameba-security/confidence"
 require "./ameba-security/flow/*"
+require "./ameba-security/support/*"
 require "./ameba-security/rule/security/base"
 require "./ameba-security/rule/security/*"

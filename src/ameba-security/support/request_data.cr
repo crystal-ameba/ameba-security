@@ -1,6 +1,4 @@
-module Ameba::Rule::Security::RequestData
-  alias Flow = Ameba::Security::Flow
-
+module Ameba::Security::Support::RequestData
   @[YAML::Field(ignore: true)]
   @request_source : Flow::RequestSource?
 

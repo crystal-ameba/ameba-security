@@ -1,4 +1,4 @@
-module Ameba::Rule::Security
+module Ameba::Security::Support
   module SecretNames
     DEFAULT_SECRET_WORDS = %w[
       secret password passwd pwd pass token api_key apikey private_key secret_key signing_key

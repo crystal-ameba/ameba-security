@@ -1,5 +1,5 @@
-require "./file_calls"
-require "./path_checks"
+require "../../support/file_calls"
+require "../../support/path_checks"
 
 module Ameba::Rule::Security
   # A rule that disallows writing files under names taken from archive entries.
@@ -224,7 +224,7 @@ module Ameba::Rule::Security
     @folder_tracers : Tracers?
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      entry = FileCalls.lookup(node, frame)
+      entry = Support::FileCalls.lookup(node, frame)
       return unless entry && (entry.kind.write? || entry.kind.move?)
 
       tracers = entry.on_directory? ? folder_tracers : file_tracers
@@ -241,7 +241,7 @@ module Ameba::Rule::Security
       ].compact.max?
       return unless level
 
-      case PathChecks.guard(tracers.any, path, call, frame)
+      case Support::PathChecks.guard(tracers.any, path, call, frame)
       in .rooted?  then nil
       in .checked? then level.lower
       in .none?    then level
@@ -257,7 +257,7 @@ module Ameba::Rule::Security
     end
 
     private def tracers(base_names : Bool) : Tracers
-      Tracers.new(PathChecks.tracer(SOURCES, sanitizers, base_names), PathChecks.tracer(ANY_SOURCES, sanitizers, base_names))
+      Tracers.new(Support::PathChecks.tracer(SOURCES, sanitizers, base_names), Support::PathChecks.tracer(ANY_SOURCES, sanitizers, base_names))
     end
   end
 end

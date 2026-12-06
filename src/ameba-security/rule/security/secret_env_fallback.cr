@@ -1,4 +1,4 @@
-require "./secret_names"
+require "../../support/secret_names"
 
 module Ameba::Rule::Security
   # A rule that disallows literal fallbacks for secrets read from the environment.
@@ -73,7 +73,7 @@ module Ameba::Rule::Security
     CONSTANT_PLACEHOLDER = "x"
 
     @[YAML::Field(ignore: true)]
-    @matcher : SecretNames::Matcher?
+    @matcher : Support::SecretNames::Matcher?
 
     protected def non_production?(source : Source) : Bool
       super || non_production_file?(source)
@@ -251,8 +251,8 @@ module Ameba::Rule::Security
       scan.found?
     end
 
-    private def matcher : SecretNames::Matcher
-      @matcher ||= SecretNames::Matcher.new(secret_names, not_secret_names)
+    private def matcher : Support::SecretNames::Matcher
+      @matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
     end
 
     private class EnvironmentScan < Crystal::Visitor

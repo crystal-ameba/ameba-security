@@ -1,5 +1,5 @@
-require "./request_data"
-require "./secret_names"
+require "../../support/request_data"
+require "../../support/secret_names"
 
 module Ameba::Rule::Security
   # A rule that disallows comparing secrets with `==` or `!=`.
@@ -58,7 +58,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-208](https://cwe.mitre.org/data/definitions/208.html)
   class TimingUnsafeComparison < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
@@ -104,7 +104,7 @@ module Ameba::Rule::Security
     @ignored_path_regex : Regex?
 
     @[YAML::Field(ignore: true)]
-    @matcher : SecretNames::Matcher?
+    @matcher : Support::SecretNames::Matcher?
 
     @[YAML::Field(ignore: true)]
     @tracer : Flow::Tracer?
@@ -349,8 +349,8 @@ module Ameba::Rule::Security
       @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
     end
 
-    private def matcher : SecretNames::Matcher
-      @matcher ||= SecretNames::Matcher.new(secret_names, not_secret_names)
+    private def matcher : Support::SecretNames::Matcher
+      @matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
     end
 
     private def ignored_path_regex : Regex

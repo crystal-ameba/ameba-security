@@ -1,4 +1,4 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows using request data as the address of an outbound HTTP request.
@@ -44,7 +44,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-918](https://cwe.mitre.org/data/definitions/918.html)
   class ServerSideRequestForgery < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"

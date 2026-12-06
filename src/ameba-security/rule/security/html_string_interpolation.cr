@@ -1,4 +1,4 @@
-require "./html_safety"
+require "../../support/html_safety"
 
 module Ameba::Rule::Security
   # A rule that disallows interpolating unescaped values into HTML strings.
@@ -50,7 +50,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class HtmlStringInterpolation < Base
-    include HtmlSafety
+    include Support::HtmlSafety
 
     html_safety_properties do
       since_version "0.1.0"

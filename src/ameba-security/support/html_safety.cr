@@ -1,8 +1,6 @@
 require "./request_data"
 
-module Ameba::Rule::Security::SanitizePolicy
-  alias Flow = Ameba::Security::Flow
-
+module Ameba::Security::Support::SanitizePolicy
   NAMESPACE      = "Sanitize"
   PROCESS_METHOD = "process"
   MAX_HOPS       = 8
@@ -54,10 +52,8 @@ module Ameba::Rule::Security::SanitizePolicy
   end
 end
 
-module Ameba::Rule::Security::HtmlSafety
+module Ameba::Security::Support::HtmlSafety
   include RequestData
-
-  alias Confidence = Ameba::Security::Confidence
 
   macro html_safety_properties(&block)
     properties do

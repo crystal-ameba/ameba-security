@@ -1,5 +1,5 @@
-require "./header_writes"
-require "./request_data"
+require "../../support/header_writes"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows writing request data into response headers that decide how the response is handled.
@@ -45,7 +45,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-116](https://cwe.mitre.org/data/definitions/116.html)
   class ResponseHeaderInjection < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
@@ -89,17 +89,17 @@ module Ameba::Rule::Security
       writes(node, frame).each { |write| check(source, node, write, frame) }
     end
 
-    private def writes(call : Crystal::Call, frame : Flow::Frame) : Array(HeaderWrites::Write)
-      return HeaderWrites.of(call, frame) unless call.name == CONTENT_TYPE_SETTER
+    private def writes(call : Crystal::Call, frame : Flow::Frame) : Array(Support::HeaderWrites::Write)
+      return Support::HeaderWrites.of(call, frame) unless call.name == CONTENT_TYPE_SETTER
 
       receiver = call.obj
       value = call.args.first?
-      return Array(HeaderWrites::Write).new unless receiver && value && Flow::Roots.response?(receiver, frame)
+      return Array(Support::HeaderWrites::Write).new unless receiver && value && Flow::Roots.response?(receiver, frame)
 
-      [HeaderWrites::Write.new(Crystal::StringLiteral.new(CONTENT_TYPE), value)]
+      [Support::HeaderWrites::Write.new(Crystal::StringLiteral.new(CONTENT_TYPE), value)]
     end
 
-    private def check(source : Source, call : Crystal::Call, write : HeaderWrites::Write, frame : Flow::Frame) : Nil
+    private def check(source : Source, call : Crystal::Call, write : Support::HeaderWrites::Write, frame : Flow::Frame) : Nil
       return unless name = write.text(frame)
       return if left_to_other_rules?(name.downcase)
 
@@ -115,7 +115,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def report_request_data(source : Source, write : HeaderWrites::Write, name : String, reach : Flow::Tracer::Reach, checked : Bool) : Nil
+    private def report_request_data(source : Source, write : Support::HeaderWrites::Write, name : String, reach : Flow::Tracer::Reach, checked : Bool) : Nil
       level = sensitive?(name) ? Confidence::High : Confidence::Low
       level = level.lower unless reach.direct
       level = (level.try(&.lower) || Confidence::Low) if checked && level

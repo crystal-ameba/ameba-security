@@ -1,4 +1,4 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows loading a record by an id from the request through a lookup on the whole table.
@@ -59,7 +59,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-639](https://cwe.mitre.org/data/definitions/639.html)
   class UnscopedRecordLookup < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"

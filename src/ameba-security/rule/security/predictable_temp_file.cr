@@ -1,4 +1,4 @@
-require "./file_calls"
+require "../../support/file_calls"
 
 module Ameba::Rule::Security
   # A rule that disallows creating files at a guessable path in a shared
@@ -94,14 +94,14 @@ module Ameba::Rule::Security
     end
 
     private def created_paths(call : Crystal::Call, frame : Flow::Frame) : {Array(Crystal::ASTNode), Bool}
-      entry = FileCalls.lookup(call, frame)
+      entry = Support::FileCalls.lookup(call, frame)
       return {socket_paths(call, frame), false} unless entry
       return {Array(Crystal::ASTNode).new, false} unless creating?(entry)
 
       {entry.destinations(call), entry.name.in?(FIXED_ONLY)}
     end
 
-    private def creating?(entry : FileCalls::Entry) : Bool
+    private def creating?(entry : Support::FileCalls::Entry) : Bool
       (entry.kind.write? || entry.kind.move?) && !entry.name.in?(UNSHARED_CREATORS)
     end
 

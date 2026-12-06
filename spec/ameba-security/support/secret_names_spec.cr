@@ -1,6 +1,6 @@
-require "../../../spec_helper"
+require "../../spec_helper"
 
-module Ameba::Rule::Security
+module Ameba::Security::Support
   describe SecretNames do
     describe ".words" do
       it "splits at separators" do
@@ -75,9 +75,9 @@ module Ameba::Rule::Security
     describe "defaults of the rules" do
       it "keep the shared secret words" do
         defaults = [
-          SecretEnvFallback.new.secret_names,
-          TimingUnsafeComparison.new.secret_names,
-          SecretFileDefaultPermissions.new.secret_names,
+          Ameba::Rule::Security::SecretEnvFallback.new.secret_names,
+          Ameba::Rule::Security::TimingUnsafeComparison.new.secret_names,
+          Ameba::Rule::Security::SecretFileDefaultPermissions.new.secret_names,
         ]
         defaults.each do |names|
           (SecretNames::DEFAULT_SECRET_WORDS - names).should be_empty
@@ -85,7 +85,7 @@ module Ameba::Rule::Security
       end
 
       it "keep the shared qualifier words where they apply" do
-        [SecretEnvFallback.new.not_secret_names, TimingUnsafeComparison.new.not_secret_names].each do |names|
+        [Ameba::Rule::Security::SecretEnvFallback.new.not_secret_names, Ameba::Rule::Security::TimingUnsafeComparison.new.not_secret_names].each do |names|
           (SecretNames::DEFAULT_QUALIFIER_WORDS - names).should be_empty
         end
       end

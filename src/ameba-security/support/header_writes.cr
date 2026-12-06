@@ -1,7 +1,5 @@
-module Ameba::Rule::Security
+module Ameba::Security::Support
   module HeaderWrites
-    alias Flow = Ameba::Security::Flow
-
     SINGLE_METHODS = %w[[]= add add?]
     MERGE_METHOD   = "merge!"
     HEADERS        = "headers"

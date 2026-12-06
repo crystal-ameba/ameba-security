@@ -1,6 +1,6 @@
-require "./file_calls"
-require "./path_checks"
-require "./request_data"
+require "../../support/file_calls"
+require "../../support/path_checks"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows building file paths from request data.
@@ -51,7 +51,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
   class PathTraversal < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
@@ -76,7 +76,7 @@ module Ameba::Rule::Security
     CHECK_LEVEL       = Confidence::Medium
     DEFAULT_LEVEL     = Confidence::High
 
-    private record Target, arguments : Array(Crystal::ASTNode), level : Confidence, kind : FileCalls::Kind?, on_directory : Bool
+    private record Target, arguments : Array(Crystal::ASTNode), level : Confidence, kind : Support::FileCalls::Kind?, on_directory : Bool
 
     private record Finding, confidence : Confidence, direct : Bool
 
@@ -123,7 +123,7 @@ module Ameba::Rule::Security
       seen = reach.direct ? level : level.lower
       return unless seen
 
-      case PathChecks.guard(tracer, argument, call, frame)
+      case Support::PathChecks.guard(tracer, argument, call, frame)
       in .rooted?  then nil
       in .checked? then seen.lower.try { |lowered| Finding.new(lowered, reach.direct) }
       in .none?    then Finding.new(seen, reach.direct)
@@ -140,13 +140,13 @@ module Ameba::Rule::Security
     end
 
     private def sink_in_scope?(frame : Flow::Frame) : Bool
-      PathChecks.contains?(frame.unit.node) do |node|
+      Support::PathChecks.contains?(frame.unit.node) do |node|
         node.is_a?(Crystal::Call) && !target_of(node, frame).nil?
       end
     end
 
     private def target_of(call : Crystal::Call, frame : Flow::Frame) : Target?
-      if entry = FileCalls.lookup(call, frame)
+      if entry = Support::FileCalls.lookup(call, frame)
         paths = entry.paths(call)
         return if paths.empty?
 
@@ -197,11 +197,11 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers)
+      @tracer ||= Support::PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers)
     end
 
     private def strict_tracer : Flow::Tracer
-      @strict_tracer ||= PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers, base_names: false)
+      @strict_tracer ||= Support::PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers, base_names: false)
     end
 
     private def extra_sink_patterns : Flow::CallPatternSet

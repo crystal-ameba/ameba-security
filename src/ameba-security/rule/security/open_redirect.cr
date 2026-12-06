@@ -1,5 +1,5 @@
-require "./header_writes"
-require "./request_data"
+require "../../support/header_writes"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows redirecting to a target that comes from request data.
@@ -56,7 +56,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-601](https://cwe.mitre.org/data/definitions/601.html)
   class OpenRedirect < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
@@ -125,7 +125,7 @@ module Ameba::Rule::Security
       elsif extra_sink_patterns.matches?(call, frame)
         call.args.first?.try { |target| found << target }
       end
-      HeaderWrites.of(call, frame).each do |write|
+      Support::HeaderWrites.of(call, frame).each do |write|
         found << write.value if write.text(frame).try(&.downcase) == LOCATION_HEADER
       end
       found

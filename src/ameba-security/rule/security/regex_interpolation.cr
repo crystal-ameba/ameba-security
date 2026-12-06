@@ -1,4 +1,4 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows building a regular expression from an unescaped value.
@@ -38,7 +38,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-1333](https://cwe.mitre.org/data/definitions/1333.html)
   class RegexInterpolation < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"

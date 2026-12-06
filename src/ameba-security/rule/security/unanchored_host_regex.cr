@@ -1,4 +1,4 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows host checks with a pattern that is not anchored.
@@ -47,7 +47,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-777](https://cwe.mitre.org/data/definitions/777.html)
   class UnanchoredHostRegex < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"

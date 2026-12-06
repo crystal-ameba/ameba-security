@@ -1,6 +1,4 @@
-module Ameba::Rule::Security::FileCalls
-  alias Flow = Ameba::Security::Flow
-
+module Ameba::Security::Support::FileCalls
   enum Kind
     Read
     Write

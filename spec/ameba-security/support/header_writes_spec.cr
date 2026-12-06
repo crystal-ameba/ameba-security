@@ -1,6 +1,6 @@
-require "../../../spec_helper"
+require "../../spec_helper"
 
-module Ameba::Rule::Security
+module Ameba::Security::Support
   private def self.written(code : String) : Array(String)
     found = Array(String).new
     visit_flow(code) do |node, frame|

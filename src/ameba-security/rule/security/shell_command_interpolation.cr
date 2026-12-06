@@ -1,4 +1,4 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows interpolating values into shell commands.
@@ -48,7 +48,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-78](https://cwe.mitre.org/data/definitions/78.html)
   class ShellCommandInterpolation < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"

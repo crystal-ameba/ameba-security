@@ -1,4 +1,4 @@
-require "./secret_names"
+require "../../support/secret_names"
 
 module Ameba::Rule::Security
   # A rule that disallows creating files and folders that hold a secret with
@@ -93,10 +93,10 @@ module Ameba::Rule::Security
     MAX_DEPTH         = 4
 
     @[YAML::Field(ignore: true)]
-    @file_matcher : SecretNames::Matcher?
+    @file_matcher : Support::SecretNames::Matcher?
 
     @[YAML::Field(ignore: true)]
-    @folder_matcher : SecretNames::Matcher?
+    @folder_matcher : Support::SecretNames::Matcher?
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless sink = SINKS.find(&.pattern.matches?(node, frame))
@@ -176,7 +176,7 @@ module Ameba::Rule::Security
       total
     end
 
-    private def secret_path?(path : Crystal::ASTNode, matcher : SecretNames::Matcher, frame : Flow::Frame) : Bool
+    private def secret_path?(path : Crystal::ASTNode, matcher : Support::SecretNames::Matcher, frame : Flow::Frame) : Bool
       names = Array(String).new
       collect_names(path, frame, names, 0)
       names.any? { |name| matcher.secret?(name) }
@@ -221,16 +221,16 @@ module Ameba::Rule::Security
       call.name.in?(PATH_COMPOSITIONS) || (call.name.in?(PATH_CONSTRUCTORS) && Flow.constant_named?(obj, PATH_TYPE, frame))
     end
 
-    private def matcher(sink : Sink) : SecretNames::Matcher
+    private def matcher(sink : Sink) : Support::SecretNames::Matcher
       sink.folder ? folder_matcher : file_matcher
     end
 
-    private def file_matcher : SecretNames::Matcher
-      @file_matcher ||= SecretNames::Matcher.new(secret_names, not_secret_names)
+    private def file_matcher : Support::SecretNames::Matcher
+      @file_matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
     end
 
-    private def folder_matcher : SecretNames::Matcher
-      @folder_matcher ||= SecretNames::Matcher.new(secret_names)
+    private def folder_matcher : Support::SecretNames::Matcher
+      @folder_matcher ||= Support::SecretNames::Matcher.new(secret_names)
     end
   end
 end

@@ -1,4 +1,4 @@
-require "./html_safety"
+require "../../support/html_safety"
 
 module Ameba::Rule::Security
   # A rule that disallows rendering Markdown to HTML without sanitising it.
@@ -53,7 +53,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class UnsanitizedMarkdown < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
@@ -105,7 +105,7 @@ module Ameba::Rule::Security
         next unless node.is_a?(Crystal::Assign)
 
         target = node.target
-        names << target.name if target.is_a?(Crystal::InstanceVar) && SanitizePolicy.policy?(node.value, frame)
+        names << target.name if target.is_a?(Crystal::InstanceVar) && Support::SanitizePolicy.policy?(node.value, frame)
       end
       names
     end
@@ -214,7 +214,7 @@ module Ameba::Rule::Security
     end
 
     private def processed?(frame : Flow::Frame) : Bool
-      passed_to?(frame) { |node| node.is_a?(Crystal::Call) && node.name == SanitizePolicy::PROCESS_METHOD }
+      passed_to?(frame) { |node| node.is_a?(Crystal::Call) && node.name == Support::SanitizePolicy::PROCESS_METHOD }
     end
 
     private def passed_to?(frame : Flow::Frame, & : Crystal::ASTNode -> Bool) : Bool
@@ -236,7 +236,7 @@ module Ameba::Rule::Security
     end
 
     private def sanitizing?(node : Crystal::ASTNode, frame : Flow::Frame, policies : Set(String)) : Bool
-      sanitizer_patterns.matches?(node, frame) || SanitizePolicy.output?(node, frame, policies)
+      sanitizer_patterns.matches?(node, frame) || Support::SanitizePolicy.output?(node, frame, policies)
     end
 
     private def renderer_patterns : Flow::CallPatternSet

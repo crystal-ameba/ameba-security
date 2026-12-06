@@ -1,6 +1,4 @@
-module Ameba::Rule::Security::PathChecks
-  alias Flow = Ameba::Security::Flow
-
+module Ameba::Security::Support::PathChecks
   enum Guard
     None
     Checked

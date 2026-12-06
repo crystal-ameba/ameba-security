@@ -1,4 +1,4 @@
-require "./request_data"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows sending exception details to the client.
@@ -57,7 +57,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-209](https://cwe.mitre.org/data/definitions/209.html)
   class ExceptionDetailsInResponse < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"

@@ -1,23 +1,23 @@
-require "../../../spec_helper"
+require "../../spec_helper"
 
-private def entry_of(code : String) : Ameba::Rule::Security::FileCalls::Entry?
-  found = nil.as(Ameba::Rule::Security::FileCalls::Entry?)
+private def entry_of(code : String) : Ameba::Security::Support::FileCalls::Entry?
+  found = nil.as(Ameba::Security::Support::FileCalls::Entry?)
   visit_flow(code) do |node, frame|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
     call = node.args.first.as(Crystal::Call)
-    found = Ameba::Rule::Security::FileCalls.lookup(call, frame)
+    found = Ameba::Security::Support::FileCalls.lookup(call, frame)
   end
   found
 end
 
 private def paths_of(code : String) : Array(String)
   call = Crystal::Parser.parse(code).as(Crystal::Call)
-  entry = Ameba::Rule::Security::FileCalls::INDEX[call.name].first
+  entry = Ameba::Security::Support::FileCalls::INDEX[call.name].first
   entry.paths(call).map(&.to_s)
 end
 
-module Ameba::Rule::Security
+module Ameba::Security::Support
   describe FileCalls do
     describe ".lookup" do
       it "finds a read" do

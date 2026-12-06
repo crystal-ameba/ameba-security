@@ -1,4 +1,4 @@
-require "./text_fields"
+require "../../support/text_fields"
 
 module Ameba::Rule::Security
   # A rule that disallows writing unescaped values into the page with a raw output.
@@ -55,7 +55,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
   class RawHtmlOutput < Base
-    include TextFields
+    include Support::TextFields
 
     text_field_properties do
       since_version "0.1.0"

@@ -2,6 +2,7 @@ module Ameba::Rule::Security
   abstract class Base < Ameba::Rule::Base
     alias Flow = Ameba::Security::Flow
     alias Confidence = Ameba::Security::Confidence
+    alias Support = Ameba::Security::Support
 
     macro inherited
       @[YAML::Field(key: "MinConfidence")]

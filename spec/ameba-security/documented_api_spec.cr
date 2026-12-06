@@ -23,6 +23,7 @@ require "random/secure"
 
 module DocumentedApi
   alias Rules = Ameba::Rule::Security
+  alias Support = Ameba::Security::Support
 
   alias Signatures = Hash(String, Array(Array(String)))
 
@@ -157,7 +158,7 @@ module DocumentedApi
     entries.keys.flat_map { |key| texts(key) }
   end
 
-  def self.texts(entries : Array(Rules::FileCalls::Entry)) : Array(String)
+  def self.texts(entries : Array(Support::FileCalls::Entry)) : Array(String)
     entries.map(&.name)
   end
 
@@ -281,12 +282,12 @@ module DocumentedApi
     methods_of(Rules::RegexInterpolation::SAFE_CALLS),
     methods_of(Rules::RegexInterpolation::ESCAPE_CALLS),
     methods_of(Rules::RegexInterpolation::PASS_THROUGH),
-    methods_of(Rules::PathChecks::EXPANDERS),
-    methods_of(Rules::PathChecks::ROOT_EXPANDERS),
-    methods_of(Rules::PathChecks::PASS_THROUGH),
-    methods_of(Rules::PathChecks::ARGUMENT_METHODS),
-    methods_of(Rules::PathChecks::BASE_NAMES, "Path"),
-    methods_of(Rules::PathChecks::SANITIZERS, "Path"),
+    methods_of(Support::PathChecks::EXPANDERS),
+    methods_of(Support::PathChecks::ROOT_EXPANDERS),
+    methods_of(Support::PathChecks::PASS_THROUGH),
+    methods_of(Support::PathChecks::ARGUMENT_METHODS),
+    methods_of(Support::PathChecks::BASE_NAMES, "Path"),
+    methods_of(Support::PathChecks::SANITIZERS, "Path"),
     methods_of(Rules::UnboundedWireAllocation::NARROW_READS, "IO"),
     methods_of(Rules::UnboundedWireAllocation::TEXT_READS, "IO"),
     methods_of(Rules::UnboundedWireAllocation::FILL_METHODS, "IO"),
@@ -298,12 +299,12 @@ module DocumentedApi
     methods_of(Rules::UnboundedWireAllocation::DECODE_METHOD, "IO::ByteFormat::BigEndian", false),
     methods_of(Rules::UnboundedWireAllocation::FROM_IO_METHOD, "Int", false),
     MethodList.new("UnboundedWireAllocation::NEW_TYPES", constructor_calls(Rules::UnboundedWireAllocation::NEW_TYPES), nil, true),
-    methods_of(Rules::HtmlSafety::URL_ENCODERS),
-    methods_of(Rules::HtmlSafety::PASS_THROUGH),
-    methods_of(Rules::HtmlSafety::STDLIB_RAW_MEMBERS, "HTTP::Request"),
-    methods_of(Rules::HtmlSafety::VALUE_GETTERS),
-    methods_of(Rules::HtmlSafety::PARAMETER_SETS, "HTTP::Request"),
-    methods_of(Rules::HtmlSafety::QUERY_MEMBER, "HTTP::Request"),
+    methods_of(Support::HtmlSafety::URL_ENCODERS),
+    methods_of(Support::HtmlSafety::PASS_THROUGH),
+    methods_of(Support::HtmlSafety::STDLIB_RAW_MEMBERS, "HTTP::Request"),
+    methods_of(Support::HtmlSafety::VALUE_GETTERS),
+    methods_of(Support::HtmlSafety::PARAMETER_SETS, "HTTP::Request"),
+    methods_of(Support::HtmlSafety::QUERY_MEMBER, "HTTP::Request"),
     methods_of(Rules::OpenRedirect::STDLIB_PATH_MEMBERS, "HTTP::Request"),
     methods_of(Rules::OpenRedirect::CHECK_METHODS),
     methods_of(Rules::OpenRedirect::PARSE_CALL),
@@ -347,9 +348,9 @@ module DocumentedApi
     methods_of(Rules::ResponseHeaderInjection::TIME_FORMATTERS, "Time"),
     methods_of(Rules::ResponseHeaderInjection::TIME_FORMAT_METHOD, "Time"),
     methods_of(Rules::ResponseHeaderInjection::HTTP_TIME_FORMATTER),
-    methods_of(Rules::HeaderWrites::SINGLE_METHODS, "HTTP::Headers"),
-    methods_of(Rules::HeaderWrites::MERGE_METHOD, "HTTP::Headers"),
-    methods_of(Rules::HeaderWrites::HEADERS, "HTTP::Server::Response"),
+    methods_of(Support::HeaderWrites::SINGLE_METHODS, "HTTP::Headers"),
+    methods_of(Support::HeaderWrites::MERGE_METHOD, "HTTP::Headers"),
+    methods_of(Support::HeaderWrites::HEADERS, "HTTP::Server::Response"),
     methods_of(Rules::TimingUnsafeComparison::COMPARISONS),
     methods_of(Rules::TimingUnsafeComparison::SAFE_CALL),
     methods_of(Rules::TimingUnsafeComparison::KEYED_DIGESTS),
@@ -381,7 +382,7 @@ module DocumentedApi
     methods_of(Rules::WeakCipher::CIPHER_CONSTRUCTOR),
     methods_of(Rules::SecretEnvFallback::FETCH, "ENV", false),
     methods_of(Rules::SecretEnvFallback::COMPARISONS),
-    methods_of(Rules::FileCalls::ENTRIES),
+    methods_of(Support::FileCalls::ENTRIES),
     methods_of(Rules::ArchiveEntryPath::EntryName::CREATORS, "Compress::Zip::Reader", false),
     methods_of(Rules::ArchiveEntryPath::EntryName::CREATORS, "Compress::Zip::File", false),
     methods_of(Rules::ArchiveEntryPath::EntryName::ENTRY_LOOP, "Compress::Zip::Reader"),
@@ -433,7 +434,7 @@ module DocumentedApi
     types_of(Rules::ExceptionDetailsInResponse::STANDARD_STREAMS),
     types_of(Rules::ResponseHeaderInjection::TIME_TYPE),
     types_of(Rules::ArchiveEntryPath::Reader.values),
-    types_of(Rules::FileCalls::ENTRIES.map(&.type).uniq!),
+    types_of(Support::FileCalls::ENTRIES.map(&.type).uniq!),
     types_of(Flow::RequestTypes::SCALARS),
     types_of(Flow::RequestTypes::SEQUENCES),
     types_of(Flow::RequestTypes::TEXT),
@@ -481,11 +482,11 @@ module DocumentedApi
   end
 
   def self.file_call_specs : Array(ArgumentSpec)
-    paths = Rules::FileCalls::ENTRIES.flat_map do |entry|
+    paths = Support::FileCalls::ENTRIES.flat_map do |entry|
       entry.params.map { |param| ArgumentSpec.new("FileCalls::ENTRIES", entry.name, param.names, param.position) }
     end
-    modes = Rules::FileCalls::ENTRIES.select(&.moded).map do |entry|
-      ArgumentSpec.new("FileCalls::MODE_POSITION", entry.name, [Rules::FileCalls::MODE_ARGUMENT], Rules::FileCalls::MODE_POSITION)
+    modes = Support::FileCalls::ENTRIES.select(&.moded).map do |entry|
+      ArgumentSpec.new("FileCalls::MODE_POSITION", entry.name, [Support::FileCalls::MODE_ARGUMENT], Support::FileCalls::MODE_POSITION)
     end
     paths + modes
   end

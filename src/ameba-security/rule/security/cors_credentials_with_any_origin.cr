@@ -1,5 +1,5 @@
-require "./header_writes"
-require "./request_data"
+require "../../support/header_writes"
+require "../../support/request_data"
 
 module Ameba::Rule::Security
   # A rule that disallows CORS responses that allow credentials for any origin.
@@ -45,7 +45,7 @@ module Ameba::Rule::Security
   #
   # Reference: [CWE-942](https://cwe.mitre.org/data/definitions/942.html)
   class CorsCredentialsWithAnyOrigin < Base
-    include RequestData
+    include Support::RequestData
 
     properties do
       since_version "0.1.0"
@@ -131,9 +131,9 @@ module Ameba::Rule::Security
     end
 
     private def single_sets(call : Crystal::Call, frame : Flow::Frame) : Array(HeaderSet)
-      return Array(HeaderSet).new if call.name == HeaderWrites::MERGE_METHOD
+      return Array(HeaderSet).new if call.name == Support::HeaderWrites::MERGE_METHOD
 
-      HeaderWrites.of(call, frame).compact_map do |write|
+      Support::HeaderWrites.of(call, frame).compact_map do |write|
         name = write.text(frame)
         HeaderSet.new(call, name.downcase, write.value) if name
       end

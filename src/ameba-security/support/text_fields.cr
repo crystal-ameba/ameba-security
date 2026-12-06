@@ -1,6 +1,6 @@
 require "./html_safety"
 
-module Ameba::Rule::Security::TextFields
+module Ameba::Security::Support::TextFields
   include HtmlSafety
 
   macro text_field_properties(&block)
