@@ -54,8 +54,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
-  #
-  # Docs: [Lucky](https://github.com/luckyframework/lucky), [Marten](https://github.com/martenframework/marten), [Sanitize](https://github.com/straight-shoota/sanitize)
   class RawHtmlOutput < Base
     include TextFields
 

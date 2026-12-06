@@ -36,8 +36,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-1088](https://cwe.mitre.org/data/definitions/1088.html)
-  #
-  # Docs: [HTTP::Client](https://crystal-lang.org/api/latest/HTTP/Client.html)
   class HttpClientWithoutTimeouts < Base
     properties do
       since_version "0.1.0"

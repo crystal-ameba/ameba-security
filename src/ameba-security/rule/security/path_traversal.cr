@@ -50,8 +50,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
-  #
-  # Docs: [File](https://crystal-lang.org/api/latest/File.html), [Dir](https://crystal-lang.org/api/latest/Dir.html), [FileUtils](https://crystal-lang.org/api/latest/FileUtils.html), [Kemal](https://github.com/kemalcr/kemal)
   class PathTraversal < Base
     include RequestData
 

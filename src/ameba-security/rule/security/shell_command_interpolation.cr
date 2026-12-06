@@ -47,8 +47,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-78](https://cwe.mitre.org/data/definitions/78.html)
-  #
-  # Docs: [Process](https://crystal-lang.org/api/latest/Process.html), [Process.quote](https://crystal-lang.org/api/latest/Process.html)
   class ShellCommandInterpolation < Base
     include RequestData
 

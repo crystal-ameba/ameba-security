@@ -55,8 +55,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-601](https://cwe.mitre.org/data/definitions/601.html)
-  #
-  # Docs: [HTTP::Server::Response](https://crystal-lang.org/api/latest/HTTP/Server/Response.html), [HTTP::Headers](https://crystal-lang.org/api/latest/HTTP/Headers.html)
   class OpenRedirect < Base
     include RequestData
 

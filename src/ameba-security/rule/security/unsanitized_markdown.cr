@@ -52,8 +52,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
-  #
-  # Docs: [Markd](https://github.com/icyleaf/markd), [Sanitize](https://github.com/straight-shoota/sanitize), [HTML](https://crystal-lang.org/api/latest/HTML.html)
   class UnsanitizedMarkdown < Base
     include RequestData
 

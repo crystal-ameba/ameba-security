@@ -55,8 +55,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
-  #
-  # Docs: [ECR](https://crystal-lang.org/api/latest/ECR.html), [HTML](https://crystal-lang.org/api/latest/HTML.html)
   class EcrUnescapedOutput < Base
     include TextFields
 

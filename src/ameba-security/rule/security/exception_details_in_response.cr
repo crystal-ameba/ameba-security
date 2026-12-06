@@ -56,8 +56,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-209](https://cwe.mitre.org/data/definitions/209.html)
-  #
-  # Docs: [Exception](https://crystal-lang.org/api/latest/Exception.html), [Log](https://crystal-lang.org/api/latest/Log.html), [HTTP::Server::Response](https://crystal-lang.org/api/latest/HTTP/Server/Response.html)
   class ExceptionDetailsInResponse < Base
     include RequestData
 

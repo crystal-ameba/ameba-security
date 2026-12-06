@@ -43,8 +43,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-379](https://cwe.mitre.org/data/definitions/379.html)
-  #
-  # Docs: [File](https://crystal-lang.org/api/latest/File.html), [Dir](https://crystal-lang.org/api/latest/Dir.html), [UNIXServer](https://crystal-lang.org/api/latest/UNIXServer.html)
   class PredictableTempFile < Base
     properties do
       since_version "0.1.0"

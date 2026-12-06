@@ -48,8 +48,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
-  #
-  # Docs: [Compress::Zip::Reader](https://crystal-lang.org/api/latest/Compress/Zip/Reader.html), [Compress::Zip::File](https://crystal-lang.org/api/latest/Compress/Zip/File.html), [File](https://crystal-lang.org/api/latest/File.html), [Crystar](https://github.com/naqvis/crystar)
   class ArchiveEntryPath < Base
     properties do
       since_version "0.1.0"

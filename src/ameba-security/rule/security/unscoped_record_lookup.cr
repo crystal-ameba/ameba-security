@@ -58,8 +58,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-639](https://cwe.mitre.org/data/definitions/639.html)
-  #
-  # Docs: [Granite](https://github.com/amberframework/granite), [Jennifer](https://github.com/imdrasil/jennifer.cr), [Avram](https://github.com/luckyframework/avram), [Clear](https://github.com/anykeyh/clear)
   class UnscopedRecordLookup < Base
     include RequestData
 

@@ -43,8 +43,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-918](https://cwe.mitre.org/data/definitions/918.html)
-  #
-  # Docs: [HTTP::Client](https://crystal-lang.org/api/latest/HTTP/Client.html), [URI](https://crystal-lang.org/api/latest/URI.html), [Crest](https://github.com/mamantoha/crest), [Halite](https://github.com/icyleaf/halite)
   class ServerSideRequestForgery < Base
     include RequestData
 

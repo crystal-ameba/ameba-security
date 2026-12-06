@@ -32,8 +32,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-916](https://cwe.mitre.org/data/definitions/916.html)
-  #
-  # Docs: [Crypto::Bcrypt](https://crystal-lang.org/api/latest/Crypto/Bcrypt.html), [Crypto::Bcrypt::Password](https://crystal-lang.org/api/latest/Crypto/Bcrypt/Password.html), [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
   class LowBcryptCost < Base
     properties do
       since_version "0.1.0"

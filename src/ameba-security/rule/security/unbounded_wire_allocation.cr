@@ -49,8 +49,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-789](https://cwe.mitre.org/data/definitions/789.html)
-  #
-  # Docs: [IO](https://crystal-lang.org/api/latest/IO.html), [IO::ByteFormat](https://crystal-lang.org/api/latest/IO/ByteFormat.html), [Int](https://crystal-lang.org/api/latest/Int.html), [Slice](https://crystal-lang.org/api/latest/Slice.html)
   class UnboundedWireAllocation < Base
     properties do
       since_version "0.1.0"

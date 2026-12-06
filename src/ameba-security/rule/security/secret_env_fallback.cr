@@ -45,8 +45,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-798](https://cwe.mitre.org/data/definitions/798.html)
-  #
-  # Docs: [ENV](https://crystal-lang.org/api/latest/ENV.html)
   class SecretEnvFallback < Base
     properties do
       since_version "0.1.0"

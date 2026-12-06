@@ -49,8 +49,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-79](https://cwe.mitre.org/data/definitions/79.html)
-  #
-  # Docs: [HTML](https://crystal-lang.org/api/latest/HTML.html), [HTML elements](https://html.spec.whatwg.org/multipage/indices.html)
   class HtmlStringInterpolation < Base
     include HtmlSafety
 

@@ -80,7 +80,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES |
 
-Every rule has a doc comment in `src/ameba-security/rule/security/` with an unsafe example, the safe replacement, its options, a CWE reference and links to the documentation it rests on. `bin/ameba --describe Security/PathTraversal` prints it.
+Every rule has a doc comment in `src/ameba-security/rule/security/` with an unsafe example, the safe replacement, its options and a CWE reference. `bin/ameba --describe Security/PathTraversal` prints it.
 
 ## Confidence levels
 

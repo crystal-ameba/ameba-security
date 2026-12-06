@@ -44,8 +44,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-116](https://cwe.mitre.org/data/definitions/116.html)
-  #
-  # Docs: [HTTP::Headers](https://crystal-lang.org/api/latest/HTTP/Headers.html), [HTTP::Server::Response](https://crystal-lang.org/api/latest/HTTP/Server/Response.html), [Time](https://crystal-lang.org/api/latest/Time.html)
   class ResponseHeaderInjection < Base
     include RequestData
 

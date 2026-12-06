@@ -39,8 +39,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-732](https://cwe.mitre.org/data/definitions/732.html)
-  #
-  # Docs: [File](https://crystal-lang.org/api/latest/File.html), [Dir](https://crystal-lang.org/api/latest/Dir.html), [File::Permissions](https://crystal-lang.org/api/latest/File/Permissions.html)
   class SecretFileDefaultPermissions < Base
     properties do
       since_version "0.1.0"

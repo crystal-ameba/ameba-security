@@ -34,8 +34,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-327](https://cwe.mitre.org/data/definitions/327.html)
-  #
-  # Docs: [OpenSSL::Cipher](https://crystal-lang.org/api/latest/OpenSSL/Cipher.html)
   class WeakCipher < Base
     properties do
       since_version "0.1.0"

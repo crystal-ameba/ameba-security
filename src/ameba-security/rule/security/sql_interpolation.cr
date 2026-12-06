@@ -47,8 +47,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-89](https://cwe.mitre.org/data/definitions/89.html)
-  #
-  # Docs: [crystal-db](https://github.com/crystal-lang/crystal-db), [crystal-pg](https://github.com/will/crystal-pg)
   class SqlInterpolation < Base
     include RequestData
 

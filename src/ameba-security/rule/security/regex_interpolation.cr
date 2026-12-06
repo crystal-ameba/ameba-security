@@ -37,8 +37,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-1333](https://cwe.mitre.org/data/definitions/1333.html)
-  #
-  # Docs: [Regex](https://crystal-lang.org/api/latest/Regex.html)
   class RegexInterpolation < Base
     include RequestData
 

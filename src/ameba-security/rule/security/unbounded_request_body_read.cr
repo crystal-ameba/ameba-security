@@ -37,8 +37,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-770](https://cwe.mitre.org/data/definitions/770.html)
-  #
-  # Docs: [IO](https://crystal-lang.org/api/latest/IO.html), [IO::Sized](https://crystal-lang.org/api/latest/IO/Sized.html), [HTTP::Request](https://crystal-lang.org/api/latest/HTTP/Request.html)
   class UnboundedRequestBodyRead < Base
     properties do
       since_version "0.1.0"

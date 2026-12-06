@@ -39,8 +39,6 @@ module Ameba::Rule::Security
   # The sensitive names are naming conventions that a project can change.
   #
   # References: [CWE-614](https://cwe.mitre.org/data/definitions/614.html), [CWE-1004](https://cwe.mitre.org/data/definitions/1004.html)
-  #
-  # Docs: [HTTP::Cookie](https://crystal-lang.org/api/latest/HTTP/Cookie.html), [HTTP::Cookies](https://crystal-lang.org/api/latest/HTTP/Cookies.html)
   class CookieWithoutSecurityFlags < Base
     properties do
       since_version "0.1.0"

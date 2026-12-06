@@ -46,8 +46,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-777](https://cwe.mitre.org/data/definitions/777.html)
-  #
-  # Docs: [Regex](https://crystal-lang.org/api/latest/Regex.html), [URI](https://crystal-lang.org/api/latest/URI.html), [HTTP::Request](https://crystal-lang.org/api/latest/HTTP/Request.html), [HTTP::Headers](https://crystal-lang.org/api/latest/HTTP/Headers.html)
   class UnanchoredHostRegex < Base
     include RequestData
 

@@ -44,8 +44,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-942](https://cwe.mitre.org/data/definitions/942.html)
-  #
-  # Docs: [HTTP::Headers](https://crystal-lang.org/api/latest/HTTP/Headers.html), [HTTP::Server::Response](https://crystal-lang.org/api/latest/HTTP/Server/Response.html)
   class CorsCredentialsWithAnyOrigin < Base
     include RequestData
 

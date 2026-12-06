@@ -46,8 +46,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-295](https://cwe.mitre.org/data/definitions/295.html)
-  #
-  # Docs: [OpenSSL::SSL::Context::Client](https://crystal-lang.org/api/latest/OpenSSL/SSL/Context/Client.html), [OpenSSL::SSL::Context](https://crystal-lang.org/api/latest/OpenSSL/SSL/Context.html), [OpenSSL::SSL::VerifyMode](https://crystal-lang.org/api/latest/OpenSSL/SSL/VerifyMode.html)
   class TlsVerificationDisabled < Base
     properties do
       since_version "0.1.0"

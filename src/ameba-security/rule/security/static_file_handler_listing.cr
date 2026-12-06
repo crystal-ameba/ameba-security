@@ -34,8 +34,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-548](https://cwe.mitre.org/data/definitions/548.html)
-  #
-  # Docs: [HTTP::StaticFileHandler](https://crystal-lang.org/api/latest/HTTP/StaticFileHandler.html), [Kemal](https://github.com/kemalcr/kemal)
   class StaticFileHandlerListing < Base
     properties do
       since_version "0.1.0"

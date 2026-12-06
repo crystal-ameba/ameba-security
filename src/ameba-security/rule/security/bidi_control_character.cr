@@ -33,8 +33,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-94](https://cwe.mitre.org/data/definitions/94.html)
-  #
-  # Docs: [Char](https://crystal-lang.org/api/latest/Char.html), [String](https://crystal-lang.org/api/latest/String.html)
   class BidiControlCharacter < Base
     properties do
       since_version "0.1.0"

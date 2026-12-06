@@ -57,8 +57,6 @@ module Ameba::Rule::Security
   # ```
   #
   # Reference: [CWE-208](https://cwe.mitre.org/data/definitions/208.html)
-  #
-  # Docs: [Crypto::Subtle](https://crystal-lang.org/api/latest/Crypto/Subtle.html), [OpenSSL::HMAC](https://crystal-lang.org/api/latest/OpenSSL/HMAC.html), [Digest](https://crystal-lang.org/api/latest/Digest.html)
   class TimingUnsafeComparison < Base
     include RequestData
 
