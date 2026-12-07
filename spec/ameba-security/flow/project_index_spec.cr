@@ -492,6 +492,15 @@ module Ameba::Security::Flow
         index.reaches(Crystal::Parser.parse("prose(1)").as(Crystal::Call)).should be_empty
       end
 
+      it "does not raise on a string that is not valid UTF-8" do
+        broken = "def run(v)\n  \"danger \#{v} \\xFF\"\nend"
+        options = HelperOptions.new(hint: /danger/, node_test: ->(node : Crystal::ASTNode) { node.is_a?(Crystal::StringLiteral) && node.value.matches?(/x/) })
+        shared = SharedHelpers.new(project_of(files.merge({"src/broken.cr" => broken})), CallPatternSet.new, options, &SINK)
+        shared.table.named("run").size.should eq 1
+        index = HelperIndex.new(Crystal::Parser.parse(broken), CallPatternSet.new, "src/x.cr", shared, options, broken, &SINK)
+        index.reaches(Crystal::Parser.parse("run(1)").as(Crystal::Call)).should be_empty
+      end
+
       it "keeps the index of a file that mentions a dangerous method" do
         options = HelperOptions.new(hint: /danger/)
         shared = SharedHelpers.new(project_of(files), CallPatternSet.new, options, &SINK)
