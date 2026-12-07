@@ -9,10 +9,10 @@ jobs:
   spec:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         id: crystal
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             lib
@@ -24,10 +24,10 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: crystal-lang/install-crystal@v1
         id: crystal
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             lib
