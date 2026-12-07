@@ -87,6 +87,20 @@ module Ameba::Security::Flow
         end
       end
 
+      {
+        "a plain argument"               => "def run(a)\n  sink\nend",
+        "an argument with a default"     => "def run(a = 1)\n  sink\nend",
+        "a splat argument"               => "def run(*a)\n  sink\nend",
+        "a double splat argument"        => "def run(**a)\n  sink\nend",
+        "a block argument"               => "def run(&a)\n  sink\nend",
+        "a keyword argument"             => "def run(*, a)\n  sink\nend",
+        "an argument with an outer name" => "def run(with a)\n  sink\nend",
+      }.each do |slot, code|
+        it "declares #{slot} as a parameter" do
+          frame_at_sink(code).lookup("a").should_not(be_nil).kind.parameter?.should be_true
+        end
+      end
+
       it "is a root frame" do
         frame_at_sink("def run(a)\n  sink\nend").root?.should be_true
       end

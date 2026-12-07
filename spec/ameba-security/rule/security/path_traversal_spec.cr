@@ -82,6 +82,26 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "arguments named like request data" do
+      it "reports a double splat argument one level lower" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          def load(**params)
+            File.read(File.join("public", params["name"]))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports a splat argument the same way" do
+        expect_issue medium_subject, <<-CRYSTAL, may_msg: may_msg
+          def load(*params)
+            File.read(File.join("public", params.first))
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          end
+          CRYSTAL
+      end
+    end
+
     describe "sinks" do
       it "flags a directory call" do
         expect_issue subject, <<-CRYSTAL, directory_msg: directory_msg
