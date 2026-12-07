@@ -7,12 +7,6 @@ module Ameba::Security::Flow
     @source : Crystal::ASTNode?
     @collected = true
 
-    def self.of(ast : Crystal::ASTNode) : ConstantTable
-      table = new
-      table.collect(ast)
-      table
-    end
-
     def self.deferred(ast : Crystal::ASTNode) : ConstantTable
       table = new
       table.defer(ast)
@@ -48,11 +42,6 @@ module Ameba::Security::Flow
 
       expected = name.lchop("::").split("::")
       node.names == expected || canonical(node) == expected
-    end
-
-    def collect(ast : Crystal::ASTNode) : Nil
-      @collected = true
-      ast.accept(self)
     end
 
     def defer(ast : Crystal::ASTNode) : Nil

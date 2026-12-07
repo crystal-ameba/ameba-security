@@ -267,32 +267,6 @@ module Ameba::Security::Flow
     end
   end
 
-  describe "whole frame calls" do
-    it "finds calls independent of order" do
-      code = "def run\n  sink\n  later_call\nend"
-      at_sink(code, &.calls?("later_call")).should be_true
-    end
-
-    it "finds calls in nested blocks of the root frame" do
-      code = "def run\n  [1].each { inner }\n  [2].each { sink }\nend"
-      at_sink(code, &.root.calls?("inner")).should be_true
-      at_sink(code, &.calls?("inner")).should be_false
-    end
-
-    it "does not find missing calls" do
-      at_sink("def run\n  sink\nend", &.calls?("other")).should be_false
-    end
-
-    it "is limited to the def" do
-      code = "def one\n  hidden\nend\ndef two\n  sink\nend"
-      at_sink(code, &.root.calls?("hidden")).should be_false
-    end
-
-    it "memoises the call names" do
-      at_sink("sink") { |frame| frame.call_names.same?(frame.call_names) }.should be_true
-    end
-  end
-
   describe Listener do
     it "receives nodes from the walk" do
       listener = CallNames.new

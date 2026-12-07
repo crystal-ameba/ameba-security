@@ -1,7 +1,7 @@
 require "../../spec_helper"
 
 private def table_of(code : String) : Flow::ConstantTable
-  Flow::ConstantTable.of(Crystal::Parser.parse(code))
+  Flow::ConstantTable.deferred(Crystal::Parser.parse(code))
 end
 
 private def resolved(code : String, expression : String) : String
@@ -56,24 +56,24 @@ module Ameba::Security::Flow
   describe ConstantTable do
     describe "#canonical" do
       it "follows an alias and a constant that holds a path" do
-        table = Flow::ConstantTable.of(Crystal::Parser.parse("alias A = Some::Type\nB = A"))
+        table = Flow::ConstantTable.deferred(Crystal::Parser.parse("alias A = Some::Type\nB = A"))
         table.canonical(Crystal::Parser.parse("A")).should eq %w[Some Type]
         table.canonical(Crystal::Parser.parse("B")).should eq %w[Some Type]
       end
 
       it "follows the first segment of a longer path" do
-        table = Flow::ConstantTable.of(Crystal::Parser.parse("alias A = Some::Type"))
+        table = Flow::ConstantTable.deferred(Crystal::Parser.parse("alias A = Some::Type"))
         table.canonical(Crystal::Parser.parse("A::Inner")).should eq %w[Some Type Inner]
       end
 
       it "stops on a cycle" do
-        table = Flow::ConstantTable.of(Crystal::Parser.parse("alias A = B\nalias B = A"))
+        table = Flow::ConstantTable.deferred(Crystal::Parser.parse("alias A = B\nalias B = A"))
         table.canonical(Crystal::Parser.parse("A")).should_not be_nil
       end
 
       it "stops after a number of hops" do
         code = (0..12).map { |index| "alias T#{index} = T#{index + 1}" }.join("\n")
-        table = Flow::ConstantTable.of(Crystal::Parser.parse(code))
+        table = Flow::ConstantTable.deferred(Crystal::Parser.parse(code))
         table.canonical(Crystal::Parser.parse("T0")).should eq ["T#{ConstantTable::MAX_HOPS}"]
       end
 
@@ -83,7 +83,7 @@ module Ameba::Security::Flow
     end
 
     describe "#named?" do
-      table = Flow::ConstantTable.of(Crystal::Parser.parse("alias Client = HTTP::Client"))
+      table = Flow::ConstantTable.deferred(Crystal::Parser.parse("alias Client = HTTP::Client"))
 
       it "matches the exact name, with or without a leading ::" do
         table.named?(Crystal::Parser.parse("HTTP::Client"), "HTTP::Client").should be_true
