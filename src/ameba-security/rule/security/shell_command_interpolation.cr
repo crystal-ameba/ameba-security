@@ -95,8 +95,14 @@ module Ameba::Rule::Security
       end
     end
 
-    protected def helper_index(ast : Crystal::ASTNode) : Flow::HelperIndex
-      Flow::HelperIndex.new(ast, sanitizer_patterns) { |call, frame| command_argument(call, frame) }
+    protected def helper_index(source : Source) : Flow::HelperIndex
+      Flow::HelperIndex.new(source.ast, sanitizer_patterns, relative_path(source).to_s) { |node, frame| commands(node, frame) }
+    end
+
+    private def commands(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
+      return Array(Crystal::ASTNode).new unless node.is_a?(Crystal::Call)
+
+      [command_argument(node, frame)].compact
     end
 
     protected def command_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
