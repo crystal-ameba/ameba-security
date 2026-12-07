@@ -108,7 +108,7 @@ module Ameba::Security::Flow
       frame = Frame.new(node, helpers: @frame.helpers, annotations: annotations, request_declarations: @frame.request_declarations, constants: @frame.constants)
       within(frame) do
         declare_parameters(node.args, Binding::Kind::Parameter)
-        declare_parameters([node.block_arg].compact, Binding::Kind::Parameter)
+        declare_parameters([node.double_splat, node.block_arg].compact, Binding::Kind::Parameter)
         node.body.accept(self)
       end
       false

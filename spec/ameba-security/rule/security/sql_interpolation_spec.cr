@@ -11,8 +11,95 @@ module Ameba::Rule::Security
     medium = SqlInterpolation.from_yaml("MinConfidence: Medium")
     sourced = SqlInterpolation.from_yaml("ExtraSources: [current_input]")
     sanitized = SqlInterpolation.from_yaml("Sanitizers: [Shield.wrap]")
+    medium_rule = -> { SqlInterpolation.from_yaml("MinConfidence: Medium") }
     low = SqlInterpolation.from_yaml("MinConfidence: Low")
     ignoring = SqlInterpolation.from_yaml("{IgnoredNames: [label], MinConfidence: Medium}")
+
+    describe "the format clause of an insert" do
+      it "does not report the data after it" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          db.exec("INSERT INTO events FORMAT JSONEachRow #{params["row"]}")
+          CRYSTAL
+      end
+
+      it "does not report the data after it in any letter case" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          db.exec("insert into events format jsoneachrow #{params["row"]}")
+          db.exec("Insert Into events Format JSONEachRow #{params["row"]}")
+          CRYSTAL
+      end
+
+      it "does not report any later piece" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          db.exec("INSERT INTO events FORMAT JSONEachRow #{params["a"]}\n#{params["b"]}")
+          CRYSTAL
+      end
+
+      it "does not report the data of a heredoc" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          db.exec(<<-SQL)
+            INSERT INTO events FORMAT JSONEachRow
+            #{params["row"]}
+          SQL
+          CRYSTAL
+      end
+
+      it "does not report the data through a method of the project" do
+        project = project_of({"src/store.cr" => "def store(row)\n  db.exec(\"INSERT INTO events FORMAT JSONEachRow \#{row}\")\nend"})
+        rule = SqlInterpolation.new.tap(&.project = project)
+        expect_no_issues rule, <<-CRYSTAL
+          store(params["row"])
+          CRYSTAL
+      end
+
+      it "still reports a piece in front of the clause" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.exec("INSERT INTO #{params["table"]} FORMAT JSONEachRow #{params["row"]}")
+                               # ^^^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "still reports a value before a format that is not a clause" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.exec("insert into events (format) values (#{params["a"]}) returning id")
+                                                       # ^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "does not change the word elsewhere" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.query("select format('%s', name) from users where id = #{params["id"]}")
+                                                                    # ^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "does not change a statement that is not an insert" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.query("select * from users where format = 'x' and id = #{params["id"]}")
+                                                                    # ^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+    end
+
+    describe "double splat arguments" do
+      it "does not report a key of a double splat argument at high confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def where(**params)
+            params.each do |key, value|
+              db.query("select id from users where #{key} = 1")
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not report a value of a splat argument at high confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def find(*params)
+            db.query("select id from users where id = #{params.first}")
+          end
+          CRYSTAL
+      end
+    end
 
     describe "quoted pieces" do
       it "flags a value traced to request data" do
@@ -31,7 +118,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a string parameter" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(name : String)
             db.query("select id from users where name = '#{name}'")
                                                          # ^^^^ error: %{piece_msg}
@@ -40,7 +127,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a nilable string parameter" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(name : String?)
             db.query("select id from users where name = '#{name}'")
                                                          # ^^^^ error: %{piece_msg}
@@ -49,7 +136,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a string parameter in a heredoc" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(name : String)
             db.query(<<-SQL)
               select id from users
@@ -61,7 +148,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a pattern with wildcards" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(term : String)
             db.query("select id from users where name like '%#{term}%'")
                                                              # ^^^^ error: %{piece_msg}
@@ -70,7 +157,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a quoted piece in a short fragment" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(name : String)
             clause = "where name = '#{name}'"
                                     # ^^^^ error: %{piece_msg}
@@ -79,7 +166,7 @@ module Ameba::Rule::Security
       end
 
       it "flags SQL words in any case" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(name : String)
             db.exec("DELETE FROM users WHERE name = '#{name}'")
                                                      # ^^^^ error: %{piece_msg}
@@ -88,7 +175,7 @@ module Ameba::Rule::Security
       end
 
       it "flags insert and update statements" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def add(name : String)
             db.exec("insert into users (name) values ('#{name}')")
                                                        # ^^^^ error: %{piece_msg}
@@ -99,7 +186,7 @@ module Ameba::Rule::Security
       end
 
       it "flags each quoted piece" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(a : String, b : String)
             db.query("select id from t where a = '#{a}' and b = '#{b}'")
                                                   # ^ error: %{piece_msg}
@@ -168,7 +255,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a quoted piece after like in a short fragment" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(term : String)
             clause = "and name like '#{term}%'"
                                      # ^^^^ error: %{piece_msg}
@@ -265,7 +352,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a union with a string" do
-        expect_issue subject, <<-'CRYSTAL', piece_msg: piece_msg
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
           def find(name : String | Int32)
             db.query("select id from users where name = '#{name}'")
                                                          # ^^^^ error: %{piece_msg}
@@ -413,69 +500,69 @@ module Ameba::Rule::Security
 
     describe "hand-quoted lists" do
       it "flags a list built with join and a block" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(list : Array(String))
             ids = list.join(",") { |i| "'#{i}'" }
             db.query("select id from t where id in (#{ids})")
-                                                    # ^^^ error: %{list_msg}
+                                                    # ^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags a list reassigned from itself" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(filters : Array(String))
             filters = filters.join(",") { |f| "'#{f}'" }
             db.query("select id from t where filter in (#{filters})")
-                                                        # ^^^^^^^ error: %{list_msg}
+                                                        # ^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags a list built inside the string" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(list : Array(String))
             query = "select id from t where id in (#{list.join(",") { |i| "'#{i}'" }})"
-                                                   # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                                   # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags a list built with map and join" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(list : Array(String))
             db.query("select id from t where id in (#{list.map { |i| "'#{i}'" }.join(",")})")
-                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags a mapped list held in a local" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(list : Array(String))
             quoted = list.map { |i| "'#{i}'" }
             db.query("select id from t where id in (#{quoted.join(",")})")
-                                                    # ^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                                    # ^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags a list in a lowercase fragment" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(ids : Array(String))
             query = "select a"
             query += " and id in (#{ids.join(",") { |i| "'#{i}'" }})"
-                                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags a list with wildcards around the elements" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(list : Array(String))
             ids = list.join(",") { |i| "'%#{i}%'" }
             db.query("select id from t where id in (#{ids})")
-                                                    # ^^^ error: %{list_msg}
+                                                    # ^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
@@ -489,46 +576,46 @@ module Ameba::Rule::Security
       end
 
       it "flags a list from a local assigned from a string collection parameter" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(names : Array(String))
             picked = names.reject(&.empty?)
             ids = picked.join(",") { |i| "'#{i}'" }
             db.query("select id from t where id in (#{ids})")
-                                                    # ^^^ error: %{list_msg}
+                                                    # ^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags lists from other string collection parameters" do
         %w[Enumerable Indexable Set Iterator].each do |type|
-          expect_issue subject, <<-CRYSTAL, list_msg: list_msg
+          expect_issue medium, <<-CRYSTAL, list_may_msg: list_may_msg
             def find(list : #{type}(String))
               db.query("select id from t where id in (\#{list.join(",") { |i| "'\#{i}'" }})")
-                                                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
             end
             CRYSTAL
         end
       end
 
       it "flags a list from a nilable string collection parameter" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(list : Array(String)?)
             db.query("select id from t where id in (#{list.join(",") { |i| "'#{i}'" }})")
-                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
 
           def other(list : Array(String) | Nil)
             db.query("select id from t where id in (#{list.join(",") { |i| "'#{i}'" }})")
-                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
 
       it "flags a list from a splat of strings" do
-        expect_issue subject, <<-'CRYSTAL', list_msg: list_msg
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
           def find(*names : String)
             db.query("select id from t where id in (#{names.join(",") { |i| "'#{i}'" }})")
-                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_msg}
+                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end
@@ -737,6 +824,160 @@ module Ameba::Rule::Security
           def find(params)
             db.query("select id from items where name = '#{params["name"]}'")
                                                          # ^^^^^^^^^^^^^^ error: %{request_msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "request data passed to a project method" do
+      call_msg = SqlInterpolation::CALL_MSG
+      call_may_msg = SqlInterpolation::CALL_MAY_MSG
+      users = "module Users\n  def self.find_by_name(name : String)\n    x = 1\n    DB.query(\"select * from users where name = '\#{name}'\")\n  end\nend"
+      through = "(through `find_by_name`, src/users.cr:4)"
+
+      reported = ->(rule : SqlInterpolation, code : String, files : Hash(String, String)) do
+        source = Ameba::Source.new(code, "src/handlers/users.cr")
+        with_project(rule, files).test(source)
+        source.issues.map { |issue| {issue.message, issue.location.try(&.line_number)} }
+      end
+
+      it "reports the call that passes request data, at high confidence" do
+        reported.call(SqlInterpolation.new, "Users.find_by_name(params[\"name\"])", {"src/users.cr" => users}).should eq [
+          {"Request data is passed to a method that builds it into SQL by text #{through}; bind it as a query parameter", 1},
+        ]
+        call_msg.should eq "Request data is passed to a method that builds it into SQL by text %s; bind it as a query parameter"
+      end
+
+      it "reports request data that went through another call at medium confidence" do
+        code = "Users.find_by_name(clean(params[\"name\"]))"
+        reported.call(SqlInterpolation.new, code, {"src/users.cr" => users}).should be_empty
+        reported.call(medium_rule.call, code, {"src/users.cr" => users}).should eq [
+          {"Request data may be passed to a method that builds it into SQL by text #{through}; bind it as a query parameter", 1},
+        ]
+        call_may_msg.should contain "may be passed"
+      end
+
+      it "reports a value that was handed to the call in a local" do
+        code = "name = params[\"name\"]\nUsers.find_by_name(name)"
+        reported.call(SqlInterpolation.new, code, {"src/users.cr" => users}).map(&.[1]).should eq [2]
+      end
+
+      it "reports a piece that is not quoted" do
+        files = {"src/users.cr" => "module Users\n  def self.drop(id)\n    DB.exec(\"delete from users where id = \#{id}\")\n  end\nend"}
+        reported.call(SqlInterpolation.new, "Users.drop(params[\"id\"])", files).size.should eq 1
+      end
+
+      it "reports a quoted list" do
+        files = {"src/users.cr" => "module Users\n  def self.find_all(ids : Array(String))\n    DB.query(\"select * from users where id in (\#{ids.map { |i| \"'\#{i}'\" }.join(\",\")})\")\n  end\nend"}
+        reported.call(SqlInterpolation.new, "Users.find_all(params[\"ids\"].split(\",\"))", files).size.should eq 1
+      end
+
+      it "reports one entry for each argument" do
+        files = {"src/users.cr" => "module Users\n  def self.find_by(a, b)\n    DB.query(\"select * from users where a = '\#{a}' and b = '\#{b}'\")\n  end\nend"}
+        reported.call(SqlInterpolation.new, "Users.find_by(params[\"a\"], params[\"b\"])", files).size.should eq 2
+        reported.call(SqlInterpolation.new, "Users.find_by(params[\"a\"], 1)", files).size.should eq 1
+      end
+
+      it "matches a top-level method of another file (case 1)" do
+        files = {"src/helpers.cr" => "def find_user(name)\n  DB.query(\"select * from users where name = '\#{name}'\")\nend"}
+        reported.call(SqlInterpolation.new, "find_user(params[\"name\"])", files).size.should eq 1
+        reported.call(SqlInterpolation.new, "find_user(\"bob\")", files).should be_empty
+      end
+
+      it "matches a class method by the name of its type (case 2)" do
+        reported.call(SqlInterpolation.new, "Users.find_by_name(params[\"name\"])", {"src/users.cr" => users}).size.should eq 1
+        reported.call(SqlInterpolation.new, "Accounts.find_by_name(params[\"name\"])", {"src/users.cr" => users}).should be_empty
+      end
+
+      it "matches the only method with a name on another receiver (case 3)" do
+        files = {"src/repo.cr" => "class Repo\n  def drop_row(name)\n    DB.exec(\"delete from rows where name = '\#{name}'\")\n  end\nend"}
+        reported.call(SqlInterpolation.new, "repo.drop_row(params[\"name\"])", files).size.should eq 1
+        reported.call(SqlInterpolation.new, "repo.drop_row(params[\"name\"])", files.merge({"src/other.cr" => "def drop_row(x)\nend"})).should be_empty
+      end
+
+      it "follows two methods" do
+        files = {
+          "src/handlers.cr" => "def lookup(name)\n  Users.find_by_name(name)\nend",
+          "src/users.cr"    => users,
+        }
+        result = reported.call(SqlInterpolation.new, "lookup(params[\"name\"])", files)
+        result.size.should eq 1
+        result.first[0].should contain "(through `lookup`, src/users.cr:4)"
+      end
+
+      it "does not follow a fourth method" do
+        files = {
+          "src/a.cr"     => "def first(x)\n  second(x)\nend",
+          "src/b.cr"     => "def second(x)\n  third(x)\nend",
+          "src/c.cr"     => "def third(x)\n  Users.find_by_name(x)\nend",
+          "src/users.cr" => users,
+        }
+        reported.call(SqlInterpolation.new, "first(params[\"name\"])", files).should be_empty
+        reported.call(SqlInterpolation.new, "second(params[\"name\"])", files).size.should eq 1
+      end
+
+      it "does not report values that are not request data" do
+        files = {"src/users.cr" => users}
+        [
+          "Users.find_by_name(\"bob\")",
+          "Users.find_by_name(Settings::NAME)",
+          "Users.find_by_name(42.to_s)",
+          "Users.find_by_name(Digest::SHA256.hexdigest(params[\"name\"]))",
+          "digest = Digest::SHA256.hexdigest(params[\"name\"])\nUsers.find_by_name(digest)",
+          "Users.find_by_name(user.name)",
+        ].each { |code| reported.call(SqlInterpolation.new, code, files).should be_empty }
+      end
+
+      it "does not report a parameter with a scalar type" do
+        files = {"src/users.cr" => "module Users\n  def self.find_by_id(id : Int32)\n    DB.query(\"select * from users where id = '\#{id}'\")\n  end\nend"}
+        reported.call(SqlInterpolation.new, "Users.find_by_id(params[\"id\"])", files).should be_empty
+      end
+
+      it "does not report a piece that the method sanitizes" do
+        files = {"src/users.cr" => "module Users\n  def self.find_by_name(name)\n    DB.query(\"select * from users where name = '\#{escape_literal(name)}'\")\n  end\nend"}
+        reported.call(SqlInterpolation.new, "Users.find_by_name(params[\"name\"])", files).should be_empty
+      end
+
+      it "does not index migration files of the project" do
+        files = {"src/db/migrations/001_users.cr" => users}
+        reported.call(SqlInterpolation.new, "Users.find_by_name(params[\"name\"])", files).should be_empty
+      end
+
+      it "does not report in a migration file" do
+        source = Ameba::Source.new("Users.find_by_name(params[\"name\"])", "db/migrate/002_more.cr")
+        with_project(SqlInterpolation.new, {"src/users.cr" => users}).test(source)
+        source.issues.should be_empty
+      end
+
+      it "takes the file under test from the source" do
+        source = Ameba::Source.new("module Users\n  def self.find_by_name(name)\n    DB.query(\"select 1\")\n  end\nend\nUsers.find_by_name(params[\"name\"])", "src/users.cr")
+        with_project(SqlInterpolation.new, {"src/users.cr" => users}).test(source)
+        source.issues.should be_empty
+      end
+    end
+
+    describe "values of unknown origin inside a method" do
+      it "reports a string parameter at medium confidence only" do
+        code = "def find(name : String)\n  db.query(\"select id from users where name = '\#{name}'\")\nend"
+        expect_no_issues subject, code
+        expect_issue medium, <<-'CRYSTAL', piece_msg: piece_msg
+          def find(name : String)
+            db.query("select id from users where name = '#{name}'")
+                                                         # ^^^^ error: %{piece_msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports a typed list at medium confidence only" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def find(list : Array(String))
+            db.query("select id from t where id in (#{list.join(",") { |i| "'#{i}'" }})")
+          end
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', list_may_msg: list_may_msg
+          def find(list : Array(String))
+            db.query("select id from t where id in (#{list.join(",") { |i| "'#{i}'" }})")
+                                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
       end

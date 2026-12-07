@@ -1,79 +1,66 @@
 module Ameba::Security::Flow
   class HelperIndex
-    alias Sink = (Crystal::Call, Frame) -> Crystal::ASTNode?
+    MAX_HOPS = 3
 
-    private record Helper, definition : Crystal::Def, parameters : Set(String) do
-      def argument_for(call : Crystal::Call) : Crystal::ASTNode?
-        definition.args.each_with_index do |arg, index|
-          next unless arg.name.in?(parameters)
+    alias Sink = Crystal::ASTNode, Frame -> Array(Crystal::ASTNode)
 
-          argument = positional(call, index) || named(call, arg)
-          return argument if argument
-        end
-      end
-
-      private def positional(call, index) : Crystal::ASTNode?
-        splat_index = definition.splat_index
-        return if splat_index && index >= splat_index
-
-        call.args[index]?
-      end
-
-      private def named(call, arg) : Crystal::ASTNode?
-        call.named_args.try(&.find(&.name.== arg.external_name.to_s)).try(&.value)
-      end
-    end
-
-    @helpers : Hash(String, Array(Helper))?
+    @scope : HelperScope?
+    @detects : Bool?
+    @detects_known = false
 
     def self.empty : HelperIndex
-      new(Crystal::Nop.new) { |_call, _frame| nil }
+      new(Crystal::Nop.new) { Array(Crystal::ASTNode).new }
     end
 
-    def initialize(@ast : Crystal::ASTNode, @sanitizers : CallPatternSet = CallPatternSet.new, &@sink : Sink)
+    def initialize(
+      @ast : Crystal::ASTNode,
+      @sanitizers : CallPatternSet = CallPatternSet.new,
+      @path : String = "",
+      @shared : SharedHelpers? = nil,
+      @options : HelperOptions = HelperOptions.new,
+      @text : String? = nil,
+      &@sink : Sink
+    )
+    end
+
+    def reaches(call : Crystal::Call) : Array(HelperReach)
+      scope.reaches(call, @path)
     end
 
     def dangerous_argument(call : Crystal::Call) : Crystal::ASTNode?
-      return unless receiverless?(call)
-
-      helpers[call.name]?.try &.each do |helper|
-        argument = helper.argument_for(call)
-        return argument if argument
-      end
+      reaches(call).first?.try(&.argument)
     end
 
-    private def receiverless?(call : Crystal::Call) : Bool
-      obj = call.obj
-      obj.nil? || (obj.is_a?(Crystal::Var) && obj.name == "self")
+    private def scope : HelperScope
+      @scope ||= build_scope
     end
 
-    private def helpers : Hash(String, Array(Helper))
-      @helpers ||= build
+    private def build_scope : HelperScope
+      shared = @shared
+      return HelperScope.new(nil, HelperTable.empty, nil) unless relevant?(shared)
+
+      drafts = HelperScan.new(@ast, @path, @sanitizers, @options, detects?, &@sink).drafts
+      scope = HelperScope.new(shared.try(&.project), HelperTable.new(drafts.map(&.method)), shared.try(&.table), @path, shared ? @ast : nil)
+      HelperPropagation.new(scope, @sanitizers).run(drafts, shared ? MAX_HOPS : 1)
+      scope
     end
 
-    private def build : Hash(String, Array(Helper))
-      found = Hash(Crystal::Def, Set(String)).new
-      found.compare_by_identity
-      Visitor.new(@ast) do |node, frame|
-        next unless node.is_a?(Crystal::Call) && (definition = frame.root.node).is_a?(Crystal::Def)
-        next unless argument = @sink.call(node, frame)
+    private def relevant?(shared : SharedHelpers?) : Bool
+      text = @text
+      return true if shared.nil? || text.nil? || @options.hint.nil?
 
-        reaching_parameters(definition, argument, frame).each do |name|
-          (found[definition] ||= Set(String).new) << name
-        end
-      end
-
-      index = Hash(String, Array(Helper)).new
-      found.each do |definition, parameters|
-        (index[definition.name] ||= Array(Helper).new) << Helper.new(definition, parameters)
-      end
-      index
+      detects? || shared.mentions_dangerous?(text)
     end
 
-    private def reaching_parameters(definition : Crystal::Def, argument : Crystal::ASTNode, frame : Frame) : Array(String)
-      definition.args.map(&.name).select do |name|
-        Tracer.new([ParamSource.new(name)] of TaintSource, @sanitizers).origin(argument, frame)
-      end
+    private def detects? : Bool
+      @detects = detection unless @detects_known
+      @detects_known = true
+      @detects || false
+    end
+
+    private def detection : Bool
+      text = @text
+      text.nil? || (@options.hint_matches?(text) && @options.candidate_in?(@ast))
     end
   end
 end

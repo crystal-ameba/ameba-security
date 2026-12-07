@@ -118,7 +118,7 @@ Options that hold call names accept a bare name or a class method. `escape` matc
 
 - Spec files, and test, example, sample and benchmark folders. Code under `src` is always checked.
 - Code inside macros.
-- Values that cross a method or file boundary. A rule follows a value inside one method.
+- Values that cross a method or file boundary. `SqlInterpolation` follows a value into methods of the same project, up to three calls deep, when the call can be matched to one method; the other rules follow a value inside one method. The linter must be run from the project root for this, because the project files are read from the working directory.
 - The order of assignments. A variable that gets request data anywhere in a method counts as request data at every use.
 - `SqlInterpolation` skips migration folders. `SecretEnvFallback` skips files named after a development or test environment, such as `development.cr`.
 

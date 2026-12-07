@@ -16,7 +16,7 @@ module Ameba::Security::Flow
     ARGUMENT_METHODS    = %w[+ % join sprintf] + REPLACEMENT_METHODS
     LOOKUP_METHODS      = ["[]", "[]?", "dig", "dig?", "fetch"]
 
-    STDLIB_TYPES = Set.new({{ read_file("#{__DIR__}/stdlib_types.txt").lines }})
+    STDLIB_TYPES = Set.new({{ run("./stdlib/lists", "types").stringify.lines }})
 
     enum Route
       Direct
