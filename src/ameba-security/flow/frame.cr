@@ -29,7 +29,6 @@ module Ameba::Security::Flow
     getter bindings = Hash(String, Binding).new
     getter enclosing = Array(Crystal::ASTNode).new
     getter annotations : Array(Crystal::Annotation)
-    @call_names : Set(String)?
     @request_declarations : RequestDeclarations?
     @constants : ConstantTable?
 
@@ -83,14 +82,6 @@ module Ameba::Security::Flow
       (parent.try(&.ancestors) || Array(Crystal::ASTNode).new) + enclosing
     end
 
-    def calls?(name : String) : Bool
-      call_names.includes?(name)
-    end
-
-    def call_names : Set(String)
-      @call_names ||= CallNameCollector.new(node).names
-    end
-
     def root? : Bool
       parent.nil?
     end
@@ -118,25 +109,6 @@ module Ameba::Security::Flow
       binding = lookup(name) || declare(name)
       binding.assignments << Assignment.new(value, self)
       binding
-    end
-  end
-end
-
-module Ameba::Security::Flow
-  private class CallNameCollector < Crystal::Visitor
-    getter names = Set(String).new
-
-    def initialize(node : Crystal::ASTNode)
-      node.accept(self)
-    end
-
-    def visit(node : Crystal::Call)
-      names << node.name
-      true
-    end
-
-    def visit(node : Crystal::ASTNode)
-      true
     end
   end
 end

@@ -6,7 +6,7 @@ private def indirect_of(code : String) : String?
   visit_flow(code) do |node, frame|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    result = tracer.indirect_origin(node.args.first, frame)
+    result = tracer.reach(node.args.first, frame).try { |found| found.origin if found.route.through_call? }
   end
   result.try(&.to_s)
 end

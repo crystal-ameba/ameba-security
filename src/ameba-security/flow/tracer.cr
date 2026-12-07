@@ -60,10 +60,6 @@ module Ameba::Security::Flow
       trace(node, frame, State.new(Set(Binding).new, 0))
     end
 
-    def indirect_origin(node : Crystal::ASTNode, frame : Frame) : Crystal::ASTNode?
-      reach(node, frame).try { |found| found.origin if found.route.through_call? }
-    end
-
     def reach(node : Crystal::ASTNode, frame : Frame) : Reach?
       Route.each do |route|
         found = trace(node, frame, State.new(Set(Binding).new, 0, route))
