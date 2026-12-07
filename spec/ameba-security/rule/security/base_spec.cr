@@ -96,6 +96,15 @@ module Ameba::Rule::Security
       subject.severity.should eq Ameba::Severity::Warning
     end
 
+    it "links every rule file from the documentation of its rule" do
+      repository = "https://github.com/crystal-ameba/ameba-security/blob/main/"
+      links = Ameba::Rule.rules.map(&.documentation_url)
+      rule_files = Dir.glob("src/ameba-security/rule/security/*.cr").reject(&.ends_with?("/base.cr"))
+
+      rule_files.should_not be_empty
+      rule_files.each { |path| links.should contain(repository + path) }
+    end
+
     it "reports only high confidence findings by default" do
       subject.min_confidence.should eq Ameba::Security::Confidence::High
       expect_issue subject, <<-CRYSTAL
