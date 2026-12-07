@@ -11,11 +11,11 @@ module Ameba::Rule::Security
   # can change, `NonProductionFileNames` and `EnvironmentPredicates` are
   # conventions too. A `key` alone is not one of the words, because a key is
   # often a name, such as the session key that names a cookie: add `key` when
-  # the keys of the project are secrets. A fallback of `true` or `false` is a
-  # switch and is not reported, and neither is a number. A fallback added with
-  # `try` or after a `nil` branch is not covered. With default settings the
-  # rule reports a literal fallback of a secret-named variable written
-  # directly after the read.
+  # the keys of the project are secrets. A fallback such as `true`, `false`,
+  # `yes` or `off` is a switch and is not reported, and neither is a number or
+  # an empty text. A fallback added with `try` or after a `nil` branch is not
+  # covered. With default settings the rule reports a literal fallback of a
+  # secret-named variable written directly after the read.
   #
   # For example, this is considered invalid:
   #
@@ -67,8 +67,7 @@ module Ameba::Rule::Security
     OR_ASSIGN            = "||"
     CONCATENATION        = "+"
     COMPARISONS          = %w[== != === =~ !~ in? includes? starts_with? ends_with? matches?]
-    MIN_LITERAL_SIZE     = 4
-    SWITCH_VALUES        = %w[true false]
+    SWITCH_VALUES        = %w[true false yes no on off]
     MAX_DEPTH            = 8
     CONSTANT_PLACEHOLDER = "x"
 
@@ -172,7 +171,7 @@ module Ameba::Rule::Security
     private def literal?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
       return false unless value = literal_text(node, frame)
 
-      value.size >= MIN_LITERAL_SIZE && value.to_f64?.nil? && !value.in?(SWITCH_VALUES) && !allowed_literals.includes?(value)
+      !value.empty? && value.to_f64?.nil? && !value.in?(SWITCH_VALUES) && !allowed_literals.includes?(value)
     end
 
     private def literal_text(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : String?

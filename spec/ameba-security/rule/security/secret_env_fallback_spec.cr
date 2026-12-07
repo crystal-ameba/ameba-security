@@ -290,11 +290,19 @@ module Ameba::Rule::Security
     end
 
     describe "fallback literals" do
-      it "allows empty and short literals" do
+      it "allows empty literals" do
         expect_no_issues subject, <<-CRYSTAL
           a = ENV.fetch("API_KEY", "")
-          b = ENV.fetch("API_KEY", "abc")
-          c = ENV["API_KEY"]? || ""
+          b = ENV["API_KEY"]? || ""
+          CRYSTAL
+      end
+
+      it "reports short literals" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          a = ENV.fetch("API_KEY", "abc")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          b = ENV["SESSION_SECRET"]? || "x"
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
@@ -304,11 +312,15 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows a true or false fallback, which is a switch" do
+      it "allows a fallback that is a switch" do
         expect_no_issues low, <<-CRYSTAL
           a = ENV.fetch("PASSWORD_LOGIN_ENABLED", "true") == "true"
           b = ENV["REQUIRE_TOKEN"]? || "false"
           c = ENV.fetch("PASSWORD") { "true" }
+          d = ENV.fetch("PASSWORD_LOGIN", "yes")
+          e = ENV["REQUIRE_TOKEN"]? || "no"
+          f = ENV.fetch("TOKEN_AUTH", "on")
+          g = ENV["TOKEN_AUTH"]? || "off"
           CRYSTAL
       end
 
