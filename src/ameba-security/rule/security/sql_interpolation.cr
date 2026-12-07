@@ -4,11 +4,18 @@ module Ameba::Rule::Security
   # A rule that disallows building SQL from interpolated values.
   #
   # Request data that is seen going into a SQL string is reported at any
-  # position, quoted or not. A value of unknown origin is reported only
-  # between single quotes, or as an element of a list that is quoted one by
-  # one, because only there the code itself builds the literal. With default
-  # settings the first case (high confidence) is reported; `MinConfidence:
-  # Medium` shows the second. A string counts as SQL by its text, not by the
+  # position, quoted or not, with high confidence. A call that passes request
+  # data to a method of the same project that builds its parameter into SQL by
+  # text is reported at the call, with high confidence when the data is seen
+  # directly and with medium confidence when it went through other calls. A
+  # call is matched to one method by its receiver and name, up to three
+  # methods deep; the linter must run from the project root to read the
+  # project files. A value of unknown origin is reported with medium
+  # confidence, only between single quotes or as an element of a list that is
+  # quoted one by one, because only there the code itself builds the literal.
+  # With default settings only high confidence is reported; `MinConfidence:
+  # Medium` shows the rest. In an insert, the text after a `FORMAT` clause is
+  # data, not SQL, and is not reported. A string counts as SQL by its text, not by the
   # call that receives it, and only interpolated strings are examined:
   # `String.build`, `+` and `%` are not followed. Doubling quotes with `gsub`
   # lowers the level by one step, since backslashes may still need escaping.
@@ -63,8 +70,11 @@ module Ameba::Rule::Security
     REQUEST_MAY_MSG = "Request data may be built into SQL by text; bind it as a query parameter"
     LIST_MSG        = "List is quoted by hand for SQL; bind each element as a query parameter"
     LIST_MAY_MSG    = "List may be quoted by hand for SQL; bind each element as a query parameter"
+    CALL_MSG        = "Request data is passed to a method that builds it into SQL by text %s; bind it as a query parameter"
+    CALL_MAY_MSG    = "Request data may be passed to a method that builds it into SQL by text %s; bind it as a query parameter"
 
     MIGRATION_FOLDERS = %w[migrations migration migrate]
+    HELPER_OPTIONS    = Flow::HelperOptions.new(scalar_parameters: false, excluded_folders: MIGRATION_FOLDERS, hint: Shapes::HINT, node_test: ->(node : Crystal::ASTNode) { Shapes.statement?(node) })
 
     @[YAML::Field(ignore: true)]
     @sanitizer_patterns : Flow::CallPatternSet?
@@ -72,12 +82,19 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     @request_tracer : Flow::Tracer?
 
+    @[YAML::Field(ignore: true)]
+    @shapes : Shapes?
+
     protected def examine(source : Source) : Nil
       return if migration?(source)
 
-      scan = Scan.new(sanitizer_patterns, ignored_names, request_tracer)
-      Flow::Visitor.walk(source.ast, scan)
+      scan = Scan.new(shapes, request_tracer)
+      Flow::Visitor.walk(source.ast, scan, helper_index(source))
       scan.findings.each { |finding| report(source, finding.node, finding.message, finding.confidence) }
+    end
+
+    protected def helper_index(source : Source) : Flow::HelperIndex
+      project_helper_index(source, sanitizer_patterns, HELPER_OPTIONS) { |node, frame| shapes.dangerous(node, frame) }
     end
 
     private def migration?(source : Source) : Bool
@@ -92,78 +109,141 @@ module Ameba::Rule::Security
       @sanitizer_patterns ||= Flow::CallPatternSet.from_config(sanitizers)
     end
 
+    private def shapes : Shapes
+      @shapes ||= Shapes.new(sanitizer_patterns, ignored_names)
+    end
+
     private record Finding, node : Crystal::ASTNode, message : String, confidence : Confidence
 
-    private class Scan
-      include Flow::Listener
+    private record Piece, node : Crystal::ASTNode, quoted : Bool, statement : Bool, list : {Crystal::Call, Flow::Frame}?
+
+    private class Shapes
+      SELECT = "select"
+      INSERT = "insert"
+      INTO   = "into"
+      UPDATE = "update"
+      SET    = "set"
+      DELETE = "delete"
+      FROM   = "from"
+      WHERE  = "where"
+      IN     = "in"
+      SHOW   = "show"
+      LIKE   = "like"
+      VALUES = "values"
+      FORMAT = "format"
+
+      INSERT_STATEMENT = /\b#{INSERT}\s+#{INTO}\b/i
+      FORMAT_CLAUSE    = /\b#{FORMAT}\s+[A-Za-z]\w*/i
 
       SQL_PATTERNS = [
-        /\bselect\b[^']+\bfrom\b/im,
-        /\binsert\s+into\b/i,
-        /\bupdate\b[^']+\bset\b/im,
-        /\bdelete\s+from\b/i,
-        /\bwhere\b.*[=<>]/im,
-        /\bin\s*\(/i,
-        /\bshow\s+\w+\s+like\b/i,
-        /\bvalues\s*\(\s*'/i,
+        /\b#{SELECT}\b[^']+\b#{FROM}\b/im,
+        INSERT_STATEMENT,
+        /\b#{UPDATE}\b[^']+\b#{SET}\b/im,
+        /\b#{DELETE}\s+#{FROM}\b/i,
+        /\b#{WHERE}\b.*[=<>]/im,
+        /\b#{IN}\s*\(/i,
+        /\b#{SHOW}\s+\w+\s+#{LIKE}\b/i,
+        /\b#{VALUES}\s*\(\s*'/i,
       ]
 
-      QUOTE            = "'"
-      WILDCARD         = "%"
-      LEADING_QUOTE    = /'%?\z/
-      TRAILING_QUOTE   = /\A%?'/
-      LITERAL_GAP      = "\0"
-      LIKE_BEFORE      = /\b(?:where|and|or|on)\s+[\w."`]+\s+(?:not\s+)?i?like\s+'%?\z/i
-      GSUB             = "gsub"
-      QUOTE_CHAR       = '\''
-      SELF             = "self"
-      JOIN             = "join"
-      MAP              = "map"
-      TEXT_TYPE        = "String"
-      NIL_TYPE         = "Nil"
-      TEXT_COLLECTIONS = %w[Array Enumerable Indexable Set Iterator]
-      QUOTED_ELEMENT   = 3
-      LIST_BEFORE      = [QUOTE, QUOTE + WILDCARD]
-      LIST_AFTER       = [QUOTE, WILDCARD + QUOTE]
+      BLANK      = "(?:\\s|\\\\[nrt]|\\\\\\n)"
+      WORD_START = "(?:(?<![A-Za-z_])|(?<=\\\\[abefnrtv])|(?<=\\\\x[0-9A-Fa-f]{2})|(?<=\\\\u[0-9A-Fa-f]{4}))"
+      ANYWHERE   = "[\\s\\S]*?"
+      HINT_FORMS = [
+        "#{SELECT}(?=#{ANYWHERE}#{FROM})",
+        "#{INSERT}#{BLANK}+#{INTO}",
+        "#{UPDATE}(?=#{ANYWHERE}#{SET})",
+        "#{DELETE}#{BLANK}+#{FROM}",
+        "#{WHERE}(?=#{ANYWHERE}[=<>])",
+        "#{WORD_START}#{IN}#{BLANK}*\\(",
+        "#{SHOW}#{BLANK}+\\w+#{BLANK}+#{LIKE}",
+        "#{VALUES}#{BLANK}*\\(#{BLANK}*'",
+        "#{LIKE}#{BLANK}+'",
+      ]
+      HINT = Regex.new("\\A(?=#{ANYWHERE}\\#\\{)(?=#{ANYWHERE}(?:#{HINT_FORMS.join('|')}))", Regex::Options::IGNORE_CASE)
 
-      @findings = [] of Finding
-      @lists = [] of Crystal::Call
-      @consumed = Set(UInt64).new
+      QUOTE          = "'"
+      WILDCARD       = "%"
+      LEADING_QUOTE  = /'%?\z/
+      TRAILING_QUOTE = /\A%?'/
+      LITERAL_GAP    = "\0"
+      LIKE_BEFORE    = /\b(?:where|and|or|on)\s+[\w."`]+\s+(?:not\s+)?i?like\s+'%?\z/i
+      SELF           = "self"
+      JOIN           = "join"
+      MAP            = "map"
+      QUOTED_ELEMENT = 3
+      LIST_BEFORE    = [QUOTE, QUOTE + WILDCARD]
+      LIST_AFTER     = [QUOTE, WILDCARD + QUOTE]
 
-      def initialize(@sanitizers : Flow::CallPatternSet, @ignored : Array(String), @request_tracer : Flow::Tracer)
+      def self.statement?(node : Crystal::ASTNode) : Bool
+        return false unless node.is_a?(Crystal::StringInterpolation)
+
+        text = node.expressions.compact_map(&.as?(Crystal::StringLiteral)).join(LITERAL_GAP, &.value)
+        SQL_PATTERNS.any?(&.matches?(text))
       end
 
-      def on_node(node : Crystal::StringInterpolation, frame : Flow::Frame) : Nil
-        statement = sql?(node)
-        pieces = node.expressions
+      def initialize(@sanitizers : Flow::CallPatternSet, @ignored : Array(String))
+      end
 
-        pieces.each_with_index do |piece, index|
+      def dangerous(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
+        found = Array(Crystal::ASTNode).new
+        return found unless node.is_a?(Crystal::StringInterpolation)
+
+        pieces(node, frame).each do |piece|
+          found << piece.node if piece.list ? piece.statement : !fixed?(piece.node, frame)
+        end
+        found
+      end
+
+      def pieces(string : Crystal::StringInterpolation, frame : Flow::Frame) : Array(Piece)
+        statement = sql?(string)
+        expressions = string.expressions
+        found = Array(Piece).new
+        expressions.each_with_index do |piece, index|
           next if piece.is_a?(Crystal::StringLiteral)
+          break if statement && data_follows?(expressions, index)
 
-          if found = quoted_list(piece, frame)
-            list, list_frame = found
-            @consumed << list.object_id
-            @findings << list_finding(piece, list, list_frame) if statement
-          elsif statement
-            check_piece(piece, frame, between_quotes?(pieces, index))
-          elsif like_before?(pieces, index) && between_quotes?(pieces, index)
-            check_piece(piece, frame, true)
-          end
+          list = quoted_list(piece, frame)
+          quoted = between_quotes?(expressions, index)
+          found << Piece.new(piece, quoted, statement, list) if list || statement || (quoted && like_before?(expressions, index))
+        end
+        found
+      end
+
+      def fixed?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+        Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || @sanitizers.matches?(piece, frame)
+      end
+
+      def quoted_join?(join : Crystal::Call, frame : Flow::Frame) : Bool
+        return false if fixed_source?(join.obj)
+        return quoted_block?(join.block, frame) if join.block
+
+        quoted_mapping?(join.obj, frame)
+      end
+
+      def constant_rooted?(node : Crystal::ASTNode?) : Bool
+        case node
+        when Crystal::Path then true
+        when Crystal::Call then node.args.empty? && constant_rooted?(node.obj)
+        else                    false
         end
       end
 
-      def on_node(node : Crystal::Call, frame : Flow::Frame) : Nil
-        @lists << node if node.name == JOIN && quoted_join?(node, frame)
-      end
-
-      def findings : Array(Finding)
-        unconsumed = @lists.reject { |list| @consumed.includes?(list.object_id) }
-        @findings + unconsumed.map { |list| Finding.new(list, LIST_MSG, Confidence::Medium) }
+      def ignored?(node : Crystal::ASTNode?) : Bool
+        case node
+        when Crystal::Var  then node.name == SELF || node.name.in?(@ignored)
+        when Crystal::Call then node.name.in?(@ignored) || ignored?(node.obj)
+        else                    false
+        end
       end
 
       private def sql?(node : Crystal::StringInterpolation) : Bool
-        text = node.expressions.compact_map(&.as?(Crystal::StringLiteral)).join(LITERAL_GAP, &.value)
-        SQL_PATTERNS.any?(&.matches?(text))
+        self.class.statement?(node)
+      end
+
+      private def data_follows?(expressions : Array(Crystal::ASTNode), index : Int32) : Bool
+        text = expressions[0...index].compact_map(&.as?(Crystal::StringLiteral)).join(LITERAL_GAP, &.value)
+        text.matches?(INSERT_STATEMENT) && text.matches?(FORMAT_CLAUSE)
       end
 
       private def like_before?(expressions : Array(Crystal::ASTNode), index : Int32) : Bool
@@ -183,146 +263,12 @@ module Ameba::Rule::Security
         literals.join(&.as(Crystal::StringLiteral).value)
       end
 
-      private def check_piece(piece : Crystal::ASTNode, frame : Flow::Frame, quoted : Bool) : Nil
-        return if fixed?(piece, frame)
-
-        reach = @request_tracer.reach(piece, frame)
-        return add_finding(piece, PIECE_MSG, unknown_confidence(piece, frame)) if reach.nil? && quoted
-        return unless reach
-
-        direct = reach.direct
-        add_finding(piece, direct ? REQUEST_MSG : REQUEST_MAY_MSG, direct ? Confidence::High : Confidence::Medium)
-      end
-
-      private def add_finding(piece : Crystal::ASTNode, message : String, confidence : Confidence?) : Nil
-        confidence = confidence.try(&.lower) if quote_escaped?(piece)
-        @findings << Finding.new(piece, message, confidence) if confidence
-      end
-
-      private def fixed?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-        Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || @sanitizers.matches?(piece, frame)
-      end
-
-      private def unknown_confidence(piece : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
-        return if constant_rooted?(piece) || ignored?(piece) || typed_parameter?(piece, frame) { |restriction, _| Flow::RequestTypes.scalar?(restriction) }
-
-        typed_parameter?(piece, frame) { |restriction, _| text_type?(restriction) } ? Confidence::High : Confidence::Medium
-      end
-
-      private def list_finding(piece : Crystal::ASTNode, list : Crystal::Call, frame : Flow::Frame) : Finding
-        elements = list_elements(list, frame)
-        if elements && untrusted_text?(elements, frame) { |restriction, splat| text_collection?(restriction, splat) }
-          Finding.new(piece, LIST_MSG, Confidence::High)
-        else
-          Finding.new(piece, LIST_MAY_MSG, Confidence::Medium)
-        end
-      end
-
-      private def list_elements(join : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
-        return join.obj if join.block
-
-        mapping_source(join.obj, frame)
-      end
-
-      private def mapping_source(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Crystal::ASTNode?
-        case node
-        when Crystal::Call
-          node.obj if node.name == MAP
-        when Crystal::Var
-          binding = frame.lookup(node.name)
-          return unless binding && visited.add?(binding)
-
-          binding.assignments.each do |assignment|
-            source = mapping_source(assignment.value, assignment.frame, visited)
-            return source if source
-          end
-        end
-      end
-
-      private def untrusted_text?(node : Crystal::ASTNode, frame : Flow::Frame, & : Crystal::ASTNode, Bool -> Bool) : Bool
-        return true if @request_tracer.origin(node, frame)
-
-        typed_parameter?(node, frame) { |restriction, splat| yield restriction, splat }
-      end
-
       private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
         fixed?(piece, frame) || constant_rooted?(piece) || ignored?(piece)
       end
 
-      private def quote_escaped?(piece : Crystal::ASTNode) : Bool
-        return false unless piece.is_a?(Crystal::Call) && piece.name == GSUB
-
-        replaced = piece.args.first?
-        case replaced
-        when Crystal::StringLiteral then replaced.value == QUOTE
-        when Crystal::CharLiteral   then replaced.value == QUOTE_CHAR
-        when Crystal::HashLiteral   then replaced.entries.any? { |entry| quote_char?(entry.key) }
-        else                             false
-        end
-      end
-
-      private def quote_char?(node : Crystal::ASTNode) : Bool
-        node.is_a?(Crystal::CharLiteral) && node.value == QUOTE_CHAR
-      end
-
       private def fixed_source?(node : Crystal::ASTNode?) : Bool
         constant_rooted?(node) || ignored?(node)
-      end
-
-      private def constant_rooted?(node : Crystal::ASTNode?) : Bool
-        case node
-        when Crystal::Path then true
-        when Crystal::Call then node.args.empty? && constant_rooted?(node.obj)
-        else                    false
-        end
-      end
-
-      private def ignored?(node : Crystal::ASTNode?) : Bool
-        case node
-        when Crystal::Var  then node.name == SELF || node.name.in?(@ignored)
-        when Crystal::Call then node.name.in?(@ignored) || ignored?(node.obj)
-        else                    false
-        end
-      end
-
-      private def typed_parameter?(piece : Crystal::ASTNode, frame : Flow::Frame, & : Crystal::ASTNode, Bool -> Bool) : Bool
-        method = frame.root.node
-        return false unless method.is_a?(Crystal::Def)
-
-        method.args.each_with_index.any? do |arg, index|
-          restriction = arg.restriction
-          next false unless restriction && yield(restriction, index == method.splat_index)
-
-          !Flow::Tracer.new([Flow::ParamSource.new(arg.name)] of Flow::TaintSource).origin(piece, frame).nil?
-        end
-      end
-
-      private def text_collection?(restriction : Crystal::ASTNode, splat : Bool) : Bool
-        case restriction
-        when Crystal::Generic
-          exact_name?(restriction.name, TEXT_COLLECTIONS) &&
-            restriction.type_vars.size == 1 && text_type?(restriction.type_vars.first)
-        when Crystal::Union
-          restriction.types.any? { |type| !nil_type?(type) && text_collection?(type, splat) }
-        else
-          splat && text_type?(restriction)
-        end
-      end
-
-      private def nil_type?(type : Crystal::ASTNode) : Bool
-        exact_name?(type, [NIL_TYPE])
-      end
-
-      private def exact_name?(node : Crystal::ASTNode, names : Array(String)) : Bool
-        node.is_a?(Crystal::Path) && node.names.size == 1 && node.names.first.in?(names)
-      end
-
-      private def text_type?(restriction : Crystal::ASTNode) : Bool
-        case restriction
-        when Crystal::Path  then exact_name?(restriction, [TEXT_TYPE])
-        when Crystal::Union then restriction.types.any? { |type| text_type?(type) }
-        else                     false
-        end
       end
 
       private def quoted_list(piece : Crystal::ASTNode, frame : Flow::Frame) : {Crystal::Call, Flow::Frame}?
@@ -335,13 +281,6 @@ module Ameba::Rule::Security
           return {value, assignment.frame} if value.is_a?(Crystal::Call) && value.name == JOIN && quoted_join?(value, assignment.frame)
         end
         nil
-      end
-
-      private def quoted_join?(join : Crystal::Call, frame : Flow::Frame) : Bool
-        return false if fixed_source?(join.obj)
-        return quoted_block?(join.block, frame) if join.block
-
-        quoted_mapping?(join.obj, frame)
       end
 
       private def quoted_mapping?(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Bool
@@ -369,6 +308,134 @@ module Ameba::Rule::Security
         opening.is_a?(Crystal::StringLiteral) && opening.value.in?(LIST_BEFORE) &&
           closing.is_a?(Crystal::StringLiteral) && closing.value.in?(LIST_AFTER) &&
           !safe?(element, frame)
+      end
+    end
+
+    private class Scan
+      include Flow::Listener
+
+      GSUB       = "gsub"
+      QUOTE      = "'"
+      QUOTE_CHAR = '\''
+      JOIN       = "join"
+      MAP        = "map"
+
+      @findings = [] of Finding
+      @lists = [] of Crystal::Call
+      @consumed = Set(UInt64).new
+
+      def initialize(@shapes : Shapes, @request_tracer : Flow::Tracer)
+      end
+
+      def on_node(node : Crystal::StringInterpolation, frame : Flow::Frame) : Nil
+        @shapes.pieces(node, frame).each do |piece|
+          if found = piece.list
+            list, list_frame = found
+            @consumed << list.object_id
+            @findings << list_finding(piece.node, list, list_frame) if piece.statement
+          else
+            check_piece(piece.node, frame, piece.quoted)
+          end
+        end
+      end
+
+      def on_node(node : Crystal::Call, frame : Flow::Frame) : Nil
+        @lists << node if node.name == JOIN && @shapes.quoted_join?(node, frame)
+        return if node.args.empty? && !node.named_args.try(&.present?)
+
+        frame.helpers.reaches(node).each { |reach| check_call(reach, frame) }
+      end
+
+      def findings : Array(Finding)
+        unconsumed = @lists.reject { |list| @consumed.includes?(list.object_id) }
+        @findings + unconsumed.map { |list| Finding.new(list, LIST_MSG, Confidence::Medium) }
+      end
+
+      private def check_call(reach : Flow::HelperReach, frame : Flow::Frame) : Nil
+        found = @request_tracer.reach(reach.argument, frame)
+        return unless found
+
+        message = found.direct ? CALL_MSG : CALL_MAY_MSG
+        @findings << Finding.new(reach.argument, message % reach.through, found.direct ? Confidence::High : Confidence::Medium)
+      end
+
+      private def check_piece(piece : Crystal::ASTNode, frame : Flow::Frame, quoted : Bool) : Nil
+        return if @shapes.fixed?(piece, frame)
+
+        reach = @request_tracer.reach(piece, frame)
+        return add_finding(piece, PIECE_MSG, unknown_confidence(piece, frame)) if reach.nil? && quoted
+        return unless reach
+
+        direct = reach.direct
+        add_finding(piece, direct ? REQUEST_MSG : REQUEST_MAY_MSG, direct ? Confidence::High : Confidence::Medium)
+      end
+
+      private def add_finding(piece : Crystal::ASTNode, message : String, confidence : Confidence?) : Nil
+        confidence = confidence.try(&.lower) if quote_escaped?(piece)
+        @findings << Finding.new(piece, message, confidence) if confidence
+      end
+
+      private def unknown_confidence(piece : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
+        return if @shapes.constant_rooted?(piece) || @shapes.ignored?(piece) || scalar_parameter?(piece, frame)
+
+        Confidence::Medium
+      end
+
+      private def list_finding(piece : Crystal::ASTNode, list : Crystal::Call, frame : Flow::Frame) : Finding
+        elements = list_elements(list, frame)
+        if elements && @request_tracer.origin(elements, frame)
+          Finding.new(piece, LIST_MSG, Confidence::High)
+        else
+          Finding.new(piece, LIST_MAY_MSG, Confidence::Medium)
+        end
+      end
+
+      private def list_elements(join : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+        return join.obj if join.block
+
+        mapping_source(join.obj, frame)
+      end
+
+      private def mapping_source(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Crystal::ASTNode?
+        case node
+        when Crystal::Call
+          node.obj if node.name == MAP
+        when Crystal::Var
+          binding = frame.lookup(node.name)
+          return unless binding && visited.add?(binding)
+
+          binding.assignments.each do |assignment|
+            source = mapping_source(assignment.value, assignment.frame, visited)
+            return source if source
+          end
+        end
+      end
+
+      private def quote_escaped?(piece : Crystal::ASTNode) : Bool
+        return false unless piece.is_a?(Crystal::Call) && piece.name == GSUB
+
+        replaced = piece.args.first?
+        case replaced
+        when Crystal::StringLiteral then replaced.value == QUOTE
+        when Crystal::CharLiteral   then replaced.value == QUOTE_CHAR
+        when Crystal::HashLiteral   then replaced.entries.any? { |entry| quote_char?(entry.key) }
+        else                             false
+        end
+      end
+
+      private def quote_char?(node : Crystal::ASTNode) : Bool
+        node.is_a?(Crystal::CharLiteral) && node.value == QUOTE_CHAR
+      end
+
+      private def scalar_parameter?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+        method = frame.root.node
+        return false unless method.is_a?(Crystal::Def)
+
+        method.args.any? do |arg|
+          next false unless Flow::RequestTypes.scalar?(arg.restriction)
+
+          !Flow::Tracer.new([Flow::ParamSource.new(arg.name)] of Flow::TaintSource).origin(piece, frame).nil?
+        end
       end
     end
   end
