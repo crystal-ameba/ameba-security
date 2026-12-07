@@ -1,5 +1,5 @@
 module Ameba::Security::Flow::KnownNames
-  STDLIB = Set.new({{ read_file("#{__DIR__}/stdlib_names.txt").lines }})
+  STDLIB = Set.new({{ run("./stdlib/lists", "names").stringify.lines }})
 
   def self.stdlib?(name : String) : Bool
     STDLIB.includes?(name)
