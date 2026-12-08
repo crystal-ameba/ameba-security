@@ -77,13 +77,13 @@ module Ameba::Rule::Security
     HELPER_OPTIONS    = Flow::HelperOptions.new(scalar_parameters: false, excluded_folders: MIGRATION_FOLDERS, hint: Shapes::HINT, node_test: ->(node : Crystal::ASTNode) { Shapes.statement?(node) })
 
     @[YAML::Field(ignore: true)]
-    @sanitizer_patterns : Flow::CallPatternSet?
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
 
     @[YAML::Field(ignore: true)]
-    @request_tracer : Flow::Tracer?
+    private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
     @[YAML::Field(ignore: true)]
-    @shapes : Shapes?
+    private getter shapes : Shapes { Shapes.new(sanitizer_patterns, ignored_names) }
 
     protected def examine(source : Source) : Nil
       return if migration?(source)
@@ -99,18 +99,6 @@ module Ameba::Rule::Security
 
     private def migration?(source : Source) : Bool
       folder_names(source).any?(&.in?(MIGRATION_FOLDERS))
-    end
-
-    private def request_tracer : Flow::Tracer
-      @request_tracer ||= Flow::Tracer.new(request_sources, sanitizer_patterns)
-    end
-
-    private def sanitizer_patterns : Flow::CallPatternSet
-      @sanitizer_patterns ||= Flow::CallPatternSet.from_config(sanitizers)
-    end
-
-    private def shapes : Shapes
-      @shapes ||= Shapes.new(sanitizer_patterns, ignored_names)
     end
 
     private record Finding, node : Crystal::ASTNode, message : String, confidence : Confidence

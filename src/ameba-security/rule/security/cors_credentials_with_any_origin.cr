@@ -66,7 +66,7 @@ module Ameba::Rule::Security
     record HeaderSet, node : Crystal::ASTNode, name : String, value : Crystal::ASTNode
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     protected def examine(source : Source) : Nil
       scopes = credential_scopes(source.ast)
@@ -179,10 +179,6 @@ module Ameba::Rule::Security
     private def checked?(value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode, before : Crystal::ASTNode) : Bool
       checks = Flow::ValueChecks.new(scope)
       checks.checked?(checks.seeds(value, frame), before)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources)
     end
   end
 end

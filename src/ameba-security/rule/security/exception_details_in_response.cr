@@ -90,10 +90,10 @@ module Ameba::Rule::Security
     MAX_DEPTH          = 8
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     private enum SinkKind
       Response
@@ -345,14 +345,6 @@ module Ameba::Rule::Security
       finder = RelatedFinder.new(handler.name, tracer, frame)
       condition.accept(finder)
       finder.found?
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources)
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks)
     end
 
     private class RelatedFinder < Crystal::Visitor

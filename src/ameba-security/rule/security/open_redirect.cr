@@ -101,13 +101,24 @@ module Ameba::Rule::Security
     record Piece, node : Crystal::ASTNode, frame : Flow::Frame, incoming : Bool = false
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet do
+      Flow::CallPatternSet.from_config(extra_sinks, REDIRECT_RESPONSES)
+    end
 
     @[YAML::Field(ignore: true)]
-    @safe_helper_patterns : Flow::CallPatternSet?
+    private getter safe_helper_patterns : Flow::CallPatternSet do
+      Flow::CallPatternSet.from_config(safe_helpers, STORE_READS)
+    end
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer do
+      Flow::Tracer.new(
+        request_sources,
+        safe_helper_patterns,
+        Flow::Tracer::NEUTRAL_METHODS,
+        ARGUMENT_METHODS
+      )
+    end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       targets(node, frame).each do |target|
@@ -353,23 +364,6 @@ module Ameba::Rule::Security
         current = receiver
       end
       chain
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(
-        request_sources,
-        safe_helper_patterns,
-        Flow::Tracer::NEUTRAL_METHODS,
-        ARGUMENT_METHODS
-      )
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks, REDIRECT_RESPONSES)
-    end
-
-    private def safe_helper_patterns : Flow::CallPatternSet
-      @safe_helper_patterns ||= Flow::CallPatternSet.from_config(safe_helpers, STORE_READS)
     end
 
     private class AppendCollector < Crystal::Visitor

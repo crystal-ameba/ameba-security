@@ -72,7 +72,9 @@ module Ameba::Rule::Security
     CONSTANT_PLACEHOLDER = "x"
 
     @[YAML::Field(ignore: true)]
-    @matcher : Support::SecretNames::Matcher?
+    private getter matcher : Support::SecretNames::Matcher do
+      Support::SecretNames::Matcher.new(secret_names, not_secret_names)
+    end
 
     protected def non_production?(source : Source) : Bool
       super || non_production_file?(source)
@@ -248,10 +250,6 @@ module Ameba::Rule::Security
       scan = EnvironmentScan.new(environment_predicates, frame)
       condition.accept(scan)
       scan.found?
-    end
-
-    private def matcher : Support::SecretNames::Matcher
-      @matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
     end
 
     private class EnvironmentScan < Crystal::Visitor

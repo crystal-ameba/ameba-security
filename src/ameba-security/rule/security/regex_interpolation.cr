@@ -58,7 +58,7 @@ module Ameba::Rule::Security
     PASS_THROUGH    = %w[join to_s downcase upcase strip]
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, ESCAPE_CALLS) }
 
     def test(source, node : Crystal::StringInterpolation, frame : Flow::Frame)
       return unless frame.enclosing.last?.is_a?(Crystal::RegexLiteral)
@@ -107,10 +107,6 @@ module Ameba::Rule::Security
       return false unless receiver && Flow.constant?(receiver, frame)
 
       piece.args.all? { |argument| Flow.constant?(argument, frame) }
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources, ESCAPE_CALLS)
     end
   end
 end

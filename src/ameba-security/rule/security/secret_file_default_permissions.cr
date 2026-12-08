@@ -93,10 +93,12 @@ module Ameba::Rule::Security
     MAX_DEPTH         = 4
 
     @[YAML::Field(ignore: true)]
-    @file_matcher : Support::SecretNames::Matcher?
+    private getter file_matcher : Support::SecretNames::Matcher do
+      Support::SecretNames::Matcher.new(secret_names, not_secret_names)
+    end
 
     @[YAML::Field(ignore: true)]
-    @folder_matcher : Support::SecretNames::Matcher?
+    private getter folder_matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless sink = SINKS.find(&.pattern.matches?(node, frame))
@@ -223,14 +225,6 @@ module Ameba::Rule::Security
 
     private def matcher(sink : Sink) : Support::SecretNames::Matcher
       sink.folder ? folder_matcher : file_matcher
-    end
-
-    private def file_matcher : Support::SecretNames::Matcher
-      @file_matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
-    end
-
-    private def folder_matcher : Support::SecretNames::Matcher
-      @folder_matcher ||= Support::SecretNames::Matcher.new(secret_names)
     end
   end
 end

@@ -84,13 +84,15 @@ module Ameba::Rule::Security
     end
 
     @[YAML::Field(ignore: true)]
-    @renderer_patterns : Flow::CallPatternSet?
+    private getter renderer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(renderers) }
 
     @[YAML::Field(ignore: true)]
-    @sanitizer_patterns : Flow::CallPatternSet?
+    private getter sanitizer_patterns : Flow::CallPatternSet do
+      Flow::CallPatternSet.from_config(sanitizers, BUILTIN_SANITIZERS)
+    end
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     protected def examine(source : Source) : Nil
       policies = policy_instance_names(source)
@@ -237,18 +239,6 @@ module Ameba::Rule::Security
 
     private def sanitizing?(node : Crystal::ASTNode, frame : Flow::Frame, policies : Set(String)) : Bool
       sanitizer_patterns.matches?(node, frame) || Support::SanitizePolicy.output?(node, frame, policies)
-    end
-
-    private def renderer_patterns : Flow::CallPatternSet
-      @renderer_patterns ||= Flow::CallPatternSet.from_config(renderers)
-    end
-
-    private def sanitizer_patterns : Flow::CallPatternSet
-      @sanitizer_patterns ||= Flow::CallPatternSet.from_config(sanitizers, BUILTIN_SANITIZERS)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources)
     end
 
     private class VariableCalls < Crystal::Visitor

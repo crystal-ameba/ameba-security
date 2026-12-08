@@ -101,13 +101,15 @@ module Ameba::Rule::Security
     COMPARISON_OPERATOR_DEF = "=="
 
     @[YAML::Field(ignore: true)]
-    @ignored_path_regex : Regex?
+    private getter ignored_path_regex : Regex { Regex.new(ignored_path_pattern) }
 
     @[YAML::Field(ignore: true)]
-    @matcher : Support::SecretNames::Matcher?
+    private getter matcher : Support::SecretNames::Matcher do
+      Support::SecretNames::Matcher.new(secret_names, not_secret_names)
+    end
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless comparison?(node)
@@ -343,18 +345,6 @@ module Ameba::Rule::Security
 
     private def ignored_path?(source) : Bool
       ignored_path_regex.matches?(source.path.to_s)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources)
-    end
-
-    private def matcher : Support::SecretNames::Matcher
-      @matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
-    end
-
-    private def ignored_path_regex : Regex
-      @ignored_path_regex ||= Regex.new(ignored_path_pattern)
     end
 
     private class SafeCallCollector < Crystal::Visitor

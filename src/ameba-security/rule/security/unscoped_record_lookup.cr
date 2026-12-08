@@ -84,7 +84,7 @@ module Ameba::Rule::Security
     WORD_BREAK     = /[^a-z]+/
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, Flow::CallPatternSet.new, ID_NEUTRAL) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless node.name.in?(lookup_methods) && unscoped_chain?(node.obj)
@@ -179,10 +179,6 @@ module Ameba::Rule::Security
       collector = RecordCollector.new(lookup)
       scope.accept(collector)
       collector.forms
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources, Flow::CallPatternSet.new, ID_NEUTRAL)
     end
 
     private class RecordCollector < Crystal::Visitor

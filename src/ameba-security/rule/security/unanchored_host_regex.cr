@@ -80,7 +80,7 @@ module Ameba::Rule::Security
     SOLID_END    = /\\[zZ]/
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     private enum Meaning
       Unknown
@@ -234,10 +234,6 @@ module Ameba::Rule::Security
 
     private def anchored_start?(pattern : String, multi_line : Bool) : Bool
       (multi_line ? SOLID_START : START_ANCHOR).matches?(pattern)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources)
     end
 
     private def normalize(name : String) : String

@@ -75,7 +75,7 @@ module Ameba::Rule::Security
     end
 
     @[YAML::Field(ignore: true)]
-    @opt_in_name_regex : Regex?
+    private getter opt_in_name_regex : Regex { Regex.new(opt_in_name_pattern, Regex::Options::IGNORE_CASE) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return if server_context?(node, frame)
@@ -206,10 +206,6 @@ module Ameba::Rule::Security
     private def opt_in_method?(frame : Flow::Frame) : Bool
       scope = frame.root.node
       scope.is_a?(Crystal::Def) && opt_in_name_regex.matches?(scope.name)
-    end
-
-    private def opt_in_name_regex : Regex
-      @opt_in_name_regex ||= Regex.new(opt_in_name_pattern, Regex::Options::IGNORE_CASE)
     end
 
     private def message_for(confidence : Confidence, call : Crystal::Call) : String

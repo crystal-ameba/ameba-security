@@ -90,16 +90,18 @@ module Ameba::Rule::Security
     private record SizeForms, variables : Set(String), texts : Set(String)
 
     @[YAML::Field(ignore: true)]
-    @extra_allocator_patterns : Flow::CallPatternSet?
+    private getter extra_allocator_patterns : Flow::CallPatternSet do
+      Flow::CallPatternSet.from_config(extra_allocators)
+    end
 
     @[YAML::Field(ignore: true)]
-    @wire_tracer : Flow::Tracer?
+    private getter wire_tracer : Flow::Tracer { tracer(ReadSource.new(read_methods, WIDE_INTEGERS)) }
 
     @[YAML::Field(ignore: true)]
-    @narrow_tracer : Flow::Tracer?
+    private getter narrow_tracer : Flow::Tracer { tracer(ReadSource.new(NARROW_READS, NARROW_INTEGERS)) }
 
     @[YAML::Field(ignore: true)]
-    @text_tracer : Flow::Tracer?
+    private getter text_tracer : Flow::Tracer { tracer(TextSource.new) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless size = size_argument(node, frame)
@@ -283,22 +285,6 @@ module Ameba::Rule::Security
       collector = NameCollector.new
       node.accept(collector)
       collector
-    end
-
-    private def wire_tracer : Flow::Tracer
-      @wire_tracer ||= tracer(ReadSource.new(read_methods, WIDE_INTEGERS))
-    end
-
-    private def narrow_tracer : Flow::Tracer
-      @narrow_tracer ||= tracer(ReadSource.new(NARROW_READS, NARROW_INTEGERS))
-    end
-
-    private def text_tracer : Flow::Tracer
-      @text_tracer ||= tracer(TextSource.new)
-    end
-
-    private def extra_allocator_patterns : Flow::CallPatternSet
-      @extra_allocator_patterns ||= Flow::CallPatternSet.from_config(extra_allocators)
     end
 
     private class NameCollector < Crystal::Visitor

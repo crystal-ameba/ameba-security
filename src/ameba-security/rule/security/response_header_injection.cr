@@ -77,13 +77,20 @@ module Ameba::Rule::Security
     MAX_DEPTH           = 8
 
     @[YAML::Field(ignore: true)]
-    @encoder_patterns : Flow::CallPatternSet?
+    private getter encoder_patterns : Flow::CallPatternSet do
+      Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS)
+    end
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, encoder_patterns) }
 
     @[YAML::Field(ignore: true)]
-    @content_type_tracer : Flow::Tracer?
+    private getter content_type_tracer : Flow::Tracer do
+      Flow::Tracer.new(
+        request_sources,
+        Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS + MIME_ENCODERS)
+      )
+    end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       writes(node, frame).each { |write| check(source, node, write, frame) }
@@ -192,21 +199,6 @@ module Ameba::Rule::Security
 
     private def tracer_for(name : String) : Flow::Tracer
       name.compare(CONTENT_TYPE, case_insensitive: true) == 0 ? content_type_tracer : tracer
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(request_sources, encoder_patterns)
-    end
-
-    private def content_type_tracer : Flow::Tracer
-      @content_type_tracer ||= Flow::Tracer.new(
-        request_sources,
-        Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS + MIME_ENCODERS)
-      )
-    end
-
-    private def encoder_patterns : Flow::CallPatternSet
-      @encoder_patterns ||= Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS)
     end
   end
 end

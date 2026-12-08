@@ -81,13 +81,15 @@ module Ameba::Rule::Security
     private record Finding, confidence : Confidence, direct : Bool
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, sanitizers) }
 
     @[YAML::Field(ignore: true)]
-    @strict_tracer : Flow::Tracer?
+    private getter strict_tracer : Flow::Tracer do
+      Support::PathChecks.tracer(request_sources, sanitizers, base_names: false)
+    end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       target = target_of(node, frame)
@@ -194,18 +196,6 @@ module Ameba::Rule::Security
 
     private def tracer_for(target : Target) : Flow::Tracer
       target.on_directory ? strict_tracer : tracer
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Support::PathChecks.tracer(request_sources, sanitizers)
-    end
-
-    private def strict_tracer : Flow::Tracer
-      @strict_tracer ||= Support::PathChecks.tracer(request_sources, sanitizers, base_names: false)
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks)
     end
   end
 end

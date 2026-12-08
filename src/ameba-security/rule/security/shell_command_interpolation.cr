@@ -74,13 +74,15 @@ module Ameba::Rule::Security
     ENV_READERS     = %w[[] []? fetch]
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    @sanitizer_patterns : Flow::CallPatternSet?
+    private getter sanitizer_patterns : Flow::CallPatternSet do
+      Flow::CallPatternSet.from_config(sanitizers, QUOTE_CALLS)
+    end
 
     @[YAML::Field(ignore: true)]
-    @request_tracer : Flow::Tracer?
+    private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       command = command_argument(node, frame) || frame.helpers.dangerous_argument(node)
@@ -217,18 +219,6 @@ module Ameba::Rule::Security
       return false unless piece.is_a?(Crystal::Call) && piece.name.in?(ENV_READERS)
 
       Flow.constant_named?(piece.obj, "ENV", frame)
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks)
-    end
-
-    private def request_tracer : Flow::Tracer
-      @request_tracer ||= Flow::Tracer.new(request_sources, sanitizer_patterns)
-    end
-
-    private def sanitizer_patterns : Flow::CallPatternSet
-      @sanitizer_patterns ||= Flow::CallPatternSet.from_config(sanitizers, QUOTE_CALLS)
     end
   end
 end
