@@ -11,7 +11,7 @@ module Ameba::Rule::Security
     medium = ResponseHeaderInjection.from_yaml("MinConfidence: Medium")
     low = ResponseHeaderInjection.from_yaml("MinConfidence: Low")
     custom_headers = ResponseHeaderInjection.from_yaml("Headers: [X-Download-Name]")
-    custom_encoders = ResponseHeaderInjection.from_yaml("Encoders: [Names.clean]")
+    sanitizers = ResponseHeaderInjection.from_yaml("Sanitizers: [Names.clean]")
     extra_sources = ResponseHeaderInjection.from_yaml("ExtraSources: [current_params]")
 
     describe "request data in a sensitive header" do
@@ -149,7 +149,7 @@ module Ameba::Rule::Security
       end
 
       it "allows a custom encoder" do
-        expect_no_issues custom_encoders, <<-CRYSTAL
+        expect_no_issues sanitizers, <<-CRYSTAL
           response.content_type = Names.clean(params["type"])
           CRYSTAL
       end

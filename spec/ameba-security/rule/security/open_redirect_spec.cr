@@ -11,7 +11,7 @@ module Ameba::Rule::Security
     low = OpenRedirect.from_yaml("MinConfidence: Low")
     extra_sinks = OpenRedirect.from_yaml("ExtraSinks: [go_to, Nav.jump]")
     extra_sources = OpenRedirect.from_yaml("ExtraSources: [current_params]")
-    safe_helpers = OpenRedirect.from_yaml("SafeHelpers: [local_only]")
+    sanitizers = OpenRedirect.from_yaml("Sanitizers: [local_only]")
 
     describe "redirect calls" do
       it "flags a query parameter" do
@@ -734,13 +734,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows values that pass through a safe helper" do
-        expect_no_issues safe_helpers, <<-CRYSTAL
+      it "allows values that pass through a sanitizer" do
+        expect_no_issues sanitizers, <<-CRYSTAL
           env.redirect(env.params.query["next"].local_only)
           CRYSTAL
       end
 
-      it "flags the same code without the safe helper configured" do
+      it "flags the same code without the sanitizer configured" do
         expect_issue subject, <<-CRYSTAL, msg: high
           env.redirect(env.params.query["next"].local_only)
                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}

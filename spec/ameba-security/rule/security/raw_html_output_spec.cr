@@ -251,7 +251,7 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "ignores the result of a safe helper" do
+      it "ignores the result of a sanitizer" do
         expect_no_issues low, <<-CRYSTAL
           def show(user)
             raw render("card", user)

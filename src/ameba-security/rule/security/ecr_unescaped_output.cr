@@ -39,7 +39,7 @@ module Ameba::Rule::Security
   # lower. Request data that went through a method the rule cannot see into
   # is reported one level lower, with "may" in the message.
   #
-  # The helper names in `EscapeHelpers`, `SafeHelpers` and `RouteHelperSuffixes`,
+  # The helper names in `EscapeHelpers`, `Sanitizers` and `RouteHelperSuffixes`,
   # the name endings in `SafeNames` and the `TextFieldNames` are common naming
   # conventions, not standard library methods: a project can change them. Only
   # `HTML.escape` and the URL encoders of the standard library are documented.
@@ -51,7 +51,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   EscapeHelpers: [HTML.escape, h, escape_html]
-  #   SafeHelpers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
+  #   Sanitizers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
   #   RouteHelperSuffixes: [_path, _url]
   #   SafeNames: [id, index, idx, _id, token, _token]
   #   TextFieldNames: [name, title, description, display_name, message, error, flash, comment, bio]

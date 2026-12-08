@@ -19,7 +19,7 @@ module Ameba::Rule::Security
   # value it is called on, and a value escaped with `HTML.escape` inside a
   # script block is reported one level lower.
   #
-  # The names in `EscapeHelpers`, `SafeHelpers`, `RouteHelperSuffixes` and
+  # The names in `EscapeHelpers`, `Sanitizers`, `RouteHelperSuffixes` and
   # `SafeNames` are common naming conventions, not standard library methods:
   # a project can change them.
   #
@@ -42,7 +42,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   EscapeHelpers: [HTML.escape, h, escape_html]
-  #   SafeHelpers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
+  #   Sanitizers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
   #   RouteHelperSuffixes: [_path, _url]
   #   SafeNames: [id, index, idx, _id, token, _token]
   #   ExtraSources: []

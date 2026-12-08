@@ -10,7 +10,7 @@ module Ameba::Rule::Security
     medium = HtmlStringInterpolation.from_yaml("MinConfidence: Medium")
     low = HtmlStringInterpolation.from_yaml("MinConfidence: Low")
     escaping = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, EscapeHelpers: [clean, Safe.html]}")
-    safe_helpers = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, SafeHelpers: [markup]}")
+    sanitizers = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, Sanitizers: [markup]}")
     route_suffixes = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, RouteHelperSuffixes: [_href]}")
     safe_names = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, SafeNames: [code]}")
     sourced = HtmlStringInterpolation.from_yaml("ExtraSources: [current_params]")
@@ -339,8 +339,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows safe helpers that are configured" do
-        expect_no_issues safe_helpers, <<-'CRYSTAL'
+      it "allows sanitizers that are configured" do
+        expect_no_issues sanitizers, <<-'CRYSTAL'
           x = "<div>#{markup(photo)}</div>"
           CRYSTAL
       end

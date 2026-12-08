@@ -59,7 +59,7 @@ module Ameba::Security::Support::HtmlSafety
     properties do
       {{ block.body }}
       escape_helpers ["HTML.escape", "h", "escape_html"] of String, as: Array(String)
-      safe_helpers ["render", "rendered", "ecr", "content_for", "yield_content", "embed", "partial", "translate", "t"] of String, as: Array(String)
+      sanitizers ["render", "rendered", "ecr", "content_for", "yield_content", "embed", "partial", "translate", "t"] of String, as: Array(String)
       route_helper_suffixes ["_path", "_url"] of String, as: Array(String)
       safe_names ["id", "index", "idx", "_id", "token", "_token"] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
@@ -86,7 +86,7 @@ module Ameba::Security::Support::HtmlSafety
   record RequestFinding, confidence : Confidence, direct : Bool, escaped : Bool
 
   @[YAML::Field(ignore: true)]
-  private getter safe_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(safe_helpers, URL_ENCODERS) }
+  private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, URL_ENCODERS) }
 
   @[YAML::Field(ignore: true)]
   private getter escape_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(escape_helpers) }
@@ -95,12 +95,12 @@ module Ameba::Security::Support::HtmlSafety
   private getter html_tracer : Flow::Tracer do
     Flow::Tracer.new(
       request_sources,
-      SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + safe_helpers, URL_ENCODERS))
+      SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + sanitizers, URL_ENCODERS))
     )
   end
 
   @[YAML::Field(ignore: true)]
-  private getter script_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, safe_patterns) }
+  private getter script_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
   protected def request_finding(expression : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : RequestFinding?
     reach = (script ? script_tracer : html_tracer).reach(expression, frame)
@@ -195,7 +195,7 @@ module Ameba::Security::Support::HtmlSafety
 
   private def helper_call?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
     return false unless node.is_a?(Crystal::Call)
-    return true if safe_patterns.matches?(node, frame) || route_helper?(node)
+    return true if sanitizer_patterns.matches?(node, frame) || route_helper?(node)
 
     !script && (escape_patterns.matches?(node, frame) || SanitizePolicy.output?(node, frame))
   end
