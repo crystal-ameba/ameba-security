@@ -58,9 +58,9 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Value is interpolated into HTML and may not be escaped; wrap it in `HTML.escape`"
-    REQUEST_MSG = "Request data is interpolated into HTML without escaping; wrap it in `HTML.escape`"
-    MAY_MSG     = "Request data may be interpolated into HTML without escaping; wrap it in `HTML.escape`"
-    SCRIPT_MSG  = "HTML escaping does not make a value safe in a script block; pass the data in an escaped attribute instead"
+    MSG_REQUEST = "Request data is interpolated into HTML without escaping; wrap it in `HTML.escape`"
+    MSG_MAY     = "Request data may be interpolated into HTML without escaping; wrap it in `HTML.escape`"
+    MSG_SCRIPT  = "HTML escaping does not make a value safe in a script block; pass the data in an escaped attribute instead"
 
     PLACEHOLDER = '\0'
     SCRIPT_TAG  = "script"
@@ -125,13 +125,13 @@ module Ameba::Rule::Security
       return if html_safe?(piece, frame, script)
 
       escaped = script && escaped_for_script?(piece, frame)
-      Finding.new(piece, Confidence::Low, escaped ? SCRIPT_MSG : MSG)
+      Finding.new(piece, Confidence::Low, escaped ? MSG_SCRIPT : MSG)
     end
 
     private def request_message(finding : RequestFinding) : String
-      return SCRIPT_MSG if finding.escaped
+      return MSG_SCRIPT if finding.escaped
 
-      finding.direct ? REQUEST_MSG : MAY_MSG
+      finding.direct ? MSG_REQUEST : MSG_MAY
     end
 
     private def last_tag(text : String) : Tag?

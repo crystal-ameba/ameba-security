@@ -3,7 +3,7 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe UnboundedWireAllocation do
     msg = UnboundedWireAllocation::MSG
-    maybe_msg = UnboundedWireAllocation::MAYBE_MSG
+    maybe_msg = UnboundedWireAllocation::MSG_MAY
     subject = UnboundedWireAllocation.new
     medium = UnboundedWireAllocation.from_yaml("MinConfidence: Medium")
     low = UnboundedWireAllocation.from_yaml("MinConfidence: Low")

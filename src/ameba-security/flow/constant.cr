@@ -3,6 +3,10 @@ module Ameba::Security::Flow
     Constant.new.check(node, frame, 0)
   end
 
+  def self.constant_named?(node : Crystal::ASTNode?, name : String, frame : Frame) : Bool
+    frame.constants.named?(node, name)
+  end
+
   private class Constant
     LITERALS = {
       Crystal::StringLiteral, Crystal::NumberLiteral, Crystal::CharLiteral,

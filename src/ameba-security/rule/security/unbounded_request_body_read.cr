@@ -45,7 +45,7 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Request body is read without a size limit; wrap it in `IO::Sized` or check the length first"
-    CHECKED_MSG = "Request body is read after a length check, which a chunked body bypasses; wrap it in `IO::Sized`"
+    MSG_CHECKED = "Request body is read after a length check, which a chunked body bypasses; wrap it in `IO::Sized`"
 
     FULL_READS         = %w[gets_to_end getb_to_end]
     COPY_CALL          = Flow::CallPattern.parse("IO.copy")
@@ -61,7 +61,7 @@ module Ameba::Rule::Security
       return unless full_read?(node, frame)
 
       if length_checked?(node, frame)
-        report(source, node, CHECKED_MSG, Confidence::Low)
+        report(source, node, MSG_CHECKED, Confidence::Low)
       else
         report(source, node, MSG, Confidence::Medium)
       end
@@ -152,9 +152,13 @@ module Ameba::Rule::Security
       end
 
       private def length_value?(node : Crystal::ASTNode) : Bool
-        finder = LengthValueFinder.new
-        node.accept(finder)
-        finder.found?
+        Flow::NodeFinder.found_in?(node) do |inner|
+          case inner
+          when Crystal::Call          then inner.name == LENGTH_METHOD
+          when Crystal::StringLiteral then inner.value.matches?(LENGTH_HEADER)
+          else                             false
+          end
+        end
       end
 
       private def before_read?(node : Crystal::ASTNode) : Bool
@@ -162,7 +166,7 @@ module Ameba::Rule::Security
         limit = @read.location
         return true unless location && limit
 
-        position(location) < position(limit)
+        Flow.position(location) < Flow.position(limit)
       end
 
       private def guards_read?(node : Crystal::If | Crystal::Unless) : Bool
@@ -171,29 +175,7 @@ module Ameba::Rule::Security
         last = node.then.end_location
         return false unless limit && first && last
 
-        position(first) <= position(limit) <= position(last)
-      end
-
-      private def position(location : Crystal::Location) : {Int32, Int32}
-        {location.line_number, location.column_number}
-      end
-    end
-
-    private class LengthValueFinder < Crystal::Visitor
-      getter? found = false
-
-      def visit(node : Crystal::Call)
-        @found ||= node.name == LENGTH_METHOD
-        !@found
-      end
-
-      def visit(node : Crystal::StringLiteral)
-        @found ||= node.value.matches?(LENGTH_HEADER)
-        !@found
-      end
-
-      def visit(node : Crystal::ASTNode)
-        !@found
+        Flow.position(first) <= Flow.position(limit) <= Flow.position(last)
       end
     end
   end

@@ -84,13 +84,13 @@ module Ameba::Rule::Security
     end
 
     @[YAML::Field(ignore: true)]
-    @renderer_patterns : Flow::CallPatternSet?
+    private getter renderer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(renderers) }
 
     @[YAML::Field(ignore: true)]
-    @sanitizer_patterns : Flow::CallPatternSet?
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, BUILTIN_SANITIZERS) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     protected def examine(source : Source) : Nil
       policies = policy_instance_names(source)
@@ -152,7 +152,7 @@ module Ameba::Rule::Security
     private def safe_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
       return true if calls_with(variable.name, frame).any? { |call| safe_setter?(call, frame) }
 
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       !assignments.empty? && assignments.all? do |assignment|
         safe_options?(assignment.value, assignment.frame, depth + 1)
       end
@@ -203,7 +203,7 @@ module Ameba::Rule::Security
     end
 
     private def variable_kind(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : SourceKind
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       return SourceKind::Unknown if assignments.empty?
 
       assignments.max_of { |assignment| source_kind(assignment.value, assignment.frame, depth + 1) }
@@ -237,18 +237,6 @@ module Ameba::Rule::Security
 
     private def sanitizing?(node : Crystal::ASTNode, frame : Flow::Frame, policies : Set(String)) : Bool
       sanitizer_patterns.matches?(node, frame) || Support::SanitizePolicy.output?(node, frame, policies)
-    end
-
-    private def renderer_patterns : Flow::CallPatternSet
-      @renderer_patterns ||= Flow::CallPatternSet.from_config(renderers)
-    end
-
-    private def sanitizer_patterns : Flow::CallPatternSet
-      @sanitizer_patterns ||= Flow::CallPatternSet.from_config(sanitizers, BUILTIN_SANITIZERS)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
     end
 
     private class VariableCalls < Crystal::Visitor

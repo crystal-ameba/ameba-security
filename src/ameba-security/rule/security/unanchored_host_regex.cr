@@ -56,8 +56,8 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    HOST_MSG  = "Host check is not anchored, so a longer host can pass; anchor the pattern with `\\A` and `\\z`"
-    MAYBE_MSG = "Host pattern may match inside a longer value; anchor it with `\\A` and `\\z`"
+    MSG_HOST = "Host check is not anchored, so a longer host can pass; anchor the pattern with `\\A` and `\\z`"
+    MSG_MAY  = "Host pattern may match inside a longer value; anchor it with `\\A` and `\\z`"
 
     MATCH_CALLS      = %w[matches? match match! =~]
     TRY_METHOD       = "try"
@@ -80,7 +80,7 @@ module Ameba::Rule::Security
     SOLID_END    = /\\[zZ]/
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     private enum Meaning
       Unknown
@@ -145,7 +145,7 @@ module Ameba::Rule::Security
       return unless confidence = confidence_for(pattern, value, frame)
       return unless unanchored?(pattern, multi_line?(regex))
 
-      report(source, regex, confidence.medium? ? HOST_MSG : MAYBE_MSG, confidence)
+      report(source, regex, confidence.medium? ? MSG_HOST : MSG_MAY, confidence)
     end
 
     private def pattern_of(regex : Crystal::ASTNode) : String?
@@ -187,8 +187,8 @@ module Ameba::Rule::Security
       named = named_meaning(var.name)
       return named unless named.unknown? && budget > 0
 
-      assignments = frame.lookup(var.name).try(&.assignments)
-      return Meaning::Unknown if assignments.nil? || assignments.empty?
+      assignments = frame.assignments(var.name)
+      return Meaning::Unknown if assignments.empty?
 
       meanings = assignments.map { |assignment| meaning(assignment.value, assignment.frame, budget - 1) }
       meanings.uniq!
@@ -234,10 +234,6 @@ module Ameba::Rule::Security
 
     private def anchored_start?(pattern : String, multi_line : Bool) : Bool
       (multi_line ? SOLID_START : START_ANCHOR).matches?(pattern)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
     end
 
     private def normalize(name : String) : String

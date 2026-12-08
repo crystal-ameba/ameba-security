@@ -3,9 +3,9 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe HtmlStringInterpolation do
     msg = HtmlStringInterpolation::MSG
-    request_msg = HtmlStringInterpolation::REQUEST_MSG
-    may_msg = HtmlStringInterpolation::MAY_MSG
-    script_msg = HtmlStringInterpolation::SCRIPT_MSG
+    request_msg = HtmlStringInterpolation::MSG_REQUEST
+    may_msg = HtmlStringInterpolation::MSG_MAY
+    script_msg = HtmlStringInterpolation::MSG_SCRIPT
     subject = HtmlStringInterpolation.new
     medium = HtmlStringInterpolation.from_yaml("MinConfidence: Medium")
     low = HtmlStringInterpolation.from_yaml("MinConfidence: Low")

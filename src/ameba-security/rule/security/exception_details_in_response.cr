@@ -90,10 +90,10 @@ module Ameba::Rule::Security
     MAX_DEPTH          = 8
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     private enum SinkKind
       Response
@@ -188,7 +188,7 @@ module Ameba::Rule::Security
       return true if node.is_a?(Crystal::HashLiteral | Crystal::NamedTupleLiteral)
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       assignments.any? { |assignment| literal_structure?(assignment.value, assignment.frame, depth + 1) }
     end
 
@@ -235,7 +235,7 @@ module Ameba::Rule::Security
       when Crystal::Call
         node.name == LOG_FACTORY && Flow.constant_named?(node.obj, LOG_TYPE, frame)
       when Crystal::Var, Crystal::InstanceVar
-        assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+        assignments = frame.assignments(node.name)
         !assignments.empty? && assignments.all? { |assignment| log_value?(assignment.value, assignment.frame, depth + 1) }
       else
         false
@@ -294,7 +294,7 @@ module Ameba::Rule::Security
     private def variable_reaches?(variable : Crystal::Var, frame : Flow::Frame, handler : Handler, methods : Array(String), depth : Int32) : Bool
       return false if variable.name == handler.name
 
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       assignments.any? { |assignment| reaches?(assignment.value, assignment.frame, handler, methods, depth + 1) }
     end
 
@@ -338,41 +338,16 @@ module Ameba::Rule::Security
       position = call.location
       return false unless first && last && position
 
-      {first.line_number, first.column_number} <= {position.line_number, position.column_number} <= {last.line_number, last.column_number}
+      Flow.position(first) <= Flow.position(position) <= Flow.position(last)
     end
 
     private def related?(condition : Crystal::ASTNode, frame : Flow::Frame, handler : Handler) : Bool
-      finder = RelatedFinder.new(handler.name, tracer, frame)
-      condition.accept(finder)
-      finder.found?
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks)
-    end
-
-    private class RelatedFinder < Crystal::Visitor
-      getter? found = false
-
-      def initialize(@name : String, @tracer : Flow::Tracer, @frame : Flow::Frame)
-      end
-
-      def visit(node : Crystal::Var)
-        @found ||= node.name == @name || !@tracer.origin(node, @frame).nil?
-        !@found
-      end
-
-      def visit(node : Crystal::Call)
-        @found ||= !@tracer.origin(node, @frame).nil?
-        !@found
-      end
-
-      def visit(node : Crystal::ASTNode)
-        !@found
+      Flow::NodeFinder.found_in?(condition) do |node|
+        case node
+        when Crystal::Var  then node.name == handler.name || !tracer.origin(node, frame).nil?
+        when Crystal::Call then !tracer.origin(node, frame).nil?
+        else                    false
+        end
       end
     end
   end

@@ -94,7 +94,7 @@ module Ameba::Security::Flow
         location = call.location
         return true unless limit && location
 
-        @guarding > 0 || position(location) < position(limit)
+        @guarding > 0 || Flow.position(location) < Flow.position(limit)
       end
 
       private def guards_limit?(node : Crystal::If | Crystal::Unless) : Bool
@@ -103,11 +103,7 @@ module Ameba::Security::Flow
         last = node.then.end_location
         return false unless limit && first && last
 
-        position(first) <= position(limit) <= position(last)
-      end
-
-      private def position(location : Crystal::Location) : {Int32, Int32}
-        {location.line_number, location.column_number}
+        Flow.position(first) <= Flow.position(limit) <= Flow.position(last)
       end
 
       private def check?(call : Crystal::Call) : Bool

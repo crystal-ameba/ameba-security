@@ -55,8 +55,8 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Request data is used as the address of an outbound request; check the host against an allow-list first"
-    MAY_MSG     = "Request data may be used as the address of an outbound request; check the host against an allow-list first"
-    CHECKED_MSG = "Request data may reach the address of an outbound request; make sure the host check also rejects private addresses"
+    MSG_MAY     = "Request data may be used as the address of an outbound request; check the host against an allow-list first"
+    MSG_CHECKED = "Request data may reach the address of an outbound request; make sure the host check also rejects private addresses"
 
     STDLIB_VERBS   = %w[get post put patch delete head options]
     CREST_VERBS    = %w[get delete post put patch options head]
@@ -77,8 +77,7 @@ module Ameba::Rule::Security
     URI_HOST_NAMES = %w[scheme host]
     URI_HOST_SLOTS = 2
 
-    ADDRESS_NAMES    = %w[url uri endpoint]
-    ARGUMENT_METHODS = Flow::Tracer::ARGUMENT_METHODS - Flow::Tracer::REPLACEMENT_METHODS
+    ADDRESS_NAMES = %w[url uri endpoint]
 
     HOST_METHOD = "host"
     PARSE_CALL  = "URI.parse"
@@ -89,13 +88,15 @@ module Ameba::Rule::Security
     MAX_DEPTH   = 8
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    @sanitizer_patterns : Flow::CallPatternSet?
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer do
+      Flow::Tracer.new(request_sources, sanitizer_patterns, argument_methods: Flow::Tracer::JOINING_METHODS)
+    end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless address = address_argument(node, frame)
@@ -104,9 +105,9 @@ module Ameba::Rule::Security
 
       confidence = reach.direct ? Confidence::High : Confidence::Medium
       if host_checked?(address, frame, node)
-        report(source, address, CHECKED_MSG, confidence.lower || Confidence::Low)
+        report(source, address, MSG_CHECKED, confidence.lower || Confidence::Low)
       else
-        report(source, address, reach.direct ? MSG : MAY_MSG, confidence)
+        report(source, address, reach.direct ? MSG : MSG_MAY, confidence)
       end
     end
 
@@ -166,8 +167,8 @@ module Ameba::Rule::Security
       return [{node, frame}] if depth > MAX_DEPTH
       return uri_host_parts(inner).map { |part| {part, frame} } if inner.is_a?(Crystal::Call) && URI_NEW.matches?(inner, frame)
 
-      assignments = inner.is_a?(Crystal::Var) ? frame.lookup(inner.name).try(&.assignments) : nil
-      return [{node, frame}] if assignments.nil? || assignments.empty?
+      assignments = inner.is_a?(Crystal::Var) ? frame.assignments(inner.name) : Array(Flow::Assignment).new
+      return [{node, frame}] if assignments.empty?
 
       assignments.flat_map { |assignment| traced_nodes(assignment.value, assignment.frame, depth + 1) }
     end
@@ -182,7 +183,7 @@ module Ameba::Rule::Security
       return closed_host?(node, frame, depth) if Flow.composed?(node)
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       !assignments.empty? && assignments.all? { |assignment| fixed_host?(assignment.value, assignment.frame, depth + 1) }
     end
 
@@ -207,9 +208,9 @@ module Ameba::Rule::Security
         value = frame.constants.resolve(node)
         literal_text(value, frame, depth + 1) unless value.same?(node)
       when Crystal::Var
-        assignments = frame.lookup(node.name).try(&.assignments)
-        assignment = assignments.try(&.first?)
-        literal_text(assignment.value, assignment.frame, depth + 1) if assignment && assignments.try(&.size) == 1
+        assignments = frame.assignments(node.name)
+        assignment = assignments.first?
+        literal_text(assignment.value, assignment.frame, depth + 1) if assignment && assignments.size == 1
       else
         return unless Flow.composed?(node)
 
@@ -235,18 +236,6 @@ module Ameba::Rule::Security
     private def derived_forms(form : String) : Array(String)
       parsed = "#{PARSE_CALL}(#{form})"
       ["#{form}.#{HOST_METHOD}", parsed, "(#{parsed}).#{HOST_METHOD}"]
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks)
-    end
-
-    private def sanitizer_patterns : Flow::CallPatternSet
-      @sanitizer_patterns ||= Flow::CallPatternSet.from_config(sanitizers)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns, Flow::Tracer::NEUTRAL_METHODS, ARGUMENT_METHODS)
     end
   end
 end

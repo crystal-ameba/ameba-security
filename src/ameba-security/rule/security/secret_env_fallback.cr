@@ -49,11 +49,8 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows literal fallbacks for secrets read from the environment"
-      secret_names %w[
-        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
-        encryption_key access_key master_key credential credentials salt key_base
-      ], as: Array(String)
-      not_secret_names %w[ttl max limit prefix format url path file name header type kind id size length count], as: Array(String)
+      secret_names Support::SecretNames::DEFAULT_SECRET_WORDS, as: Array(String)
+      not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS, as: Array(String)
       allowed_literals [] of String, as: Array(String)
       non_production_file_names %w[development dev test testing], as: Array(String)
       environment_predicates %w[development? test? production?], as: Array(String)
@@ -72,7 +69,7 @@ module Ameba::Rule::Security
     CONSTANT_PLACEHOLDER = "x"
 
     @[YAML::Field(ignore: true)]
-    @matcher : Support::SecretNames::Matcher?
+    private getter matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names, not_secret_names) }
 
     protected def non_production?(source : Source) : Bool
       super || non_production_file?(source)
@@ -146,8 +143,7 @@ module Ameba::Rule::Security
     private def secret_variable?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
       return false unless node.is_a?(Crystal::Var | Crystal::InstanceVar)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || return false
-      assignments.any? { |assignment| secret_read?(assignment.value, assignment.frame, depth + 1) }
+      frame.assignments(node.name).any? { |assignment| secret_read?(assignment.value, assignment.frame, depth + 1) }
     end
 
     private def secret_fetch?(call : Crystal::Call, frame : Flow::Frame) : Bool
@@ -250,10 +246,6 @@ module Ameba::Rule::Security
       scan.found?
     end
 
-    private def matcher : Support::SecretNames::Matcher
-      @matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
-    end
-
     private class EnvironmentScan < Crystal::Visitor
       getter? found = false
 
@@ -277,25 +269,9 @@ module Ameba::Rule::Security
       end
 
       private def reads_environment?(node : Crystal::ASTNode) : Bool
-        reader = EnvironmentReader.new(@frame)
-        node.accept(reader)
-        reader.found?
-      end
-    end
-
-    private class EnvironmentReader < Crystal::Visitor
-      getter? found = false
-
-      def initialize(@frame : Flow::Frame)
-      end
-
-      def visit(node : Crystal::Call)
-        @found = true if Flow.constant_named?(node.obj, ENV_NAME, @frame)
-        !@found
-      end
-
-      def visit(node : Crystal::ASTNode)
-        !@found
+        Flow::NodeFinder.found_in?(node) do |inner|
+          inner.is_a?(Crystal::Call) && Flow.constant_named?(inner.obj, ENV_NAME, @frame)
+        end
       end
     end
   end

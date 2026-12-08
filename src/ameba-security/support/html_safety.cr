@@ -31,8 +31,8 @@ module Ameba::Security::Support::SanitizePolicy
   end
 
   private def self.variable_policy?(node : Crystal::Var | Crystal::InstanceVar, frame : Flow::Frame, instance_names : Set(String), depth : Int32) : Bool
-    assignments = frame.lookup(node.name).try(&.assignments)
-    return false if assignments.nil? || assignments.empty?
+    assignments = frame.assignments(node.name)
+    return false if assignments.empty?
 
     assignments.all? { |assignment| policy?(assignment.value, assignment.frame, instance_names, depth + 1) }
   end
@@ -86,16 +86,21 @@ module Ameba::Security::Support::HtmlSafety
   record RequestFinding, confidence : Confidence, direct : Bool, escaped : Bool
 
   @[YAML::Field(ignore: true)]
-  @safe_patterns : Flow::CallPatternSet?
+  private getter safe_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(safe_helpers, URL_ENCODERS) }
 
   @[YAML::Field(ignore: true)]
-  @escape_patterns : Flow::CallPatternSet?
+  private getter escape_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(escape_helpers) }
 
   @[YAML::Field(ignore: true)]
-  @html_tracer : Flow::Tracer?
+  private getter html_tracer : Flow::Tracer do
+    Flow::Tracer.new(
+      request_sources,
+      SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + safe_helpers, URL_ENCODERS))
+    )
+  end
 
   @[YAML::Field(ignore: true)]
-  @script_tracer : Flow::Tracer?
+  private getter script_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, safe_patterns) }
 
   protected def request_finding(expression : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : RequestFinding?
     reach = (script ? script_tracer : html_tracer).reach(expression, frame)
@@ -239,24 +244,5 @@ module Ameba::Security::Support::HtmlSafety
     return final_name(receiver) if receiver && pass_through?(call)
 
     call.name
-  end
-
-  private def html_tracer : Flow::Tracer
-    @html_tracer ||= Flow::Tracer.new(
-      [request_source] of Flow::TaintSource,
-      SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + safe_helpers, URL_ENCODERS))
-    )
-  end
-
-  private def script_tracer : Flow::Tracer
-    @script_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, safe_patterns)
-  end
-
-  private def safe_patterns : Flow::CallPatternSet
-    @safe_patterns ||= Flow::CallPatternSet.from_config(safe_helpers, URL_ENCODERS)
-  end
-
-  private def escape_patterns : Flow::CallPatternSet
-    @escape_patterns ||= Flow::CallPatternSet.from_config(escape_helpers)
   end
 end

@@ -62,16 +62,14 @@ module Ameba::Rule::Security
     end
 
     MSG               = "Request data reaches a file path; use `File.basename` or check that the expanded path stays inside the base folder"
-    MAY_MSG           = "Request data may reach a file path; use `File.basename` or check that the expanded path stays inside the base folder"
-    DIRECTORY_MSG     = "Request data reaches a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
-    DIRECTORY_MAY_MSG = "Request data may reach a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
-    MEDIUM_MSG        = "Request data is joined into a path; make sure the result cannot leave the base folder"
-    CHECK_MSG         = "Request data may reach a file existence or metadata check; use `File.basename` or check that the expanded path stays inside the base folder"
+    MSG_MAY           = "Request data may reach a file path; use `File.basename` or check that the expanded path stays inside the base folder"
+    MSG_DIRECTORY     = "Request data reaches a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
+    MSG_DIRECTORY_MAY = "Request data may reach a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
+    MSG_MEDIUM        = "Request data is joined into a path; make sure the result cannot leave the base folder"
+    MSG_CHECK         = "Request data may reach a file existence or metadata check; use `File.basename` or check that the expanded path stays inside the base folder"
     SEND_FILE         = "send_file"
     JOIN_METHOD       = "join"
     DIVIDE_METHOD     = "/"
-    PATH_BUILDERS     = Flow::CallPatternSet.new(%w[File.join Path.[] Path.new])
-    PATH_CONSTRUCTORS = Flow::CallPatternSet.new(%w[Path.[] Path.new])
     SEND_FILE_SET     = Flow::CallPatternSet.new([SEND_FILE])
     CHECK_LEVEL       = Confidence::Medium
     DEFAULT_LEVEL     = Confidence::High
@@ -81,13 +79,13 @@ module Ameba::Rule::Security
     private record Finding, confidence : Confidence, direct : Bool
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, sanitizers) }
 
     @[YAML::Field(ignore: true)]
-    @strict_tracer : Flow::Tracer?
+    private getter strict_tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, sanitizers, base_names: false) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       target = target_of(node, frame)
@@ -113,7 +111,7 @@ module Ameba::Rule::Security
       found = finding(tracer, node, Confidence::Medium, nil, frame)
       return unless found
 
-      report(source, node, MEDIUM_MSG, found.confidence)
+      report(source, node, MSG_MEDIUM, found.confidence)
     end
 
     private def finding(tracer : Flow::Tracer, argument : Crystal::ASTNode, level : Confidence, call : Crystal::Call?, frame : Flow::Frame) : Finding?
@@ -131,16 +129,16 @@ module Ameba::Rule::Security
     end
 
     private def message(target : Target, found : Finding) : String
-      return CHECK_MSG if target.kind.try(&.test?)
+      return MSG_CHECK if target.kind.try(&.test?)
 
       seen = found.direct && found.confidence.high?
-      return seen ? DIRECTORY_MSG : DIRECTORY_MAY_MSG if target.on_directory
+      return seen ? MSG_DIRECTORY : MSG_DIRECTORY_MAY if target.on_directory
 
-      seen ? MSG : MAY_MSG
+      seen ? MSG : MSG_MAY
     end
 
     private def sink_in_scope?(frame : Flow::Frame) : Bool
-      Support::PathChecks.contains?(frame.unit.node) do |node|
+      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
         node.is_a?(Crystal::Call) && !target_of(node, frame).nil?
       end
     end
@@ -180,32 +178,20 @@ module Ameba::Rule::Security
     end
 
     private def call_builder?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      return true if PATH_BUILDERS.matches?(call, frame)
+      return true if Support::PathChecks::BUILDERS.matches?(call, frame)
 
       obj = call.obj
       return false unless obj && call.args.size == 1
 
       case call.name
-      when JOIN_METHOD   then PATH_CONSTRUCTORS.matches?(obj, frame)
-      when DIVIDE_METHOD then PATH_CONSTRUCTORS.matches?(obj, frame) || builder?(obj, frame)
+      when JOIN_METHOD   then Support::PathChecks::CONSTRUCTORS.matches?(obj, frame)
+      when DIVIDE_METHOD then Support::PathChecks::CONSTRUCTORS.matches?(obj, frame) || builder?(obj, frame)
       else                    false
       end
     end
 
     private def tracer_for(target : Target) : Flow::Tracer
       target.on_directory ? strict_tracer : tracer
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Support::PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers)
-    end
-
-    private def strict_tracer : Flow::Tracer
-      @strict_tracer ||= Support::PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers, base_names: false)
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks)
     end
   end
 end

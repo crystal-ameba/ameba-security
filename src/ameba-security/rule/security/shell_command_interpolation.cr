@@ -60,7 +60,7 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Shell command contains interpolated values; pass the arguments as an array or wrap values in `Process.quote`"
-    REQUEST_MSG = "Shell command contains request data; pass the arguments as an array or wrap values in `Process.quote`"
+    MSG_REQUEST = "Shell command contains request data; pass the arguments as an array or wrap values in `Process.quote`"
 
     SHELL_FUNCTIONS = Flow::CallPatternSet.new(%w[` system])
     SHELL_PROCESSES = Flow::CallPatternSet.new(%w[Process.run Process.new Process.exec])
@@ -74,13 +74,13 @@ module Ameba::Rule::Security
     ENV_READERS     = %w[[] []? fetch]
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    @sanitizer_patterns : Flow::CallPatternSet?
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, QUOTE_CALLS) }
 
     @[YAML::Field(ignore: true)]
-    @request_tracer : Flow::Tracer?
+    private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       command = command_argument(node, frame) || frame.helpers.dangerous_argument(node)
@@ -91,7 +91,7 @@ module Ameba::Rule::Security
         next if unsafe.empty?
 
         confidence = confidence_for(unsafe, string_frame)
-        report(source, string, confidence.high? ? REQUEST_MSG : MSG, confidence)
+        report(source, string, confidence.high? ? MSG_REQUEST : MSG, confidence)
       end
     end
 
@@ -217,18 +217,6 @@ module Ameba::Rule::Security
       return false unless piece.is_a?(Crystal::Call) && piece.name.in?(ENV_READERS)
 
       Flow.constant_named?(piece.obj, "ENV", frame)
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks)
-    end
-
-    private def request_tracer : Flow::Tracer
-      @request_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns)
-    end
-
-    private def sanitizer_patterns : Flow::CallPatternSet
-      @sanitizer_patterns ||= Flow::CallPatternSet.from_config(sanitizers, QUOTE_CALLS)
     end
   end
 end

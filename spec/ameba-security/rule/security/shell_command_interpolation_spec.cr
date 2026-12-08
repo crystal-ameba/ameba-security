@@ -3,7 +3,7 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe ShellCommandInterpolation do
     msg = ShellCommandInterpolation::MSG
-    request_msg = ShellCommandInterpolation::REQUEST_MSG
+    request_msg = ShellCommandInterpolation::MSG_REQUEST
     subject = ShellCommandInterpolation.new
     medium = ShellCommandInterpolation.from_yaml("MinConfidence: Medium")
     low = ShellCommandInterpolation.from_yaml("MinConfidence: Low")

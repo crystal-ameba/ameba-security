@@ -46,8 +46,8 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    REQUEST_MSG = "Request data is used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
-    MAYBE_MSG   = "Request data may be used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
+    MSG_REQUEST = "Request data is used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
+    MSG_MAY     = "Request data may be used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
     MSG         = "Value is interpolated into a regular expression; wrap it in `Regex.escape` if it is meant as plain text"
 
     REGEX_CLASS     = "Regex"
@@ -58,7 +58,7 @@ module Ameba::Rule::Security
     PASS_THROUGH    = %w[join to_s downcase upcase strip]
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, ESCAPE_CALLS) }
 
     def test(source, node : Crystal::StringInterpolation, frame : Flow::Frame)
       return unless frame.enclosing.last?.is_a?(Crystal::RegexLiteral)
@@ -83,8 +83,8 @@ module Ameba::Rule::Security
       return if unsafe.empty?
 
       case unsafe.compact_map { |piece| traced_confidence(tracer, piece, frame, Confidence::Medium) }.max?
-      when Confidence::Medium then report(source, location, REQUEST_MSG, Confidence::Medium)
-      when Confidence::Low    then report(source, location, MAYBE_MSG, Confidence::Low)
+      when Confidence::Medium then report(source, location, MSG_REQUEST, Confidence::Medium)
+      when Confidence::Low    then report(source, location, MSG_MAY, Confidence::Low)
       else                         report(source, location, MSG, Confidence::Low)
       end
     end
@@ -94,14 +94,10 @@ module Ameba::Rule::Security
       return derived_from_constant?(piece, frame) unless piece.is_a?(Crystal::Var)
       return false unless budget > 0
 
-      assignments = frame.lookup(piece.name).try(&.assignments)
-      return false if assignments.nil? || assignments.empty?
+      assignments = frame.assignments(piece.name)
+      return false if assignments.empty?
 
       assignments.all? { |assignment| Flow.pieces(assignment.value).all? { |inner| safe?(inner, assignment.frame, budget - 1) } }
-    end
-
-    private def sources : Array(Flow::TaintSource)
-      [request_source] of Flow::TaintSource
     end
 
     private def derived_from_constant?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
@@ -111,10 +107,6 @@ module Ameba::Rule::Security
       return false unless receiver && Flow.constant?(receiver, frame)
 
       piece.args.all? { |argument| Flow.constant?(argument, frame) }
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(sources, ESCAPE_CALLS)
     end
   end
 end

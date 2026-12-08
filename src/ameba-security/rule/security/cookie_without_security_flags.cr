@@ -110,7 +110,7 @@ module Ameba::Rule::Security
       when Crystal::Call
         value.name == NEW && Flow.constant_named?(value.obj, COOKIE_TYPE, frame)
       when Crystal::Var
-        assignments = frame.lookup(value.name).try(&.assignments) || Array(Flow::Assignment).new
+        assignments = frame.assignments(value.name)
         !assignments.empty? && assignments.all? { |assignment| cookie_object?(assignment.value, assignment.frame, depth + 1) }
       else
         false

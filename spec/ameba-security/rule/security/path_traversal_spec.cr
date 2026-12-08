@@ -3,11 +3,11 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe PathTraversal do
     msg = PathTraversal::MSG
-    medium_msg = PathTraversal::MEDIUM_MSG
-    check_msg = PathTraversal::CHECK_MSG
-    may_msg = PathTraversal::MAY_MSG
-    directory_msg = PathTraversal::DIRECTORY_MSG
-    directory_may_msg = PathTraversal::DIRECTORY_MAY_MSG
+    medium_msg = PathTraversal::MSG_MEDIUM
+    check_msg = PathTraversal::MSG_CHECK
+    may_msg = PathTraversal::MSG_MAY
+    directory_msg = PathTraversal::MSG_DIRECTORY
+    directory_may_msg = PathTraversal::MSG_DIRECTORY_MAY
     medium_subject = PathTraversal.from_yaml("MinConfidence: Medium")
     low_subject = PathTraversal.from_yaml("MinConfidence: Low")
     subject = PathTraversal.new

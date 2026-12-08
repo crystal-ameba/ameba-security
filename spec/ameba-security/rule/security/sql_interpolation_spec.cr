@@ -14,11 +14,11 @@ end
 
 module Ameba::Rule::Security
   describe SqlInterpolation do
-    piece_msg = SqlInterpolation::PIECE_MSG
-    request_msg = SqlInterpolation::REQUEST_MSG
-    request_may_msg = SqlInterpolation::REQUEST_MAY_MSG
-    list_msg = SqlInterpolation::LIST_MSG
-    list_may_msg = SqlInterpolation::LIST_MAY_MSG
+    piece_msg = SqlInterpolation::MSG_PIECE
+    request_msg = SqlInterpolation::MSG_REQUEST
+    request_may_msg = SqlInterpolation::MSG_REQUEST_MAY
+    list_msg = SqlInterpolation::MSG_LIST
+    list_may_msg = SqlInterpolation::MSG_LIST_MAY
     subject = without_files(SqlInterpolation.new)
     medium = without_files(SqlInterpolation.from_yaml("MinConfidence: Medium"))
     sourced = without_files(SqlInterpolation.from_yaml("ExtraSources: [current_input]"))
@@ -842,8 +842,8 @@ module Ameba::Rule::Security
     end
 
     describe "request data passed to a project method" do
-      call_msg = SqlInterpolation::CALL_MSG
-      call_may_msg = SqlInterpolation::CALL_MAY_MSG
+      call_msg = SqlInterpolation::MSG_CALL
+      call_may_msg = SqlInterpolation::MSG_CALL_MAY
       users = "module Users\n  def self.find_by_name(name : String)\n    x = 1\n    DB.query(\"select * from users where name = '\#{name}'\")\n  end\nend"
       through = "(through `find_by_name`, src/users.cr:4)"
 

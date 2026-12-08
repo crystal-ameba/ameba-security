@@ -2,11 +2,11 @@ require "../../../spec_helper"
 
 module Ameba::Rule::Security
   describe ResponseHeaderInjection do
-    high = ResponseHeaderInjection::HIGH_MSG
-    medium_msg = ResponseHeaderInjection::MEDIUM_MSG
-    low_msg = ResponseHeaderInjection::LOW_MSG
-    indirect_msg = ResponseHeaderInjection::INDIRECT_MSG
-    checked_msg = ResponseHeaderInjection::CHECKED_MSG
+    high = ResponseHeaderInjection::MSG_HIGH
+    medium_msg = ResponseHeaderInjection::MSG_MEDIUM
+    low_msg = ResponseHeaderInjection::MSG_LOW
+    indirect_msg = ResponseHeaderInjection::MSG_INDIRECT
+    checked_msg = ResponseHeaderInjection::MSG_CHECKED
     subject = ResponseHeaderInjection.new
     medium = ResponseHeaderInjection.from_yaml("MinConfidence: Medium")
     low = ResponseHeaderInjection.from_yaml("MinConfidence: Low")

@@ -63,13 +63,8 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows comparing secrets with == or !="
-      secret_names %w[
-        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
-        encryption_key access_key master_key credential credentials salt key_base
-        signature hmac csrf digest nonce
-      ], as: Array(String)
-      not_secret_names %w[
-        ttl max limit prefix format url path file name header type kind id size length count
+      secret_names Support::SecretNames::DEFAULT_SECRET_WORDS + %w[signature hmac csrf digest nonce], as: Array(String)
+      not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS + %w[
         bytesize line method host scheme version origin referer accept protocol
       ], as: Array(String)
       checksum_names %w[checksum sum etag e_tag hsh md5 sha1 sha256 sha512 fingerprint], as: Array(String)
@@ -101,13 +96,13 @@ module Ameba::Rule::Security
     COMPARISON_OPERATOR_DEF = "=="
 
     @[YAML::Field(ignore: true)]
-    @ignored_path_regex : Regex?
+    private getter ignored_path_regex : Regex { Regex.new(ignored_path_pattern) }
 
     @[YAML::Field(ignore: true)]
-    @matcher : Support::SecretNames::Matcher?
+    private getter matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names, not_secret_names) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless comparison?(node)
@@ -337,24 +332,12 @@ module Ameba::Rule::Security
       return true if yield node, frame
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       assignments.any? { |assignment| yield assignment.value, assignment.frame }
     end
 
     private def ignored_path?(source) : Bool
       ignored_path_regex.matches?(source.path.to_s)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
-    end
-
-    private def matcher : Support::SecretNames::Matcher
-      @matcher ||= Support::SecretNames::Matcher.new(secret_names, not_secret_names)
-    end
-
-    private def ignored_path_regex : Regex
-      @ignored_path_regex ||= Regex.new(ignored_path_pattern)
     end
 
     private class SafeCallCollector < Crystal::Visitor

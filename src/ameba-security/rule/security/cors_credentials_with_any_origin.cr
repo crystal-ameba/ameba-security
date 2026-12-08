@@ -54,8 +54,8 @@ module Ameba::Rule::Security
     end
 
     MSG          = "Any origin is allowed with credentials; answer only origins from an allow-list"
-    INDIRECT_MSG = "An origin that may come from the request is allowed with credentials; answer only origins from an allow-list"
-    WILDCARD_MSG = "Wildcard origin with credentials is rejected by browsers; name the allowed origin"
+    MSG_INDIRECT = "An origin that may come from the request is allowed with credentials; answer only origins from an allow-list"
+    MSG_WILDCARD = "Wildcard origin with credentials is rejected by browsers; name the allowed origin"
 
     ORIGIN_HEADER      = "access-control-allow-origin"
     CREDENTIALS_HEADER = "access-control-allow-credentials"
@@ -66,7 +66,7 @@ module Ameba::Rule::Security
     record HeaderSet, node : Crystal::ASTNode, name : String, value : Crystal::ASTNode
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     protected def examine(source : Source) : Nil
       scopes = credential_scopes(source.ast)
@@ -106,7 +106,7 @@ module Ameba::Rule::Security
 
       value = header.value
       if wildcard?(value, frame)
-        report(source, header.node, WILDCARD_MSG, Confidence::Low)
+        report(source, header.node, MSG_WILDCARD, Confidence::Low)
       elsif reach = tracer.reach(value, frame)
         report_reach(source, header, reach, value, frame, scope)
       end
@@ -115,7 +115,7 @@ module Ameba::Rule::Security
     private def report_reach(source : Source, header : HeaderSet, reach : Flow::Tracer::Reach, value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode) : Nil
       level = reach.direct ? Confidence::High : Confidence::Medium
       level = level.lower || Confidence::Low if checked?(value, frame, scope, header.node)
-      report(source, header.node, reach.direct ? MSG : INDIRECT_MSG, level)
+      report(source, header.node, reach.direct ? MSG : MSG_INDIRECT, level)
     end
 
     private def wildcard?(value : Crystal::ASTNode, frame : Flow::Frame) : Bool
@@ -179,10 +179,6 @@ module Ameba::Rule::Security
     private def checked?(value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode, before : Crystal::ASTNode) : Bool
       checks = Flow::ValueChecks.new(scope)
       checks.checked?(checks.seeds(value, frame), before)
-    end
-
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
     end
   end
 end

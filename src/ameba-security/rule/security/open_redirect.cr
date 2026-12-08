@@ -67,10 +67,10 @@ module Ameba::Rule::Security
       route_helper_suffixes %w[_path _url], as: Array(String)
     end
 
-    HIGH_MSG     = "Redirect target comes from request data; redirect to a local path or check the host against an allow-list"
-    MEDIUM_MSG   = "Redirect target comes from the request path or a request header; redirect to a local path or check the host against an allow-list"
-    INDIRECT_MSG = "Redirect target may come from request data that the rule cannot follow to its origin; redirect to a local path or check the host against an allow-list"
-    CHECKED_MSG  = "Redirect target may come from request data; make sure the check rejects `//` and backslash prefixes"
+    MSG_HIGH     = "Redirect target comes from request data; redirect to a local path or check the host against an allow-list"
+    MSG_MEDIUM   = "Redirect target comes from the request path or a request header; redirect to a local path or check the host against an allow-list"
+    MSG_INDIRECT = "Redirect target may come from request data that the rule cannot follow to its origin; redirect to a local path or check the host against an allow-list"
+    MSG_CHECKED  = "Redirect target may come from request data; make sure the check rejects `//` and backslash prefixes"
 
     REDIRECT_NAMES         = %w[redirect redirect_to]
     REDIRECT_RESPONSES     = %w[Athena::HTTP::RedirectResponse.new AHTTP::RedirectResponse.new Athena::Framework::RedirectResponse.new ATH::RedirectResponse.new]
@@ -89,7 +89,6 @@ module Ameba::Rule::Security
     FIXED_HOST             = /\A(?:[a-z][a-z0-9+.\-]*:\/\/[^\/\\]+|[^\/\\:]+)[\/?#]/i
     ROUTE_HELPERS          = %w[with path url route]
     PASS_THROUGH_CONSTANTS = %w[URI String URI::Params HTTP::Params Path]
-    ARGUMENT_METHODS       = Flow::Tracer::ARGUMENT_METHODS - Flow::Tracer::REPLACEMENT_METHODS
     PARSE_CALL             = "URI.parse"
     PARSED_MEMBERS         = %w[host hostname path]
     MAX_DEPTH              = 8
@@ -101,13 +100,15 @@ module Ameba::Rule::Security
     record Piece, node : Crystal::ASTNode, frame : Flow::Frame, incoming : Bool = false
 
     @[YAML::Field(ignore: true)]
-    @extra_sink_patterns : Flow::CallPatternSet?
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks, REDIRECT_RESPONSES) }
 
     @[YAML::Field(ignore: true)]
-    @safe_helper_patterns : Flow::CallPatternSet?
+    private getter safe_helper_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(safe_helpers, STORE_READS) }
 
     @[YAML::Field(ignore: true)]
-    @tracer : Flow::Tracer?
+    private getter tracer : Flow::Tracer do
+      Flow::Tracer.new(request_sources, safe_helper_patterns, argument_methods: Flow::Tracer::JOINING_METHODS)
+    end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       targets(node, frame).each do |target|
@@ -155,10 +156,10 @@ module Ameba::Rule::Security
     end
 
     private def message_for(reach : Flow::Tracer::Reach, medium : Bool, checked : Bool) : String
-      return CHECKED_MSG if checked
-      return INDIRECT_MSG unless reach.direct
+      return MSG_CHECKED if checked
+      return MSG_INDIRECT unless reach.direct
 
-      medium ? MEDIUM_MSG : HIGH_MSG
+      medium ? MSG_MEDIUM : MSG_HIGH
     end
 
     private def step(level : Confidence) : Confidence
@@ -239,7 +240,7 @@ module Ameba::Rule::Security
       before, after = first.location, second.location
       return true unless before && after
 
-      {before.line_number, before.column_number} < {after.line_number, after.column_number}
+      Flow.position(before) < Flow.position(after)
     end
 
     private def appended_values(frame : Flow::Frame) : Array(Crystal::ASTNode)
@@ -287,7 +288,7 @@ module Ameba::Rule::Security
     private def receiver_candidates(call : Crystal::Call) : Array(Crystal::ASTNode)
       candidates = Array(Crystal::ASTNode).new
       call.obj.try { |receiver| candidates << receiver }
-      candidates.concat(call.args) if call.name.in?(ARGUMENT_METHODS)
+      candidates.concat(call.args) if call.name.in?(Flow::Tracer::JOINING_METHODS)
       candidates
     end
 
@@ -355,23 +356,6 @@ module Ameba::Rule::Security
       chain
     end
 
-    private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(
-        [request_source] of Flow::TaintSource,
-        safe_helper_patterns,
-        Flow::Tracer::NEUTRAL_METHODS,
-        ARGUMENT_METHODS
-      )
-    end
-
-    private def extra_sink_patterns : Flow::CallPatternSet
-      @extra_sink_patterns ||= Flow::CallPatternSet.from_config(extra_sinks, REDIRECT_RESPONSES)
-    end
-
-    private def safe_helper_patterns : Flow::CallPatternSet
-      @safe_helper_patterns ||= Flow::CallPatternSet.from_config(safe_helpers, STORE_READS)
-    end
-
     private class AppendCollector < Crystal::Visitor
       getter values = Array(Crystal::ASTNode).new
 
@@ -413,7 +397,7 @@ module Ameba::Rule::Security
         location = call.location
         return true unless limit && location
 
-        {location.line_number, location.column_number} < {limit.line_number, limit.column_number}
+        Flow.position(location) < Flow.position(limit)
       end
     end
   end

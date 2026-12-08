@@ -40,7 +40,7 @@ module Ameba::Security::Support
     end
 
     private def self.headers_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       !assignments.empty? && assignments.all? { |assignment| headers?(assignment.value, assignment.frame, depth + 1) }
     end
 

@@ -56,7 +56,7 @@ module Ameba::Rule::Security
     end
 
     MSG     = "Archive entry name is used in a write path; check that the expanded path stays inside the target folder"
-    MAY_MSG = "Archive entry name may be used in a write path; check that the expanded path stays inside the target folder"
+    MSG_MAY = "Archive entry name may be used in a write path; check that the expanded path stays inside the target folder"
 
     enum Reader
       ZipReader
@@ -218,10 +218,10 @@ module Ameba::Rule::Security
     private record Tracers, visible : Flow::Tracer, any : Flow::Tracer
 
     @[YAML::Field(ignore: true)]
-    @file_tracers : Tracers?
+    private getter file_tracers : Tracers { tracers(base_names: true) }
 
     @[YAML::Field(ignore: true)]
-    @folder_tracers : Tracers?
+    private getter folder_tracers : Tracers { tracers(base_names: false) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       entry = Support::FileCalls.lookup(node, frame)
@@ -231,7 +231,7 @@ module Ameba::Rule::Security
       found = entry.paths(node).compact_map { |path| confidence(tracers, path, node, frame) }.max?
       return unless found
 
-      report(source, node, found.high? ? MSG : MAY_MSG, found)
+      report(source, node, found.high? ? MSG : MSG_MAY, found)
     end
 
     private def confidence(tracers : Tracers, path : Crystal::ASTNode, call : Crystal::Call, frame : Flow::Frame) : Confidence?
@@ -246,14 +246,6 @@ module Ameba::Rule::Security
       in .checked? then level.lower
       in .none?    then level
       end
-    end
-
-    private def file_tracers : Tracers
-      @file_tracers ||= tracers(base_names: true)
-    end
-
-    private def folder_tracers : Tracers
-      @folder_tracers ||= tracers(base_names: false)
     end
 
     private def tracers(base_names : Bool) : Tracers

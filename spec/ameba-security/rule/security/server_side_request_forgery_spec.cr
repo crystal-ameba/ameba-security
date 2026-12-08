@@ -3,8 +3,8 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe ServerSideRequestForgery do
     msg = ServerSideRequestForgery::MSG
-    may_msg = ServerSideRequestForgery::MAY_MSG
-    checked_msg = ServerSideRequestForgery::CHECKED_MSG
+    may_msg = ServerSideRequestForgery::MSG_MAY
+    checked_msg = ServerSideRequestForgery::MSG_CHECKED
     subject = ServerSideRequestForgery.new
     medium = ServerSideRequestForgery.from_yaml("MinConfidence: Medium")
     extra = ServerSideRequestForgery.from_yaml("{ExtraSinks: [Fetcher.fetch, download]}")
