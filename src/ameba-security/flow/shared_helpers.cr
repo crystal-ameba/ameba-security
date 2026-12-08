@@ -3,14 +3,9 @@ module Ameba::Security::Flow
     private record Built, table : HelperTable, names : MethodNames
 
     getter project : Project
-    @@creation = Mutex.new
 
     @built : Built?
     @lock = Mutex.new
-
-    def self.guarded(& : -> SharedHelpers) : SharedHelpers
-      @@creation.synchronize { yield }
-    end
 
     def initialize(@project : Project, @sanitizers : CallPatternSet, @options : HelperOptions = HelperOptions.new, &@sink : HelperIndex::Sink)
       @scanned = Set(String).new

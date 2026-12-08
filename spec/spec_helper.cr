@@ -4,8 +4,6 @@ require "../src/ameba-security"
 
 alias Flow = Ameba::Security::Flow
 
-Flow::Project.register(Dir.current, Flow::Project.new(Dir.current, Hash(String, String).new))
-
 def visit_flow(code : String, helpers : Flow::HelperIndex? = nil, &block : Flow::Visitor::Callback)
   Flow::Visitor.new(Crystal::Parser.parse(code), helpers, &block)
 end
@@ -51,6 +49,10 @@ end
 
 def project_of(files : Hash(String, String)) : Flow::Project
   Flow::Project.new(Dir.current, files)
+end
+
+def without_files(rule : T) : T forall T
+  with_project(rule, Hash(String, String).new)
 end
 
 def with_project(rule : T, files : Hash(String, String)) : T forall T

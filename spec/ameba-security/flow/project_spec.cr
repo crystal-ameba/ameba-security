@@ -120,16 +120,7 @@ module Ameba::Security::Flow
       end
     end
 
-    describe ".at" do
-      it "gives one object per root" do
-        Project.at("/no/such/root").should be(Project.at("/no/such/root"))
-        Project.at("/no/such/root").should_not be(Project.at("/no/other/root"))
-      end
-
-      it "gives an empty project for a root that cannot be read" do
-        Project.at("/no/such/root").paths.should be_empty
-      end
-
+    describe "files on disk" do
       it "reads the files of a root from disk" do
         project = Project.new(Dir.current, DiskFiles.new(Dir.current))
         project.paths.should contain("src/ameba-security/flow/project.cr")

@@ -21,8 +21,10 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     @project : Flow::Project?
 
+    private record SharedIndex, root : String, helpers : Flow::SharedHelpers
+
     @[YAML::Field(ignore: true)]
-    @shared_helpers : Flow::SharedHelpers?
+    @shared_index : SharedIndex?
 
     abstract def min_confidence : Confidence
 
@@ -35,6 +37,7 @@ module Ameba::Rule::Security
     end
 
     def project=(@project : Flow::Project?)
+      @shared_index = nil
     end
 
     def test(source : Source, node : Crystal::ASTNode, frame : Flow::Frame)
@@ -55,7 +58,15 @@ module Ameba::Rule::Security
     end
 
     protected def relative_path(source : Source) : Path
-      Path[source.fullpath].relative_to(Dir.current)
+      Path[source.project_path.to_s].normalize
+    end
+
+    protected def project_root(source : Source) : String
+      full_path = source.fullpath.to_s
+      relative = relative_path(source).to_s
+      return "" unless full_path.ends_with?(relative)
+
+      full_path.rchop(relative).rstrip('/')
     end
 
     protected def helper_index(source : Source) : Flow::HelperIndex
@@ -63,16 +74,19 @@ module Ameba::Rule::Security
     end
 
     protected def project_helper_index(source : Source, sanitizers : Flow::CallPatternSet, options : Flow::HelperOptions = Flow::HelperOptions.new, &sink : Flow::HelperIndex::Sink) : Flow::HelperIndex
-      shared = shared_helpers(sanitizers, options, sink)
+      shared = shared_helpers(source, sanitizers, options, sink)
       Flow::HelperIndex.new(source.ast, sanitizers, relative_path(source).to_s, shared, options, source.code, &sink)
     end
 
-    protected def project : Flow::Project
-      @project || Flow::Project.at
-    end
+    private def shared_helpers(source : Source, sanitizers : Flow::CallPatternSet, options : Flow::HelperOptions, sink : Flow::HelperIndex::Sink) : Flow::SharedHelpers
+      root = project_root(source)
+      index = @shared_index
+      return index.helpers if index && (@project || index.root == root)
 
-    private def shared_helpers(sanitizers : Flow::CallPatternSet, options : Flow::HelperOptions, sink : Flow::HelperIndex::Sink) : Flow::SharedHelpers
-      Flow::SharedHelpers.guarded { @shared_helpers ||= Flow::SharedHelpers.new(project, sanitizers, options, &sink) }
+      project = @project || Flow::Project.new(root, Flow::DiskFiles.new(root))
+      helpers = Flow::SharedHelpers.new(project, sanitizers, options, &sink)
+      @shared_index = SharedIndex.new(root, helpers)
+      helpers
     end
 
     protected def traced_confidence(

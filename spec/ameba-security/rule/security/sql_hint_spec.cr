@@ -28,7 +28,7 @@ private FORMS = {
 module Ameba::Rule::Security
   describe "The text hint of SqlInterpolation" do
     hint = SqlInterpolation::HELPER_OPTIONS.hint || raise "no hint"
-    rule = SqlInterpolation.from_yaml("MinConfidence: Low")
+    rule = without_files(SqlInterpolation.from_yaml("MinConfidence: Low"))
 
     FORMS.each do |name, form|
       code = form.starts_with?("<<-") ? "db.query(#{form.lines.first})\n#{form.lines[1..].join("\n")}" : "db.query(#{form})"
