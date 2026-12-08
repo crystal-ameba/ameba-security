@@ -197,11 +197,11 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= Support::PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers)
+      @tracer ||= Support::PathChecks.tracer(request_sources, sanitizers)
     end
 
     private def strict_tracer : Flow::Tracer
-      @strict_tracer ||= Support::PathChecks.tracer([request_source] of Flow::TaintSource, sanitizers, base_names: false)
+      @strict_tracer ||= Support::PathChecks.tracer(request_sources, sanitizers, base_names: false)
     end
 
     private def extra_sink_patterns : Flow::CallPatternSet

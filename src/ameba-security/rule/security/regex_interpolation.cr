@@ -100,10 +100,6 @@ module Ameba::Rule::Security
       assignments.all? { |assignment| Flow.pieces(assignment.value).all? { |inner| safe?(inner, assignment.frame, budget - 1) } }
     end
 
-    private def sources : Array(Flow::TaintSource)
-      [request_source] of Flow::TaintSource
-    end
-
     private def derived_from_constant?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
       return false unless piece.is_a?(Crystal::Call) && piece.name.in?(PASS_THROUGH) && piece.block.nil?
 
@@ -114,7 +110,7 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new(sources, ESCAPE_CALLS)
+      @tracer ||= Flow::Tracer.new(request_sources, ESCAPE_CALLS)
     end
   end
 end

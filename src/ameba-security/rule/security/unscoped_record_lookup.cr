@@ -182,7 +182,7 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, Flow::CallPatternSet.new, ID_NEUTRAL)
+      @tracer ||= Flow::Tracer.new(request_sources, Flow::CallPatternSet.new, ID_NEUTRAL)
     end
 
     private class RecordCollector < Crystal::Visitor

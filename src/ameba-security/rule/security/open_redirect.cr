@@ -357,7 +357,7 @@ module Ameba::Rule::Security
 
     private def tracer : Flow::Tracer
       @tracer ||= Flow::Tracer.new(
-        [request_source] of Flow::TaintSource,
+        request_sources,
         safe_helper_patterns,
         Flow::Tracer::NEUTRAL_METHODS,
         ARGUMENT_METHODS

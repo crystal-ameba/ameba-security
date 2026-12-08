@@ -102,7 +102,7 @@ module Ameba::Rule::Security
     end
 
     private def request_tracer : Flow::Tracer
-      @request_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns)
+      @request_tracer ||= Flow::Tracer.new(request_sources, sanitizer_patterns)
     end
 
     private def sanitizer_patterns : Flow::CallPatternSet

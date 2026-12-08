@@ -195,12 +195,12 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, encoder_patterns)
+      @tracer ||= Flow::Tracer.new(request_sources, encoder_patterns)
     end
 
     private def content_type_tracer : Flow::Tracer
       @content_type_tracer ||= Flow::Tracer.new(
-        [request_source] of Flow::TaintSource,
+        request_sources,
         Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS + MIME_ENCODERS)
       )
     end

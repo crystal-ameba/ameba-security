@@ -246,7 +246,7 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, sanitizer_patterns, Flow::Tracer::NEUTRAL_METHODS, ARGUMENT_METHODS)
+      @tracer ||= Flow::Tracer.new(request_sources, sanitizer_patterns, Flow::Tracer::NEUTRAL_METHODS, ARGUMENT_METHODS)
     end
   end
 end

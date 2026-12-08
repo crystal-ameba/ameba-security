@@ -237,7 +237,7 @@ module Ameba::Rule::Security
     end
 
     private def tracer : Flow::Tracer
-      @tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource)
+      @tracer ||= Flow::Tracer.new(request_sources)
     end
 
     private def normalize(name : String) : String

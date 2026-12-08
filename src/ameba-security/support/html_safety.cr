@@ -243,13 +243,13 @@ module Ameba::Security::Support::HtmlSafety
 
   private def html_tracer : Flow::Tracer
     @html_tracer ||= Flow::Tracer.new(
-      [request_source] of Flow::TaintSource,
+      request_sources,
       SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + safe_helpers, URL_ENCODERS))
     )
   end
 
   private def script_tracer : Flow::Tracer
-    @script_tracer ||= Flow::Tracer.new([request_source] of Flow::TaintSource, safe_patterns)
+    @script_tracer ||= Flow::Tracer.new(request_sources, safe_patterns)
   end
 
   private def safe_patterns : Flow::CallPatternSet
