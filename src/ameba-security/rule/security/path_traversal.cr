@@ -140,7 +140,7 @@ module Ameba::Rule::Security
     end
 
     private def sink_in_scope?(frame : Flow::Frame) : Bool
-      Support::PathChecks.contains?(frame.unit.node) do |node|
+      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
         node.is_a?(Crystal::Call) && !target_of(node, frame).nil?
       end
     end

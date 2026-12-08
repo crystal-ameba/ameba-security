@@ -152,9 +152,13 @@ module Ameba::Rule::Security
       end
 
       private def length_value?(node : Crystal::ASTNode) : Bool
-        finder = LengthValueFinder.new
-        node.accept(finder)
-        finder.found?
+        Flow::NodeFinder.found_in?(node) do |inner|
+          case inner
+          when Crystal::Call          then inner.name == LENGTH_METHOD
+          when Crystal::StringLiteral then inner.value.matches?(LENGTH_HEADER)
+          else                             false
+          end
+        end
       end
 
       private def before_read?(node : Crystal::ASTNode) : Bool
@@ -176,24 +180,6 @@ module Ameba::Rule::Security
 
       private def position(location : Crystal::Location) : {Int32, Int32}
         {location.line_number, location.column_number}
-      end
-    end
-
-    private class LengthValueFinder < Crystal::Visitor
-      getter? found = false
-
-      def visit(node : Crystal::Call)
-        @found ||= node.name == LENGTH_METHOD
-        !@found
-      end
-
-      def visit(node : Crystal::StringLiteral)
-        @found ||= node.value.matches?(LENGTH_HEADER)
-        !@found
-      end
-
-      def visit(node : Crystal::ASTNode)
-        !@found
       end
     end
   end

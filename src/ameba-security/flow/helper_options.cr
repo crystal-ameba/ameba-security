@@ -10,7 +10,7 @@ module Ameba::Security::Flow
 
     def candidate_in?(ast : Crystal::ASTNode) : Bool
       test = node_test
-      test.nil? || CandidateFinder.new(test).found_in?(ast)
+      test.nil? || NodeFinder.found_in?(ast, &test)
     rescue ArgumentError
       true
     end

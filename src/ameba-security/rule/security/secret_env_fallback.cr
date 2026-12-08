@@ -272,25 +272,9 @@ module Ameba::Rule::Security
       end
 
       private def reads_environment?(node : Crystal::ASTNode) : Bool
-        reader = EnvironmentReader.new(@frame)
-        node.accept(reader)
-        reader.found?
-      end
-    end
-
-    private class EnvironmentReader < Crystal::Visitor
-      getter? found = false
-
-      def initialize(@frame : Flow::Frame)
-      end
-
-      def visit(node : Crystal::Call)
-        @found = true if Flow.constant_named?(node.obj, ENV_NAME, @frame)
-        !@found
-      end
-
-      def visit(node : Crystal::ASTNode)
-        !@found
+        Flow::NodeFinder.found_in?(node) do |inner|
+          inner.is_a?(Crystal::Call) && Flow.constant_named?(inner.obj, ENV_NAME, @frame)
+        end
       end
     end
   end

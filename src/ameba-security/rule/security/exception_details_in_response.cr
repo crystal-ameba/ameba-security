@@ -342,29 +342,12 @@ module Ameba::Rule::Security
     end
 
     private def related?(condition : Crystal::ASTNode, frame : Flow::Frame, handler : Handler) : Bool
-      finder = RelatedFinder.new(handler.name, tracer, frame)
-      condition.accept(finder)
-      finder.found?
-    end
-
-    private class RelatedFinder < Crystal::Visitor
-      getter? found = false
-
-      def initialize(@name : String, @tracer : Flow::Tracer, @frame : Flow::Frame)
-      end
-
-      def visit(node : Crystal::Var)
-        @found ||= node.name == @name || !@tracer.origin(node, @frame).nil?
-        !@found
-      end
-
-      def visit(node : Crystal::Call)
-        @found ||= !@tracer.origin(node, @frame).nil?
-        !@found
-      end
-
-      def visit(node : Crystal::ASTNode)
-        !@found
+      Flow::NodeFinder.found_in?(condition) do |node|
+        case node
+        when Crystal::Var  then node.name == handler.name || !tracer.origin(node, frame).nil?
+        when Crystal::Call then !tracer.origin(node, frame).nil?
+        else                    false
+        end
       end
     end
   end

@@ -38,12 +38,6 @@ module Ameba::Security::Support::PathChecks
     Guard::None
   end
 
-  def contains?(node : Crystal::ASTNode, &predicate : Crystal::ASTNode -> Bool) : Bool
-    finder = NodeFinder.new(predicate)
-    node.accept(finder)
-    finder.found?
-  end
-
   private def collect(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced), seen : Set(UInt64), depth : Int32) : Nil
     return if depth > MAX_DEPTH || !seen.add?(node.object_id)
 
@@ -73,7 +67,7 @@ module Ameba::Security::Support::PathChecks
 
   private def expansions(scope : Crystal::ASTNode) : Hash(String, Array(String))
     found = Hash(String, Array(String)).new { |hash, key| hash[key] = Array(String).new }
-    contains?(scope) do |node|
+    Flow::NodeFinder.found_in?(scope) do |node|
       if node.is_a?(Crystal::Call) && node.name.in?(EXPANDERS)
         ([node.obj] + node.args).compact.each { |part| found[part.to_s] << node.to_s }
       end
@@ -117,18 +111,6 @@ module Ameba::Security::Support::PathChecks
     def visit(node : Crystal::ASTNode) : Bool
       nodes << node
       true
-    end
-  end
-
-  private class NodeFinder < Crystal::Visitor
-    getter? found = false
-
-    def initialize(@predicate : Crystal::ASTNode -> Bool)
-    end
-
-    def visit(node : Crystal::ASTNode) : Bool
-      @found = true if !@found && @predicate.call(node)
-      !@found
     end
   end
 end
