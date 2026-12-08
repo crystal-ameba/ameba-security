@@ -269,11 +269,15 @@ module DocumentedApi
     types.map { |type| "#{type}.new" }
   end
 
+  def self.receiver_calls(entries : Array(String)) : Array(String)
+    entries.select(&.includes?('.'))
+  end
+
   METHOD_LISTS = [
     methods_of(Rules::ShellCommandInterpolation::SHELL_FUNCTIONS, TOP_LEVEL),
     methods_of(Rules::ShellCommandInterpolation::SHELL_PROCESSES),
     methods_of(Rules::ShellCommandInterpolation::PROCESS_CALLS),
-    methods_of(Rules::ShellCommandInterpolation::QUOTE_CALLS),
+    methods_of(Rules::ShellCommandInterpolation.new.sanitizers),
     methods_of(Rules::ShellCommandInterpolation::ENV_READERS, "ENV", false),
     methods_of(Rules::UnanchoredHostRegex::MATCH_CALLS),
     methods_of(Rules::UnanchoredHostRegex::HOST_ACCESSORS),
@@ -291,7 +295,7 @@ module DocumentedApi
     methods_of(Support::PathChecks::BUILDERS),
     methods_of(Support::PathChecks::CONSTRUCTORS),
     methods_of(Support::PathChecks::BASE_NAMES, "Path"),
-    methods_of(Support::PathChecks::SANITIZERS, "Path"),
+    methods_of(Support::PathChecks::DEFAULT_SANITIZERS, "Path"),
     methods_of(Rules::UnboundedWireAllocation::NARROW_READS, "IO"),
     methods_of(Rules::UnboundedWireAllocation::TEXT_READS, "IO"),
     methods_of(Rules::UnboundedWireAllocation::FILL_METHODS, "IO"),
@@ -303,7 +307,7 @@ module DocumentedApi
     methods_of(Rules::UnboundedWireAllocation::DECODE_METHOD, "IO::ByteFormat::BigEndian", false),
     methods_of(Rules::UnboundedWireAllocation::FROM_IO_METHOD, "Int", false),
     MethodList.new("UnboundedWireAllocation::NEW_TYPES", constructor_calls(Rules::UnboundedWireAllocation::NEW_TYPES), nil, true),
-    methods_of(Support::HtmlSafety::URL_ENCODERS),
+    MethodList.new("HtmlSafety sanitizers with a receiver", receiver_calls(Rules::HtmlStringInterpolation.new.sanitizers), nil, true),
     methods_of(Support::HtmlSafety::PASS_THROUGH),
     methods_of(Support::HtmlSafety::STDLIB_RAW_MEMBERS, "HTTP::Request"),
     methods_of(Support::HtmlSafety::VALUE_GETTERS),
@@ -325,7 +329,7 @@ module DocumentedApi
     methods_of(Rules::PredictableTempFile::FIXED_ONLY),
     methods_of(Rules::PredictableTempFile::PATH_OPERATORS),
     methods_of(Rules::UnsanitizedMarkdown::FILE_READS),
-    methods_of(Rules::UnsanitizedMarkdown::BUILTIN_SANITIZERS),
+    methods_of(Rules::UnsanitizedMarkdown.new.sanitizers),
     methods_of(Rules::UnboundedRequestBodyRead::FULL_READS, "IO"),
     methods_of(Rules::UnboundedRequestBodyRead::COPY_CALL),
     methods_of(Rules::UnboundedRequestBodyRead::PASS_THROUGH),
@@ -341,7 +345,7 @@ module DocumentedApi
     methods_of(Rules::ServerSideRequestForgery::STRING_CONVERSION, "String"),
     methods_of(Rules::ResponseHeaderInjection::CONTENT_TYPE_SETTER, "HTTP::Server::Response"),
     methods_of(Rules::ResponseHeaderInjection::UNWRAPPED_METHODS),
-    methods_of(Rules::ResponseHeaderInjection::BUILTIN_ENCODERS),
+    methods_of(Rules::ResponseHeaderInjection.new.sanitizers),
     methods_of(Rules::ResponseHeaderInjection::MIME_ENCODERS),
     methods_of(Rules::ResponseHeaderInjection::TIME_CONSTRUCTORS, "Time", false),
     methods_of(Rules::ResponseHeaderInjection::TIME_FORMATTERS, "Time"),

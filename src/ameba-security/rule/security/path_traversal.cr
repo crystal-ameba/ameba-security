@@ -20,7 +20,7 @@ module Ameba::Rule::Security
   # `File.basename` only keeps the last segment: it can still return `..`, so
   # it is accepted for calls on a single file and not for calls on a folder or
   # a whole tree. Helper names such as `sanitize_filename` are a project
-  # convention: list yours under `Sanitizers`.
+  # convention: add yours to `Sanitizers`.
   #
   # For example, this is considered invalid:
   #
@@ -46,7 +46,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: []
+  #   Sanitizers: [File.extname, extension, UUID.new, UUID.parse?, File.basename, basename, stem]
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
@@ -58,7 +58,7 @@ module Ameba::Rule::Security
       description "Disallows building file paths from request data"
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
-      sanitizers [] of String, as: Array(String)
+      sanitizers Support::PathChecks::DEFAULT_SANITIZERS.dup, as: Array(String)
     end
 
     MSG               = "Request data reaches a file path; use `File.basename` or check that the expanded path stays inside the base folder"

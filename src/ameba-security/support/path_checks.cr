@@ -18,15 +18,14 @@ module Ameba::Security::Support::PathChecks
   BUILDERS     = Flow::CallPatternSet.new(%w[File.join Path.[] Path.new])
   CONSTRUCTORS = Flow::CallPatternSet.new(%w[Path.[] Path.new])
 
-  BASE_NAMES = %w[File.basename #basename #stem]
-  SANITIZERS = %w[File.extname #extension UUID.new UUID.parse?]
+  BASE_NAMES         = %w[File.basename basename stem]
+  DEFAULT_SANITIZERS = %w[File.extname extension UUID.new UUID.parse?] + BASE_NAMES
 
   extend self
 
   def tracer(sources : Array(Flow::TaintSource), sanitizers : Array(String), base_names : Bool = true) : Flow::Tracer
-    builtin = base_names ? SANITIZERS + BASE_NAMES : SANITIZERS
-    patterns = Flow::CallPatternSet.from_config(sanitizers, builtin)
-    Flow::Tracer.new(sources, patterns, argument_methods: ARGUMENT_METHODS)
+    entries = base_names ? sanitizers : sanitizers.reject { |entry| base_name?(entry) }
+    Flow::Tracer.new(sources, Flow::CallPatternSet.from_config(entries), argument_methods: ARGUMENT_METHODS)
   end
 
   def guard(tracer : Flow::Tracer, argument : Crystal::ASTNode, call : Crystal::Call?, frame : Flow::Frame) : Guard
@@ -36,6 +35,11 @@ module Ameba::Security::Support::PathChecks
     return Guard::Checked if checked?(traced, call, frame.unit)
 
     Guard::None
+  end
+
+  private def base_name?(entry : String) : Bool
+    pattern = Flow::CallPatternSet.config_pattern(entry)
+    BASE_NAMES.any? { |name| Flow::CallPatternSet.config_pattern(name) == pattern }
   end
 
   private def collect(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced), seen : Set(UInt64), depth : Int32) : Nil

@@ -48,7 +48,7 @@ module Ameba::Security::Flow
       CallPatternSet.new(builtin.to_a + entries.map { |entry| config_pattern(entry) })
     end
 
-    private def self.config_pattern(entry : String) : String
+    def self.config_pattern(entry : String) : String
       entry.includes?('.') || entry.starts_with?('#') ? entry : "##{entry}"
     end
 

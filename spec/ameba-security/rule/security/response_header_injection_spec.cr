@@ -154,6 +154,19 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "keeps the MIME lookups for the content type next to a custom list" do
+        expect_no_issues sanitizers, <<-CRYSTAL
+          response.content_type = MIME.from_filename(params["file"])
+          CRYSTAL
+      end
+
+      it "does not accept an encoder that the custom list leaves out, also for the content type" do
+        expect_issue sanitizers, <<-CRYSTAL, msg: high % "Content-Type"
+          response.content_type = URI.encode_path(params["type"])
+                                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "allows numbers made from request data" do
         expect_no_issues subject, <<-CRYSTAL
           response.headers["Refresh"] = params["delay"].to_i

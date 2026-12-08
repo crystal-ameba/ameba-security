@@ -51,7 +51,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   EscapeHelpers: [HTML.escape, h, escape_html]
-  #   Sanitizers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t]
+  #   Sanitizers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t, URI.encode_path, URI.encode_path_segment, URI.encode_www_form, HTTP::Params.encode]
   #   RouteHelperSuffixes: [_path, _url]
   #   SafeNames: [id, index, idx, _id, token, _token]
   #   TextFieldNames: [name, title, description, display_name, message, error, flash, comment, bio]

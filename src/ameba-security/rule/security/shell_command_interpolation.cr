@@ -42,7 +42,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: []
+  #   Sanitizers: [Process.quote, Process.quote_posix]
   #   Shells: [sh, bash, zsh, dash, ksh, ash, fish]
   # ```
   #
@@ -55,7 +55,7 @@ module Ameba::Rule::Security
       description "Disallows interpolating values into shell commands"
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
-      sanitizers [] of String, as: Array(String)
+      sanitizers %w[Process.quote Process.quote_posix], as: Array(String)
       shells %w[sh bash zsh dash ksh ash fish], as: Array(String)
     end
 
@@ -68,7 +68,6 @@ module Ameba::Rule::Security
       Process.run Process.run? Process.new Process.exec
       Process.capture Process.capture? Process.capture_result Process.capture_result?
     ])
-    QUOTE_CALLS     = %w[Process.quote Process.quote_posix]
     SCRIPT_OPTION   = /\A-[A-Za-z]*c\z/
     APPEND_OPERATOR = "+"
     ENV_READERS     = %w[[] []? fetch]
@@ -77,7 +76,7 @@ module Ameba::Rule::Security
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, QUOTE_CALLS) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
 
     @[YAML::Field(ignore: true)]
     private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }

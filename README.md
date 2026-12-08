@@ -116,7 +116,7 @@ Many rules share three option names:
 
 - `ExtraSources`: more calls that return request data.
 - `ExtraSinks`: more dangerous calls for the rule to check.
-- `Sanitizers`: calls whose result the rule treats as safe.
+- `Sanitizers`: calls whose result the rule treats as safe. The default is the full list, shown in the rule's YAML example. Your list replaces it, so copy it and edit it to add or remove calls.
 
 Options that hold call names accept a bare name or a class method. `escape` matches `escape(x)` and `conn.escape(x)`. `Process.quote` matches only that call.
 

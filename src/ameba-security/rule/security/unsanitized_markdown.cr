@@ -13,7 +13,7 @@ module Ameba::Rule::Security
   # set on them; positional arguments of the options are not read. A policy of the Sanitize
   # library counts as a sanitizer when it is written as a chain that starts in the
   # `Sanitize` namespace, or is held by a local, constant or instance variable
-  # assigned from such a chain; the names in `Sanitizers` are project helpers.
+  # assigned from such a chain; `Sanitizers` holds `HTML.escape` and project helpers.
   # Output passed to `process` of any other value, such as a policy defined in
   # another file, is reported one level lower: name the call in `Sanitizers`
   # (`POLICY.process`) when it is a sanitizer.
@@ -47,7 +47,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   Renderers:
   #     - Markd.to_html
-  #   Sanitizers: []
+  #   Sanitizers: [HTML.escape]
   #   ExtraSources: []
   # ```
   #
@@ -59,7 +59,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows rendering Markdown to HTML without sanitising it"
       renderers %w[Markd.to_html], as: Array(String)
-      sanitizers [] of String, as: Array(String)
+      sanitizers %w[HTML.escape], as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
@@ -71,7 +71,6 @@ module Ameba::Rule::Security
 
     OPTIONS_CONSTRUCTOR = Flow::CallPattern.parse("Markd::Options.new")
     FILE_READS          = Flow::CallPatternSet.new(%w[File.read ARGF.gets_to_end])
-    BUILTIN_SANITIZERS  = %w[HTML.escape]
     SAFE_ARGUMENT       = "safe"
     SAFE_SETTER         = "safe="
     OPTIONS_ARGUMENT    = "options"
@@ -87,7 +86,7 @@ module Ameba::Rule::Security
     private getter renderer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(renderers) }
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, BUILTIN_SANITIZERS) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
