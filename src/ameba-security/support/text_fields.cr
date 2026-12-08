@@ -10,8 +10,6 @@ module Ameba::Security::Support::TextFields
     end
   end
 
-  abstract def text_field_names : Array(String)
-
   protected def text_field?(expression : Crystal::ASTNode) : Bool
     return text_field?(expression.left) || text_field?(expression.right) if expression.is_a?(Crystal::Or)
 
