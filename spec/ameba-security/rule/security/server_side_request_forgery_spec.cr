@@ -543,5 +543,117 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "project methods" do
+      call_msg = ServerSideRequestForgery::CALL_MSG
+      call_may_msg = ServerSideRequestForgery::CALL_MAY_MSG
+      fetcher = "class Fetcher\n  def self.pull(url : String)\n    x = 1\n    HTTP::Client.get(url)\n  end\nend"
+      through = "(through `pull`, src/fetcher.cr:4)"
+      guarded_method = "def pull(url)\n  return unless url.starts_with?(\"https://example.com/\")\n  HTTP::Client.get(url)\nend"
+
+      default_config = "MinConfidence: High"
+      medium_config = "MinConfidence: Medium"
+      extra_config = "{ExtraSinks: [Fetcher.fetch, download]}"
+      sanitizer_config = "{MinConfidence: Medium, Sanitizers: [Url.validate]}"
+
+      reported = ->(config : String, code : String, files : Hash(String, String)) do
+        rule = ServerSideRequestForgery.from_yaml(config)
+        source = Ameba::Source.new(code, "src/handlers/proxy.cr")
+        with_project(rule, files).test(source)
+        source.issues.map { |issue| {issue.message, issue.location.try(&.line_number)} }
+      end
+
+      it "reports a method of the same file at high confidence" do
+        code = "def pull(url)\n  HTTP::Client.get(url)\nend\n\nget \"/p\" do |env|\n  pull(params[\"url\"])\nend"
+        reported.call(default_config, code, Hash(String, String).new).should eq [
+          {"Request data is passed to a method that uses it as the address of an outbound request (through `pull`, src/handlers/proxy.cr:2); check the host against an allow-list first", 6},
+        ]
+        call_msg.should contain "%s"
+      end
+
+      it "reports a class method through a constant receiver" do
+        reported.call(default_config, "Fetcher.pull(params[\"url\"])", {"src/fetcher.cr" => fetcher}).should eq [
+          {"Request data is passed to a method that uses it as the address of an outbound request #{through}; check the host against an allow-list first", 1},
+        ]
+      end
+
+      it "reports a top-level method without receiver" do
+        files = {"src/fetcher.cr" => "def pull(url)\n  x = 1\n  HTTP::Client.get(url)\nend"}
+        reported.call(default_config, "pull(params[\"url\"])", files).map(&.[1]).should eq [1]
+      end
+
+      it "reports a method of another receiver that the project defines once" do
+        reported.call(default_config, "client.pull(params[\"url\"])", {"src/fetcher.cr" => fetcher}).map(&.[1]).should eq [1]
+      end
+
+      it "reports a method that builds and returns a client" do
+        files = {"src/fetcher.cr" => "def make_client(url)\n  x = 1\n  HTTP::Client.new(url)\nend"}
+        reported.call(default_config, "make_client(params[\"host\"])", files).map(&.[1]).should eq [1]
+      end
+
+      it "reports request data that went through another call at medium confidence" do
+        code = "Fetcher.pull(clean(params[\"url\"]))"
+        reported.call(default_config, code, {"src/fetcher.cr" => fetcher}).should be_empty
+        reported.call(medium_config, code, {"src/fetcher.cr" => fetcher}).should eq [
+          {"Request data may be passed to a method that uses it as the address of an outbound request #{through}; check the host against an allow-list first", 1},
+        ]
+        call_may_msg.should contain "may be passed"
+      end
+
+      it "reports a value that was handed to the call in a local" do
+        code = "url = params[\"url\"]\nFetcher.pull(url)"
+        reported.call(default_config, code, {"src/fetcher.cr" => fetcher}).map(&.[1]).should eq [2]
+      end
+
+      it "does not report an argument that is not request data" do
+        reported.call(medium_config, "Fetcher.pull(\"https://example.com\")\nFetcher.pull(config.url)", {"src/fetcher.cr" => fetcher}).should be_empty
+      end
+
+      it "does not report a method that appends its parameter to a fixed host" do
+        files = {"src/api.cr" => "class Api\n  BASE_URL = \"https://api.example.com\"\n\n  def self.user(id)\n    HTTP::Client.get(\"\#{BASE_URL}/users/\#{id}\")\n  end\nend"}
+        reported.call(medium_config, "Api.user(params[\"id\"])", files).should be_empty
+      end
+
+      it "does not report a method that checks the host itself" do
+        files = {"src/fetcher.cr" => guarded_method}
+        reported.call(medium_config, "pull(params[\"url\"])", files).should be_empty
+      end
+
+      it "hides a call whose value was checked at the call site" do
+        code = "url = params[\"url\"]\nreturn unless url.starts_with?(\"https://example.com/\")\nFetcher.pull(url)"
+        reported.call(default_config, code, {"src/fetcher.cr" => fetcher}).should be_empty
+        reported.call(medium_config, code, {"src/fetcher.cr" => fetcher}).map(&.[1]).should eq [3]
+      end
+
+      it "does not report a value that a sanitizer of the rule cleans at the call site" do
+        reported.call(sanitizer_config, "Fetcher.pull(Url.validate(params[\"url\"]))", {"src/fetcher.cr" => fetcher}).should be_empty
+      end
+
+      it "does not report a parameter that a sanitizer of the rule cleans inside the method" do
+        files = {"src/fetcher.cr" => "def pull(url)\n  HTTP::Client.get(Url.validate(url))\nend"}
+        reported.call(sanitizer_config, "pull(params[\"url\"])", files).should be_empty
+      end
+
+      it "follows a parameter through two methods" do
+        files = {"src/fetcher.cr" => "def outer(target)\n  inner(target)\nend\n\ndef inner(url)\n  HTTP::Client.get(url)\nend"}
+        result = reported.call(default_config, "outer(params[\"url\"])", files)
+        result.map(&.[1]).should eq [1]
+        result.first[0].should contain "(through `outer`, src/fetcher.cr:6)"
+      end
+
+      it "does not report a parameter typed Int32" do
+        files = {"src/fetcher.cr" => "def pull(url : Int32)\n  HTTP::Client.get(url)\nend"}
+        reported.call(medium_config, "pull(params[\"url\"])", files).should be_empty
+      end
+
+      it "reports a call that is itself an outbound request once" do
+        reported.call(default_config, "HTTP::Client.get(params[\"url\"])", {"src/fetcher.cr" => "def get(url)\n  HTTP::Client.get(url)\nend"}).map(&.[0]).should eq [msg]
+      end
+
+      it "reports the calls of an extra sink in a project method" do
+        files = {"src/fetcher.cr" => "def pull(url)\n  x = 1\n  Fetcher.fetch(url)\nend"}
+        reported.call(extra_config, "pull(params[\"url\"])", files).map(&.[1]).should eq [1]
+      end
+    end
   end
 end

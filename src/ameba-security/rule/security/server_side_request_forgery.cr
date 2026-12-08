@@ -12,10 +12,17 @@ module Ameba::Rule::Security
   # (for example a constant that holds them, followed by `/`) is not reported.
   #
   # With default settings request data that is seen reaching the address is
-  # reported. A value that went through a project method, or into a `gsub`
-  # replacement, is reported at medium confidence ("may"). When the method
-  # checks the value or its host before the call, the level drops one step,
-  # because such a check may still let private addresses through.
+  # reported. A call that passes request data to a method of the same project
+  # that uses its parameter as the address of an outbound request is reported
+  # at the call, with high confidence when the data is seen directly and with
+  # medium confidence when it went through other calls. A call is matched to
+  # one method by its receiver and name, up to three methods deep. A method
+  # that only appends its parameter to a fixed host, or that checks the host
+  # itself, is not followed. A value that a project method returned, or that
+  # went into a `gsub` replacement, is reported at medium confidence ("may").
+  # When the method checks the value or its host before the call, the level
+  # drops one step, because such a check may still let private addresses
+  # through.
   #
   # For example, this is considered invalid:
   #
@@ -58,6 +65,9 @@ module Ameba::Rule::Security
     MAY_MSG     = "Request data may be used as the address of an outbound request; check the host against an allow-list first"
     CHECKED_MSG = "Request data may reach the address of an outbound request; make sure the host check also rejects private addresses"
 
+    CALL_MSG     = "Request data is passed to a method that uses it as the address of an outbound request %s; check the host against an allow-list first"
+    CALL_MAY_MSG = "Request data may be passed to a method that uses it as the address of an outbound request %s; check the host against an allow-list first"
+
     STDLIB_VERBS   = %w[get post put patch delete head options]
     CREST_VERBS    = %w[get delete post put patch options head]
     HALITE_VERBS   = %w[get head put post patch delete options]
@@ -85,6 +95,10 @@ module Ameba::Rule::Security
 
     STRING_CONVERSION = "to_s"
 
+    SINK_NAMES = (STDLIB_VERBS + CREST_VERBS + HALITE_VERBS + %w[new exec execute request endpoint]).uniq!
+    HINT_BASE  = %w[HTTP::Client Crest Halite]
+    NAME_SPLIT = /[.#]/
+
     CLOSED_HOST = /\A[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]+\//
     MAX_DEPTH   = 8
 
@@ -97,8 +111,59 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     @tracer : Flow::Tracer?
 
+    @[YAML::Field(ignore: true)]
+    @helper_options : Flow::HelperOptions?
+
     def test(source, node : Crystal::Call, frame : Flow::Frame)
-      return unless address = address_argument(node, frame)
+      address = address_argument(node, frame)
+      return check_address(source, node, address, frame) if address
+      return if node.args.empty? && !node.named_args.try(&.present?)
+
+      frame.helpers.reaches(node).each { |reach| check_reach(source, node, reach, frame) }
+    end
+
+    protected def helper_index(source : Source) : Flow::HelperIndex
+      project_helper_index(source, sanitizer_patterns, helper_options) { |node, frame| dangerous_addresses(node, frame) }
+    end
+
+    private def dangerous_addresses(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
+      found = Array(Crystal::ASTNode).new
+      return found unless node.is_a?(Crystal::Call)
+
+      address = address_argument(node, frame)
+      found << address if address && !fixed_host?(address, frame, 0) && !host_checked?(address, frame, node)
+      found
+    end
+
+    private def check_reach(source : Source, call : Crystal::Call, reach : Flow::HelperReach, frame : Flow::Frame) : Nil
+      address = reach.argument
+      return if fixed_host?(address, frame, 0)
+      return unless found = address_reach(address, frame)
+
+      confidence = found.direct ? Confidence::High : Confidence::Medium
+      confidence = confidence.lower || Confidence::Low if host_checked?(address, frame, call)
+      message = found.direct ? CALL_MSG : CALL_MAY_MSG
+      report(source, address, message % reach.through, confidence)
+    end
+
+    private def helper_options : Flow::HelperOptions
+      @helper_options ||= Flow::HelperOptions.new(scalar_parameters: false, hint: sink_hint, node_test: sink_node_test)
+    end
+
+    private def sink_hint : Regex
+      Regex.new((HINT_BASE + extra_sink_names).map { |name| Regex.escape(name) }.join('|'))
+    end
+
+    private def sink_node_test : Proc(Crystal::ASTNode, Bool)
+      names = SINK_NAMES + extra_sink_names
+      ->(node : Crystal::ASTNode) { node.is_a?(Crystal::Call) && node.name.in?(names) }
+    end
+
+    private def extra_sink_names : Array(String)
+      extra_sinks.compact_map(&.split(NAME_SPLIT).last?.presence)
+    end
+
+    private def check_address(source : Source, node : Crystal::Call, address : Crystal::ASTNode, frame : Flow::Frame) : Nil
       return if fixed_host?(address, frame, 0)
       return unless reach = address_reach(address, frame)
 
