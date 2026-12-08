@@ -70,8 +70,6 @@ module Ameba::Rule::Security
     SEND_FILE         = "send_file"
     JOIN_METHOD       = "join"
     DIVIDE_METHOD     = "/"
-    PATH_BUILDERS     = Flow::CallPatternSet.new(%w[File.join Path.[] Path.new])
-    PATH_CONSTRUCTORS = Flow::CallPatternSet.new(%w[Path.[] Path.new])
     SEND_FILE_SET     = Flow::CallPatternSet.new([SEND_FILE])
     CHECK_LEVEL       = Confidence::Medium
     DEFAULT_LEVEL     = Confidence::High
@@ -182,14 +180,14 @@ module Ameba::Rule::Security
     end
 
     private def call_builder?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      return true if PATH_BUILDERS.matches?(call, frame)
+      return true if Support::PathChecks::BUILDERS.matches?(call, frame)
 
       obj = call.obj
       return false unless obj && call.args.size == 1
 
       case call.name
-      when JOIN_METHOD   then PATH_CONSTRUCTORS.matches?(obj, frame)
-      when DIVIDE_METHOD then PATH_CONSTRUCTORS.matches?(obj, frame) || builder?(obj, frame)
+      when JOIN_METHOD   then Support::PathChecks::CONSTRUCTORS.matches?(obj, frame)
+      when DIVIDE_METHOD then Support::PathChecks::CONSTRUCTORS.matches?(obj, frame) || builder?(obj, frame)
       else                    false
       end
     end

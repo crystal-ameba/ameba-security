@@ -15,6 +15,9 @@ module Ameba::Security::Support::PathChecks
 
   ARGUMENT_METHODS = Flow::Tracer::ARGUMENT_METHODS + ["/"]
 
+  BUILDERS     = Flow::CallPatternSet.new(%w[File.join Path.[] Path.new])
+  CONSTRUCTORS = Flow::CallPatternSet.new(%w[Path.[] Path.new])
+
   BASE_NAMES = %w[File.basename #basename #stem]
   SANITIZERS = %w[File.extname #extension UUID.new UUID.parse?]
 

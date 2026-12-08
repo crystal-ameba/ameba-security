@@ -77,8 +77,7 @@ module Ameba::Rule::Security
     URI_HOST_NAMES = %w[scheme host]
     URI_HOST_SLOTS = 2
 
-    ADDRESS_NAMES    = %w[url uri endpoint]
-    ARGUMENT_METHODS = Flow::Tracer::ARGUMENT_METHODS - Flow::Tracer::REPLACEMENT_METHODS
+    ADDRESS_NAMES = %w[url uri endpoint]
 
     HOST_METHOD = "host"
     PARSE_CALL  = "URI.parse"
@@ -96,7 +95,7 @@ module Ameba::Rule::Security
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer do
-      Flow::Tracer.new(request_sources, sanitizer_patterns, Flow::Tracer::NEUTRAL_METHODS, ARGUMENT_METHODS)
+      Flow::Tracer.new(request_sources, sanitizer_patterns, Flow::Tracer::NEUTRAL_METHODS, Flow::Tracer::JOINING_METHODS)
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)

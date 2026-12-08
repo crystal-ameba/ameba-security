@@ -12,8 +12,9 @@ module Ameba::Security::Flow
       hexdigest hexstring hash
     ]
 
+    JOINING_METHODS     = %w[+ % join sprintf]
     REPLACEMENT_METHODS = %w[sub gsub insert]
-    ARGUMENT_METHODS    = %w[+ % join sprintf] + REPLACEMENT_METHODS
+    ARGUMENT_METHODS    = JOINING_METHODS + REPLACEMENT_METHODS
     LOOKUP_METHODS      = ["[]", "[]?", "dig", "dig?", "fetch"]
 
     STDLIB_TYPES = Set.new({{ run("./stdlib/lists", "types").stringify.lines }})

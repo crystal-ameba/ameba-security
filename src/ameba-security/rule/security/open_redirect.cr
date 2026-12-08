@@ -89,7 +89,6 @@ module Ameba::Rule::Security
     FIXED_HOST             = /\A(?:[a-z][a-z0-9+.\-]*:\/\/[^\/\\]+|[^\/\\:]+)[\/?#]/i
     ROUTE_HELPERS          = %w[with path url route]
     PASS_THROUGH_CONSTANTS = %w[URI String URI::Params HTTP::Params Path]
-    ARGUMENT_METHODS       = Flow::Tracer::ARGUMENT_METHODS - Flow::Tracer::REPLACEMENT_METHODS
     PARSE_CALL             = "URI.parse"
     PARSED_MEMBERS         = %w[host hostname path]
     MAX_DEPTH              = 8
@@ -116,7 +115,7 @@ module Ameba::Rule::Security
         request_sources,
         safe_helper_patterns,
         Flow::Tracer::NEUTRAL_METHODS,
-        ARGUMENT_METHODS
+        Flow::Tracer::JOINING_METHODS
       )
     end
 
@@ -298,7 +297,7 @@ module Ameba::Rule::Security
     private def receiver_candidates(call : Crystal::Call) : Array(Crystal::ASTNode)
       candidates = Array(Crystal::ASTNode).new
       call.obj.try { |receiver| candidates << receiver }
-      candidates.concat(call.args) if call.name.in?(ARGUMENT_METHODS)
+      candidates.concat(call.args) if call.name.in?(Flow::Tracer::JOINING_METHODS)
       candidates
     end
 
