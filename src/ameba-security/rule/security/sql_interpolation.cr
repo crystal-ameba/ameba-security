@@ -9,8 +9,8 @@ module Ameba::Rule::Security
   # text is reported at the call, with high confidence when the data is seen
   # directly and with medium confidence when it went through other calls. A
   # call is matched to one method by its receiver and name, up to three
-  # methods deep; the linter must run from the project root to read the
-  # project files. A value of unknown origin is reported with medium
+  # methods deep; the project files are read from the project root that
+  # Ameba uses. A value of unknown origin is reported with medium
   # confidence, only between single quotes or as an element of a list that is
   # quoted one by one, because only there the code itself builds the literal.
   # With default settings only high confidence is reported; `MinConfidence:

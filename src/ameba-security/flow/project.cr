@@ -6,9 +6,6 @@ module Ameba::Security::Flow
     HIDDEN_PREFIX      = '.'
     DEFINITION_PATTERN = /\bdef\s+(?:[\w:]+\.)?([^\s(;]+)/
 
-    @@projects = Hash(String, Project).new
-    @@lock = Mutex.new
-
     getter root : String
     @paths : Array(String)?
     @path_set : Set(String)?
@@ -17,14 +14,6 @@ module Ameba::Security::Flow
     @definitions = Hash(String, Hash(String, Int32)).new
     @dependency_names : Set(String)?
     @lock = Mutex.new(:reentrant)
-
-    def self.at(root : String = Dir.current) : Project
-      @@lock.synchronize { @@projects[root] ||= new(root, DiskFiles.new(root)) }
-    end
-
-    def self.register(root : String, project : Project) : Project
-      @@lock.synchronize { @@projects[root] = project }
-    end
 
     def self.new(root : String, files : Hash(String, String)) : Project
       new(root, MemoryFiles.new(files))

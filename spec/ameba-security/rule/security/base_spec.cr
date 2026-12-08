@@ -1,4 +1,5 @@
 require "../../../spec_helper"
+require "file_utils"
 
 module Ameba::Rule::Security
   class BaseSpecRule < Base
@@ -177,6 +178,19 @@ module Ameba::Rule::Security
           x = high
             # ^^^^ error: Found high
           CRYSTAL
+      end
+    end
+
+    it "judges an absolute project path by its folders below the working directory" do
+      root = File.join(File.realpath(Dir.tempdir), "ameba-security-#{Random::Secure.hex(8)}", "examples", "proj")
+      Dir.mkdir_p(File.join(root, "src"))
+      begin
+        path = File.join(root, "src/app.cr")
+        source = Ameba::Source.new("x = high", path, path)
+        Dir.cd(root) { subject.catch(source) }
+        source.issues.size.should eq 1
+      ensure
+        FileUtils.rm_rf(File.dirname(File.dirname(root)))
       end
     end
 

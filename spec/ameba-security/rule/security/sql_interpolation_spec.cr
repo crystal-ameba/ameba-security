@@ -1,4 +1,16 @@
 require "../../../spec_helper"
+require "file_utils"
+
+private def with_tempdir(store_code : String, &)
+  root = File.join(File.realpath(Dir.tempdir), "ameba-security-#{Random::Secure.hex(8)}")
+  Dir.mkdir_p(File.join(root, "src/handlers"))
+  File.write(File.join(root, "src/users.cr"), store_code)
+  begin
+    yield root
+  ensure
+    FileUtils.rm_rf(root)
+  end
+end
 
 module Ameba::Rule::Security
   describe SqlInterpolation do
@@ -7,13 +19,13 @@ module Ameba::Rule::Security
     request_may_msg = SqlInterpolation::REQUEST_MAY_MSG
     list_msg = SqlInterpolation::LIST_MSG
     list_may_msg = SqlInterpolation::LIST_MAY_MSG
-    subject = SqlInterpolation.new
-    medium = SqlInterpolation.from_yaml("MinConfidence: Medium")
-    sourced = SqlInterpolation.from_yaml("ExtraSources: [current_input]")
-    sanitized = SqlInterpolation.from_yaml("Sanitizers: [Shield.wrap]")
-    medium_rule = -> { SqlInterpolation.from_yaml("MinConfidence: Medium") }
-    low = SqlInterpolation.from_yaml("MinConfidence: Low")
-    ignoring = SqlInterpolation.from_yaml("{IgnoredNames: [label], MinConfidence: Medium}")
+    subject = without_files(SqlInterpolation.new)
+    medium = without_files(SqlInterpolation.from_yaml("MinConfidence: Medium"))
+    sourced = without_files(SqlInterpolation.from_yaml("ExtraSources: [current_input]"))
+    sanitized = without_files(SqlInterpolation.from_yaml("Sanitizers: [Shield.wrap]"))
+    medium_rule = -> { without_files(SqlInterpolation.from_yaml("MinConfidence: Medium")) }
+    low = without_files(SqlInterpolation.from_yaml("MinConfidence: Low"))
+    ignoring = without_files(SqlInterpolation.from_yaml("{IgnoredNames: [label], MinConfidence: Medium}"))
 
     describe "the format clause of an insert" do
       it "does not report the data after it" do
@@ -980,6 +992,52 @@ module Ameba::Rule::Security
                                                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{list_may_msg}
           end
           CRYSTAL
+      end
+    end
+
+    describe "the project root" do
+      store = "module Users\n  def self.find_by_name(name : String)\n    DB.query(\"select * from users where name = '\#{name}'\")\n  end\nend"
+      safe_store = "module Users\n  def self.find_by_name(name : String)\n    DB.query(\"select * from users where name = ?\", name)\n  end\nend"
+      call = "Users.find_by_name(params[\"name\"])"
+      handler_path = "src/handlers/users.cr"
+
+      issues_in = ->(rule : SqlInterpolation, root : String) do
+        source = Ameba::Source.new(call, File.join(root, handler_path), handler_path)
+        rule.test(source)
+        source.issues.size
+      end
+
+      it "reads the files of the root of the source, not of the working directory" do
+        with_tempdir(store) do |root|
+          issues_in.call(SqlInterpolation.new, root).should eq 1
+        end
+      end
+
+      it "reads the files of the working directory for a source with an absolute project path" do
+        with_tempdir(store) do |root|
+          path = File.join(root, handler_path)
+          source = Ameba::Source.new(call, path, path)
+          Dir.cd(root) { SqlInterpolation.new.test(source) }
+          source.issues.size.should eq 1
+        end
+      end
+
+      it "does not keep the index of a project between rule instances" do
+        with_tempdir(safe_store) do |root|
+          issues_in.call(SqlInterpolation.new, root).should eq 0
+          File.write(File.join(root, "src/users.cr"), store)
+          issues_in.call(SqlInterpolation.new, root).should eq 1
+        end
+      end
+
+      it "reads the files of another root when a rule gets a source of it" do
+        with_tempdir(store) do |first|
+          with_tempdir(safe_store) do |second|
+            rule = SqlInterpolation.new
+            issues_in.call(rule, first).should eq 1
+            issues_in.call(rule, second).should eq 0
+          end
+        end
       end
     end
   end
