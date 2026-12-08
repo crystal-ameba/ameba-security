@@ -67,11 +67,10 @@ module Ameba::Security::Support::PathChecks
 
   private def expansions(scope : Crystal::ASTNode) : Hash(String, Array(String))
     found = Hash(String, Array(String)).new { |hash, key| hash[key] = Array(String).new }
-    Flow::NodeFinder.found_in?(scope) do |node|
-      if node.is_a?(Crystal::Call) && node.name.in?(EXPANDERS)
-        ([node.obj] + node.args).compact.each { |part| found[part.to_s] << node.to_s }
-      end
-      false
+    gather(scope).each do |node|
+      next unless node.is_a?(Crystal::Call) && node.name.in?(EXPANDERS)
+
+      ([node.obj] + node.args).compact.each { |part| found[part.to_s] << node.to_s }
     end
     found
   end
