@@ -192,7 +192,7 @@ module Ameba::Rule::Security
       when Crystal::Call
         receiver.name == NEW && Flow.constant_named?(receiver.obj, SERVER_CONTEXT, frame)
       when Crystal::Var
-        assignments = frame.lookup(receiver.name).try(&.assignments) || Array(Flow::Assignment).new
+        assignments = frame.assignments(receiver.name)
         assignments.any? { |assignment| server_receiver?(assignment.value, assignment.frame, depth + 1) }
       else
         false

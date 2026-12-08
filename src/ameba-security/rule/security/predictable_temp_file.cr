@@ -164,7 +164,7 @@ module Ameba::Rule::Security
       return secure_random?(node, frame) if node.is_a?(Crystal::Call)
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       assignments.any? { |assignment| unguessable?(assignment.value, assignment.frame, depth + 1) }
     end
 
@@ -192,7 +192,7 @@ module Ameba::Rule::Security
     private def shared_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
       return false if private_directory?(variable.name, frame)
 
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       assignments.any? { |assignment| shared_folder?(assignment.value, assignment.frame, depth + 1) }
     end
 

@@ -186,7 +186,7 @@ module Ameba::Rule::Security
     end
 
     private def harmless_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       !assignments.empty? && assignments.all? { |assignment| harmless?(assignment.value, assignment.frame, depth + 1) }
     end
 

@@ -100,7 +100,7 @@ module Ameba::Security::Support::PathChecks
 
     case node
     when Crystal::Var
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       !assignments.empty? && assignments.all? { |assignment| whole?(assignment.value, assignment.frame, expansion, depth + 1) }
     when Crystal::Call
       node.args.empty? && node.name.in?(PASS_THROUGH) && !!node.obj.try { |obj| whole?(obj, frame, expansion, depth + 1) }

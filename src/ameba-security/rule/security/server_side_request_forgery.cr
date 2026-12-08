@@ -184,7 +184,7 @@ module Ameba::Rule::Security
       return closed_host?(node, frame, depth) if Flow.composed?(node)
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       !assignments.empty? && assignments.all? { |assignment| fixed_host?(assignment.value, assignment.frame, depth + 1) }
     end
 

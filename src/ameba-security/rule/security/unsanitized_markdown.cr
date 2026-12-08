@@ -154,7 +154,7 @@ module Ameba::Rule::Security
     private def safe_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
       return true if calls_with(variable.name, frame).any? { |call| safe_setter?(call, frame) }
 
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       !assignments.empty? && assignments.all? do |assignment|
         safe_options?(assignment.value, assignment.frame, depth + 1)
       end
@@ -205,7 +205,7 @@ module Ameba::Rule::Security
     end
 
     private def variable_kind(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : SourceKind
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       return SourceKind::Unknown if assignments.empty?
 
       assignments.max_of { |assignment| source_kind(assignment.value, assignment.frame, depth + 1) }

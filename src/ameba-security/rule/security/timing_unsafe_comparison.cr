@@ -339,7 +339,7 @@ module Ameba::Rule::Security
       return true if yield node, frame
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       assignments.any? { |assignment| yield assignment.value, assignment.frame }
     end
 

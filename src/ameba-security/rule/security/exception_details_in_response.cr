@@ -188,7 +188,7 @@ module Ameba::Rule::Security
       return true if node.is_a?(Crystal::HashLiteral | Crystal::NamedTupleLiteral)
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(node.name)
       assignments.any? { |assignment| literal_structure?(assignment.value, assignment.frame, depth + 1) }
     end
 
@@ -235,7 +235,7 @@ module Ameba::Rule::Security
       when Crystal::Call
         node.name == LOG_FACTORY && Flow.constant_named?(node.obj, LOG_TYPE, frame)
       when Crystal::Var, Crystal::InstanceVar
-        assignments = frame.lookup(node.name).try(&.assignments) || Array(Flow::Assignment).new
+        assignments = frame.assignments(node.name)
         !assignments.empty? && assignments.all? { |assignment| log_value?(assignment.value, assignment.frame, depth + 1) }
       else
         false
@@ -294,7 +294,7 @@ module Ameba::Rule::Security
     private def variable_reaches?(variable : Crystal::Var, frame : Flow::Frame, handler : Handler, methods : Array(String), depth : Int32) : Bool
       return false if variable.name == handler.name
 
-      assignments = frame.lookup(variable.name).try(&.assignments) || Array(Flow::Assignment).new
+      assignments = frame.assignments(variable.name)
       assignments.any? { |assignment| reaches?(assignment.value, assignment.frame, handler, methods, depth + 1) }
     end
 

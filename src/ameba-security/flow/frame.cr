@@ -101,6 +101,10 @@ module Ameba::Security::Flow
       bindings[name]? || parent.try(&.lookup(name))
     end
 
+    def assignments(name : String) : Array(Assignment)
+      lookup(name).try(&.assignments) || Array(Assignment).new
+    end
+
     def declare(name : String, kind : Binding::Kind = :local, owner : Crystal::Call? = nil) : Binding
       bindings[name] ||= Binding.new(name, kind, self, owner)
     end
