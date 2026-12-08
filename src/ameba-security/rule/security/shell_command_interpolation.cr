@@ -77,9 +77,7 @@ module Ameba::Rule::Security
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet do
-      Flow::CallPatternSet.from_config(sanitizers, QUOTE_CALLS)
-    end
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, QUOTE_CALLS) }
 
     @[YAML::Field(ignore: true)]
     private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }

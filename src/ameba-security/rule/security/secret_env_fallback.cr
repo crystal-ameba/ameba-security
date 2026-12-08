@@ -69,9 +69,7 @@ module Ameba::Rule::Security
     CONSTANT_PLACEHOLDER = "x"
 
     @[YAML::Field(ignore: true)]
-    private getter matcher : Support::SecretNames::Matcher do
-      Support::SecretNames::Matcher.new(secret_names, not_secret_names)
-    end
+    private getter matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names, not_secret_names) }
 
     protected def non_production?(source : Source) : Bool
       super || non_production_file?(source)

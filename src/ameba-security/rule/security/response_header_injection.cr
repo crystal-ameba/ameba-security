@@ -77,9 +77,7 @@ module Ameba::Rule::Security
     MAX_DEPTH           = 8
 
     @[YAML::Field(ignore: true)]
-    private getter encoder_patterns : Flow::CallPatternSet do
-      Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS)
-    end
+    private getter encoder_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, encoder_patterns) }

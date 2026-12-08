@@ -99,9 +99,7 @@ module Ameba::Rule::Security
     private getter ignored_path_regex : Regex { Regex.new(ignored_path_pattern) }
 
     @[YAML::Field(ignore: true)]
-    private getter matcher : Support::SecretNames::Matcher do
-      Support::SecretNames::Matcher.new(secret_names, not_secret_names)
-    end
+    private getter matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names, not_secret_names) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }

@@ -90,9 +90,7 @@ module Ameba::Rule::Security
     private record SizeForms, variables : Set(String), texts : Set(String)
 
     @[YAML::Field(ignore: true)]
-    private getter extra_allocator_patterns : Flow::CallPatternSet do
-      Flow::CallPatternSet.from_config(extra_allocators)
-    end
+    private getter extra_allocator_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_allocators) }
 
     @[YAML::Field(ignore: true)]
     private getter wire_tracer : Flow::Tracer { tracer(ReadSource.new(read_methods, WIDE_INTEGERS)) }

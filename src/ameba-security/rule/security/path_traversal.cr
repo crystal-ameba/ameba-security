@@ -85,9 +85,7 @@ module Ameba::Rule::Security
     private getter tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, sanitizers) }
 
     @[YAML::Field(ignore: true)]
-    private getter strict_tracer : Flow::Tracer do
-      Support::PathChecks.tracer(request_sources, sanitizers, base_names: false)
-    end
+    private getter strict_tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, sanitizers, base_names: false) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       target = target_of(node, frame)

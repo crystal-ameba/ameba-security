@@ -95,7 +95,7 @@ module Ameba::Rule::Security
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer do
-      Flow::Tracer.new(request_sources, sanitizer_patterns, Flow::Tracer::NEUTRAL_METHODS, Flow::Tracer::JOINING_METHODS)
+      Flow::Tracer.new(request_sources, sanitizer_patterns, argument_methods: Flow::Tracer::JOINING_METHODS)
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)

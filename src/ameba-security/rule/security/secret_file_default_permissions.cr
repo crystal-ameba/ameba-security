@@ -89,9 +89,7 @@ module Ameba::Rule::Security
     MAX_DEPTH         = 4
 
     @[YAML::Field(ignore: true)]
-    private getter file_matcher : Support::SecretNames::Matcher do
-      Support::SecretNames::Matcher.new(secret_names, not_secret_names)
-    end
+    private getter file_matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names, not_secret_names) }
 
     @[YAML::Field(ignore: true)]
     private getter folder_matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names) }
