@@ -58,15 +58,15 @@ module Ameba::Rule::Security
     end
 
     protected def relative_path(source : Source) : Path
-      Path[source.project_path.to_s].normalize
+      return project_path(source) if project_path_usable?(source)
+
+      Path[source.fullpath.to_s].relative_to(default_project_root)
     end
 
     protected def project_root(source : Source) : String
-      full_path = source.fullpath.to_s
-      relative = relative_path(source).to_s
-      return "" unless full_path.ends_with?(relative)
+      return default_project_root.to_s unless project_path_usable?(source)
 
-      full_path.rchop(relative).rstrip('/')
+      relative_path(source).parts.reduce(Path[source.fullpath.to_s]) { |path, _| path.parent }.to_s
     end
 
     protected def helper_index(source : Source) : Flow::HelperIndex
@@ -76,6 +76,21 @@ module Ameba::Rule::Security
     protected def project_helper_index(source : Source, sanitizers : Flow::CallPatternSet, options : Flow::HelperOptions = Flow::HelperOptions.new, &sink : Flow::HelperIndex::Sink) : Flow::HelperIndex
       shared = shared_helpers(source, sanitizers, options, sink)
       Flow::HelperIndex.new(source.ast, sanitizers, relative_path(source).to_s, shared, options, source.code, &sink)
+    end
+
+    private def project_path(source : Source) : Path
+      Path[source.project_path.to_s].normalize
+    end
+
+    private def project_path_usable?(source : Source) : Bool
+      relative = project_path(source)
+      return false if relative.absolute?
+
+      Path[source.fullpath.to_s].parts.last(relative.parts.size) == relative.parts
+    end
+
+    private def default_project_root : Path
+      Path[Dir.current]
     end
 
     private def shared_helpers(source : Source, sanitizers : Flow::CallPatternSet, options : Flow::HelperOptions, sink : Flow::HelperIndex::Sink) : Flow::SharedHelpers

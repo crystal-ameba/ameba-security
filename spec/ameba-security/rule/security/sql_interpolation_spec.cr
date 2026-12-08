@@ -2,7 +2,7 @@ require "../../../spec_helper"
 require "file_utils"
 
 private def with_tempdir(store_code : String, &)
-  root = File.join(Dir.tempdir, "ameba-security-#{Random::Secure.hex(8)}")
+  root = File.join(File.realpath(Dir.tempdir), "ameba-security-#{Random::Secure.hex(8)}")
   Dir.mkdir_p(File.join(root, "src/handlers"))
   File.write(File.join(root, "src/users.cr"), store_code)
   begin
@@ -1010,6 +1010,15 @@ module Ameba::Rule::Security
       it "reads the files of the root of the source, not of the working directory" do
         with_tempdir(store) do |root|
           issues_in.call(SqlInterpolation.new, root).should eq 1
+        end
+      end
+
+      it "reads the files of the working directory for a source with an absolute project path" do
+        with_tempdir(store) do |root|
+          path = File.join(root, handler_path)
+          source = Ameba::Source.new(call, path, path)
+          Dir.cd(root) { SqlInterpolation.new.test(source) }
+          source.issues.size.should eq 1
         end
       end
 
