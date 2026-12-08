@@ -84,10 +84,18 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags every character on a line" do
+      it "flags a line with several characters once, at the first one" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = "a#{override}b#{isolate}c#{pop_isolate}d"
+              # ^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags each line that has characters" do
         expect_issue subject, <<-CRYSTAL, msg: msg
           x = "#{override}#{isolate}"
              # ^ error: %{msg}
+          y = "a#{isolate}b#{pop_isolate}"
               # ^ error: %{msg}
           CRYSTAL
       end

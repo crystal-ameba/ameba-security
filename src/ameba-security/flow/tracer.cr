@@ -75,7 +75,7 @@ module Ameba::Security::Flow
 
       state = state.deeper
       name = variable_name(node, frame)
-      return trace_variable(name, frame, state) if name
+      return trace_variable(node, name, frame, state) if name
 
       first_origin(children(node, frame, state), frame, state)
     end
@@ -87,19 +87,24 @@ module Ameba::Security::Flow
       end
     end
 
-    private def trace_variable(name : String, frame : Frame, state : State) : Crystal::ASTNode?
+    private def trace_variable(node : Crystal::ASTNode, name : String, frame : Frame, state : State) : Crystal::ASTNode?
       binding = frame.lookup(name)
       return unless binding && state.visited.add?(binding)
 
       case binding.kind
       in .local?
-        binding.assignments.each do |assignment|
-          origin = trace(assignment.value, assignment.frame, state)
-          return origin if origin
-        end
+        trace_assignments(binding, state)
       in .block_parameter?
         binding.owner.try { |owner| trace(owner, binding.frame.parent || binding.frame, state) }
       in .parameter?
+        trace_assignments(binding, state) if @sources.any?(&.follows_overwrite?(node, binding))
+      end
+    end
+
+    private def trace_assignments(binding : Binding, state : State) : Crystal::ASTNode?
+      binding.assignments.each do |assignment|
+        origin = trace(assignment.value, assignment.frame, state)
+        return origin if origin
       end
     end
 

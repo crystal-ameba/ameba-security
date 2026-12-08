@@ -45,9 +45,9 @@ module Ameba::Rule::Security
 
     protected def examine(source : Source) : Nil
       source.lines.each_with_index do |line, index|
-        line.each_char_with_index do |char, column|
-          report(source, {index + 1, column + 1}, MSG, Confidence::High) if control?(char)
-        end
+        next unless column = line.each_char.index { |char| control?(char) }
+
+        report(source, {index + 1, column + 1}, MSG, Confidence::High)
       end
     end
 
