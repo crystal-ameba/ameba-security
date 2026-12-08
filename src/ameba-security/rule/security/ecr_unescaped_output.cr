@@ -232,8 +232,8 @@ module Ameba::Rule::Security
       end
     end
 
-    private def html_template?(path : String, markup : Bool) : Bool
-      stem = File.basename(path, ECR_EXTENSION)
+    private def html_template?(path : Path, markup : Bool) : Bool
+      stem = path.basename(ECR_EXTENSION)
       return true if stem.ends_with?(HTML_EXTENSION)
 
       !stem.includes?('.') && markup

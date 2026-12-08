@@ -342,7 +342,7 @@ module Ameba::Rule::Security
     end
 
     private def ignored_path?(source) : Bool
-      ignored_path_regex.matches?(source.path)
+      ignored_path_regex.matches?(source.path.to_s)
     end
 
     private def tracer : Flow::Tracer

@@ -85,11 +85,6 @@ module Ameba::Security::Support::HtmlSafety
 
   record RequestFinding, confidence : Confidence, direct : Bool, escaped : Bool
 
-  abstract def escape_helpers : Array(String)
-  abstract def safe_helpers : Array(String)
-  abstract def route_helper_suffixes : Array(String)
-  abstract def safe_names : Array(String)
-
   @[YAML::Field(ignore: true)]
   @safe_patterns : Flow::CallPatternSet?
 

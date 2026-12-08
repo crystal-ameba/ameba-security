@@ -108,7 +108,7 @@ module Ameba::Rule::Security
     end
 
     private def non_production_file?(source : Source) : Bool
-      stem = File.basename(source.path).partition('.').first.downcase
+      stem = source.path.basename.partition('.').first.downcase
       non_production_file_names.any? { |name| name.downcase == stem }
     end
 

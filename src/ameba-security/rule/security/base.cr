@@ -60,13 +60,13 @@ module Ameba::Rule::Security
     protected def relative_path(source : Source) : Path
       return project_path(source) if project_path_usable?(source)
 
-      Path[source.fullpath.to_s].relative_to(default_project_root)
+      source.fullpath.relative_to(default_project_root)
     end
 
     protected def project_root(source : Source) : String
       return default_project_root.to_s unless project_path_usable?(source)
 
-      relative_path(source).parts.reduce(Path[source.fullpath.to_s]) { |path, _| path.parent }.to_s
+      relative_path(source).parts.reduce(source.fullpath) { |path, _| path.parent }.to_s
     end
 
     protected def helper_index(source : Source) : Flow::HelperIndex
@@ -79,14 +79,14 @@ module Ameba::Rule::Security
     end
 
     private def project_path(source : Source) : Path
-      Path[source.project_path.to_s].normalize
+      source.project_path.normalize
     end
 
     private def project_path_usable?(source : Source) : Bool
       relative = project_path(source)
       return false if relative.absolute?
 
-      Path[source.fullpath.to_s].parts.last(relative.parts.size) == relative.parts
+      source.fullpath.parts.last(relative.parts.size) == relative.parts
     end
 
     private def default_project_root : Path

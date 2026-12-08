@@ -12,7 +12,7 @@ targets:
 dependencies:
   ameba:
     github: crystal-ameba/ameba
-    version: ~> 1.7.0
+    branch: master
 
 crystal: ~> 1.19
 

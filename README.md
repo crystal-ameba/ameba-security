@@ -9,7 +9,7 @@ The rules were chosen from an audit of 121 open-source Crystal projects and 58 p
 
 ## Installation
 
-`ameba-security` is an Ameba extension. You build your own Ameba binary that includes the rules. It needs Ameba 1.7 and Crystal 1.19 or newer.
+`ameba-security` is an Ameba extension. You build your own Ameba binary that includes the rules. It needs the current `master` branch of Ameba and Crystal 1.19 or newer.
 
 1. Add both shards and a build target to `shard.yml`:
 
@@ -17,7 +17,7 @@ The rules were chosen from an audit of 121 open-source Crystal projects and 58 p
    development_dependencies:
      ameba:
        github: crystal-ameba/ameba
-       version: ~> 1.7.0
+       branch: master
      ameba-security:
        github: crystal-ameba/ameba-security
 
