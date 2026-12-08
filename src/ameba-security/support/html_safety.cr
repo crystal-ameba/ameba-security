@@ -31,8 +31,8 @@ module Ameba::Security::Support::SanitizePolicy
   end
 
   private def self.variable_policy?(node : Crystal::Var | Crystal::InstanceVar, frame : Flow::Frame, instance_names : Set(String), depth : Int32) : Bool
-    assignments = frame.lookup(node.name).try(&.assignments)
-    return false if assignments.nil? || assignments.empty?
+    assignments = frame.assignments(node.name)
+    return false if assignments.empty?
 
     assignments.all? { |assignment| policy?(assignment.value, assignment.frame, instance_names, depth + 1) }
   end

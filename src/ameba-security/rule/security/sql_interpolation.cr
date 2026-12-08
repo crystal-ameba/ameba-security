@@ -263,8 +263,7 @@ module Ameba::Rule::Security
         return {piece, frame} if piece.is_a?(Crystal::Call) && piece.name == JOIN && quoted_join?(piece, frame)
         return unless piece.is_a?(Crystal::Var)
 
-        assignments = frame.lookup(piece.name).try(&.assignments) || return
-        assignments.each do |assignment|
+        frame.assignments(piece.name).each do |assignment|
           value = assignment.value
           return {value, assignment.frame} if value.is_a?(Crystal::Call) && value.name == JOIN && quoted_join?(value, assignment.frame)
         end

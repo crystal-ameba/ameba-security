@@ -94,8 +94,8 @@ module Ameba::Rule::Security
       return derived_from_constant?(piece, frame) unless piece.is_a?(Crystal::Var)
       return false unless budget > 0
 
-      assignments = frame.lookup(piece.name).try(&.assignments)
-      return false if assignments.nil? || assignments.empty?
+      assignments = frame.assignments(piece.name)
+      return false if assignments.empty?
 
       assignments.all? { |assignment| Flow.pieces(assignment.value).all? { |inner| safe?(inner, assignment.frame, budget - 1) } }
     end

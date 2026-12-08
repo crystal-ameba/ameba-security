@@ -148,8 +148,7 @@ module Ameba::Rule::Security
     end
 
     private def variable_resolution(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Resolution?
-      assignments = frame.lookup(variable.name).try(&.assignments) || return
-      results = assignments.compact_map { |assignment| none_resolution(assignment.value, assignment.frame, depth + 1) }
+      results = frame.assignments(variable.name).compact_map { |assignment| none_resolution(assignment.value, assignment.frame, depth + 1) }
       results.includes?(Resolution::Direct) ? Resolution::Direct : results.first?
     end
 

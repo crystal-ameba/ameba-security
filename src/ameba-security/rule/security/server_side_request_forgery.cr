@@ -167,8 +167,8 @@ module Ameba::Rule::Security
       return [{node, frame}] if depth > MAX_DEPTH
       return uri_host_parts(inner).map { |part| {part, frame} } if inner.is_a?(Crystal::Call) && URI_NEW.matches?(inner, frame)
 
-      assignments = inner.is_a?(Crystal::Var) ? frame.lookup(inner.name).try(&.assignments) : nil
-      return [{node, frame}] if assignments.nil? || assignments.empty?
+      assignments = inner.is_a?(Crystal::Var) ? frame.assignments(inner.name) : Array(Flow::Assignment).new
+      return [{node, frame}] if assignments.empty?
 
       assignments.flat_map { |assignment| traced_nodes(assignment.value, assignment.frame, depth + 1) }
     end
@@ -208,9 +208,9 @@ module Ameba::Rule::Security
         value = frame.constants.resolve(node)
         literal_text(value, frame, depth + 1) unless value.same?(node)
       when Crystal::Var
-        assignments = frame.lookup(node.name).try(&.assignments)
-        assignment = assignments.try(&.first?)
-        literal_text(assignment.value, assignment.frame, depth + 1) if assignment && assignments.try(&.size) == 1
+        assignments = frame.assignments(node.name)
+        assignment = assignments.first?
+        literal_text(assignment.value, assignment.frame, depth + 1) if assignment && assignments.size == 1
       else
         return unless Flow.composed?(node)
 

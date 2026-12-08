@@ -187,8 +187,8 @@ module Ameba::Rule::Security
       named = named_meaning(var.name)
       return named unless named.unknown? && budget > 0
 
-      assignments = frame.lookup(var.name).try(&.assignments)
-      return Meaning::Unknown if assignments.nil? || assignments.empty?
+      assignments = frame.assignments(var.name)
+      return Meaning::Unknown if assignments.empty?
 
       meanings = assignments.map { |assignment| meaning(assignment.value, assignment.frame, budget - 1) }
       meanings.uniq!

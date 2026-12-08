@@ -163,8 +163,8 @@ module Ameba::Rule::Security
     end
 
     private def variable_bits(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Int32?
-      assignments = frame.lookup(variable.name).try(&.assignments)
-      return if assignments.nil? || assignments.empty?
+      assignments = frame.assignments(variable.name)
+      return if assignments.empty?
 
       total = 0
       assignments.each do |assignment|
@@ -199,8 +199,7 @@ module Ameba::Rule::Security
     end
 
     private def collect_assigned_names(variable : Crystal::Var, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
-      assignments = frame.lookup(variable.name).try(&.assignments) || return
-      assignments.each { |assignment| collect_names(assignment.value, assignment.frame, names, depth + 1) }
+      frame.assignments(variable.name).each { |assignment| collect_names(assignment.value, assignment.frame, names, depth + 1) }
     end
 
     private def collect_call_names(call : Crystal::Call, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil

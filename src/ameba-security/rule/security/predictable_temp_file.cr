@@ -119,11 +119,9 @@ module Ameba::Rule::Security
     end
 
     private def classify_variable(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Shape?
-      assignments = frame.lookup(variable.name).try(&.assignments)
-      return unless assignments
       return if private_directory?(variable.name, frame)
 
-      strongest(assignments) { |assignment| classify(assignment.value, assignment.frame, depth + 1) }
+      strongest(frame.assignments(variable.name)) { |assignment| classify(assignment.value, assignment.frame, depth + 1) }
     end
 
     private def classify_pieces(pieces : Array(Crystal::ASTNode), frame : Flow::Frame, depth : Int32) : Shape?

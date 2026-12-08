@@ -145,8 +145,7 @@ module Ameba::Rule::Security
     private def secret_variable?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
       return false unless node.is_a?(Crystal::Var | Crystal::InstanceVar)
 
-      assignments = frame.lookup(node.name).try(&.assignments) || return false
-      assignments.any? { |assignment| secret_read?(assignment.value, assignment.frame, depth + 1) }
+      frame.assignments(node.name).any? { |assignment| secret_read?(assignment.value, assignment.frame, depth + 1) }
     end
 
     private def secret_fetch?(call : Crystal::Call, frame : Flow::Frame) : Bool
