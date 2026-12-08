@@ -9,7 +9,7 @@ module Ameba::Rule::Security
 
     macro inherited
       @[YAML::Field(key: "MinConfidence")]
-      property min_confidence : Ameba::Security::Confidence = Ameba::Security::Confidence::High
+      property min_confidence : Ameba::Security::Confidence = default_min_confidence
 
       macro finished
         def self.documentation_url : String
@@ -30,6 +30,10 @@ module Ameba::Rule::Security
 
     def self.default_severity : Ameba::Severity
       Ameba::Severity::Warning
+    end
+
+    def self.default_min_confidence : Confidence
+      Confidence::High
     end
 
     def test(source : Source)

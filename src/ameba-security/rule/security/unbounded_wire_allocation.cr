@@ -14,7 +14,7 @@ module Ameba::Rule::Security
   # counts as a bound when it comes before the allocation.
   #
   # This is an audit rule for libraries that decode data from outside and for
-  # servers: it cannot see who controls the stream, so it reports nothing by
+  # servers: it cannot see who controls the stream, so it is disabled by
   # default. A buffer that is filled right after the allocation has medium
   # confidence, every other shape low confidence. The names in `ReadMethods`
   # and `BoundNames` are common names of decoder helpers and bounds, not
@@ -53,9 +53,14 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows allocating memory with an unbounded size read from the input"
+      enabled false
       read_methods %w[read_u32 read_i32 read_u64 read_i64 read_uint32 read_int32 read_varint read_length read_size], as: Array(String)
       bound_names %w[max_], as: Array(String)
       extra_sinks [] of String, as: Array(String)
+    end
+
+    def self.default_min_confidence : Confidence
+      Confidence::Medium
     end
 
     MSG     = "Allocation size comes from the input without an upper bound; check it against a maximum first"

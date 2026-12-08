@@ -5,6 +5,7 @@ module Ameba::Rule::Security
     host_msg = UnanchoredHostRegex::MSG_HOST
     maybe_msg = UnanchoredHostRegex::MSG_MAY
     subject = UnanchoredHostRegex.new
+    high = UnanchoredHostRegex.from_yaml("MinConfidence: High")
     medium = UnanchoredHostRegex.from_yaml("MinConfidence: Medium")
     low = UnanchoredHostRegex.from_yaml("MinConfidence: Low")
     custom = UnanchoredHostRegex.from_yaml("{MinConfidence: Medium, HostNames: [site_name]}")
@@ -448,8 +449,8 @@ module Ameba::Rule::Security
     end
 
     describe "default and file filters" do
-      it "reports nothing by default for a host" do
-        expect_no_issues subject, <<-CRYSTAL
+      it "reports nothing at high confidence for a host" do
+        expect_no_issues high, <<-CRYSTAL
           x = request.hostname.matches?(/\\.example\\.com/)
           CRYSTAL
       end

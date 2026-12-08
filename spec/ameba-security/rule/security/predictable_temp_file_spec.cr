@@ -4,14 +4,14 @@ module Ameba::Rule::Security
   describe PredictableTempFile do
     named = PredictableTempFile::MSG_TEMPNAME
     fixed = PredictableTempFile::MSG_LITERAL
-    subject = PredictableTempFile.new
+    high = PredictableTempFile.from_yaml("MinConfidence: High")
     medium = PredictableTempFile.from_yaml("MinConfidence: Medium")
     low = PredictableTempFile.from_yaml("MinConfidence: Low")
     allowed = PredictableTempFile.from_yaml("{MinConfidence: Low, AllowedPaths: [/tmp/service/]}")
 
     describe "generated names" do
-      it "reports nothing by default" do
-        expect_no_issues subject, <<-CRYSTAL
+      it "reports nothing at high confidence" do
+        expect_no_issues high, <<-CRYSTAL
           path = File.tempname("report", ".txt")
           File.write(path, data)
           CRYSTAL

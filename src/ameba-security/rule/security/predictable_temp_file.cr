@@ -14,8 +14,8 @@ module Ameba::Rule::Security
   # only when the folder is a shared one. A path with a part from
   # `Random::Secure` or from `UUID.random` with its default generator cannot be
   # guessed and is not reported.
-  # This is an audit rule: both shapes have low confidence, so it reports
-  # nothing by default.
+  # This is an audit rule and is disabled by default. Both shapes have low
+  # confidence, and an enabled rule shows them.
   #
   # For example, this is considered invalid:
   #
@@ -33,12 +33,11 @@ module Ameba::Rule::Security
   # file.close
   # ```
   #
-  # YAML configuration example, with the level a user sets to see the reports:
+  # YAML configuration example:
   #
   # ```
   # Security/PredictableTempFile:
   #   Enabled: true
-  #   MinConfidence: Low
   #   AllowedPaths: []
   # ```
   #
@@ -47,7 +46,12 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows creating files at a guessable path in a shared temporary folder"
+      enabled false
       allowed_paths [] of String, as: Array(String)
+    end
+
+    def self.default_min_confidence : Confidence
+      Confidence::Low
     end
 
     MSG_TEMPNAME = "Name from `File.tempname` is not reserved before the file is created; use `File.tempfile`"

@@ -94,7 +94,7 @@ Each finding has a confidence level. Only high-confidence findings are shown by 
 
 Request data that went through a method the rule cannot see into is reported one level lower than request data the rule sees directly. The same holds for a method argument, block argument or instance variable that is request data only by its name, such as an argument called `params`: the rule cannot see who passes it.
 
-Ten rules are for audits and report nothing by default: `CookieWithoutSecurityFlags`, `HttpClientWithoutTimeouts`, `PredictableTempFile`, `RegexInterpolation`, `SecretFileDefaultPermissions`, `StaticFileHandlerListing`, `UnanchoredHostRegex`, `UnboundedRequestBodyRead`, `UnboundedWireAllocation` and `UnscopedRecordLookup`. Lower their `MinConfidence` to use them.
+Ten rules are for audits and are disabled by default. Enable a rule (`Enabled: true`) to use it. `CookieWithoutSecurityFlags`, `RegexInterpolation`, `StaticFileHandlerListing`, `UnanchoredHostRegex`, `UnboundedRequestBodyRead`, `UnboundedWireAllocation` and `UnscopedRecordLookup` then report from medium confidence. `HttpClientWithoutTimeouts`, `PredictableTempFile` and `SecretFileDefaultPermissions` report from low confidence.
 
 ## Configuration
 

@@ -4,16 +4,16 @@ module Ameba::Rule::Security
   describe CookieWithoutSecurityFlags do
     template = CookieWithoutSecurityFlags::MSG_SENSITIVE
     other = CookieWithoutSecurityFlags::MSG_OTHER
-    subject = CookieWithoutSecurityFlags.new
+    high = CookieWithoutSecurityFlags.from_yaml("MinConfidence: High")
     medium = CookieWithoutSecurityFlags.from_yaml("MinConfidence: Medium")
     low = CookieWithoutSecurityFlags.from_yaml("MinConfidence: Low")
     custom = CookieWithoutSecurityFlags.from_yaml("{MinConfidence: Medium, SensitiveNames: [login]}")
 
     both = "`secure` and `http_only`"
 
-    describe "default level" do
+    describe "high level" do
       it "reports nothing" do
-        expect_no_issues subject, <<-CRYSTAL
+        expect_no_issues high, <<-CRYSTAL
           x = HTTP::Cookie.new("session_id", value)
           y = HTTP::Cookie.new("theme", value)
           CRYSTAL

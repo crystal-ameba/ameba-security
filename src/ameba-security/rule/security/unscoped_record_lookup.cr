@@ -22,9 +22,9 @@ module Ameba::Rule::Security
   # name the record key for `find_by`) are naming conventions that a project
   # can change.
   #
-  # This is an audit rule: it reports nothing with default settings.
-  # `MinConfidence: Medium` shows lookups in a handler that changes data, and
-  # `MinConfidence: Low` shows every other lookup of this kind.
+  # This is an audit rule and is disabled by default. Once enabled it reports
+  # lookups in a handler that changes data, and `MinConfidence: Low` shows
+  # every other lookup of this kind.
   #
   # For example, this is considered invalid:
   #
@@ -64,11 +64,16 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows loading a record by an id from the request through an unscoped lookup"
+      enabled false
       lookup_methods %w[find find! find_by find_by!], as: Array(String)
       key_names %w[id], as: Array(String)
       current_prefixes %w[current_], as: Array(String)
       authorization_names %w[policy authorize authorized authorise authorised authorization can allowed permit permitted permission owner ability], as: Array(String)
       extra_sources [] of String, as: Array(String)
+    end
+
+    def self.default_min_confidence : Confidence
+      Confidence::Medium
     end
 
     MSG_MEDIUM = "Record is loaded by an id from the request and changed with no ownership check; scope the query to the current user or check the record first"

@@ -5,13 +5,13 @@ module Ameba::Rule::Security
     default_msg = StaticFileHandlerListing::MSG_DEFAULT
     explicit_msg = StaticFileHandlerListing::MSG_EXPLICIT
     kemal_msg = StaticFileHandlerListing::MSG_KEMAL
-    subject = StaticFileHandlerListing.new
+    high = StaticFileHandlerListing.from_yaml("MinConfidence: High")
     medium = StaticFileHandlerListing.from_yaml("MinConfidence: Medium")
     low = StaticFileHandlerListing.from_yaml("MinConfidence: Low")
 
-    describe "default level" do
+    describe "high level" do
       it "reports nothing" do
-        expect_no_issues subject, <<-CRYSTAL
+        expect_no_issues high, <<-CRYSTAL
           x = HTTP::StaticFileHandler.new("./public")
           y = HTTP::StaticFileHandler.new("./public", directory_listing: true)
           CRYSTAL

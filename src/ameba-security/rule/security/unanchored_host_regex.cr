@@ -20,8 +20,9 @@ module Ameba::Rule::Security
   # `Regex.new` with a string literal. A pattern built by interpolation or
   # `Regex.union`, and string tests such as `includes?`, are not checked.
   #
-  # This is an audit rule and reports nothing by default: set
-  # `MinConfidence: Low` to see the reports.
+  # This is an audit rule and is disabled by default. Once enabled it reports
+  # checks of a host or an origin; set `MinConfidence: Low` to also see request
+  # data of unknown meaning.
   #
   # For example, this is considered invalid:
   #
@@ -52,8 +53,13 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows host checks with a pattern that is not anchored"
+      enabled false
       host_names %w[host hostname domain origin url uri referer referrer redirect_url redirect_uri return_to callback], as: Array(String)
       extra_sources [] of String, as: Array(String)
+    end
+
+    def self.default_min_confidence : Confidence
+      Confidence::Medium
     end
 
     MSG_HOST = "Host check is not anchored, so a longer host can pass; anchor the pattern with `\\A` and `\\z`"

@@ -13,7 +13,8 @@ module Ameba::Rule::Security
   # is safe when it has no bit for group and others, whether it is written as
   # a number, `File::Permissions.new` or a combination of the documented
   # flags. A path built in another method is not followed. This is an audit
-  # rule: it reports nothing by default.
+  # rule and is disabled by default. Every finding has low confidence, and an
+  # enabled rule shows them all.
   #
   # For example, this is considered invalid:
   #
@@ -33,7 +34,6 @@ module Ameba::Rule::Security
   # ```
   # Security/SecretFileDefaultPermissions:
   #   Enabled: true
-  #   MinConfidence: Low
   #   SecretNames: [secret, password, passwd, pwd, pass, token, api_key, apikey, private_key, secret_key, signing_key, encryption_key, access_key, master_key, credential, credentials, salt, key_base, kubeconfig, id_rsa, .pem, .key]
   #   NotSecretNames: [dir, directory, folder, .pub, public_key]
   # ```
@@ -43,8 +43,13 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows creating files that may hold a secret with default permissions"
+      enabled false
       secret_names Support::SecretNames::DEFAULT_SECRET_WORDS + %w[kubeconfig id_rsa .pem .key], as: Array(String)
       not_secret_names %w[dir directory folder .pub public_key], as: Array(String)
+    end
+
+    def self.default_min_confidence : Confidence
+      Confidence::Low
     end
 
     MSG = "File that may hold a secret is created with default permissions; pass a mode without group and other bits, such as `0o600`"
