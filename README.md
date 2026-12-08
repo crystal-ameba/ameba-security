@@ -112,6 +112,12 @@ Out of the box, request data means the usual request objects, such as `params`, 
 
 A request, response or context object is known by its type (`HTTP::Server::Context`, `HTTP::Request` and the request types of the supported frameworks) or by its place, such as the block parameter of a route or the parameter of a handler's `call`. A value without a type is known only by the usual names `env`, `context`, `ctx`, `request`, `req` and `response`. Give it a type restriction when it has another name.
 
+Many rules share three option names:
+
+- `ExtraSources`: more calls that return request data.
+- `ExtraSinks`: more dangerous calls for the rule to check.
+- `Sanitizers`: calls whose result the rule treats as safe.
+
 Options that hold call names accept a bare name or a class method. `escape` matches `escape(x)` and `conn.escape(x)`. `Process.quote` matches only that call.
 
 ## What is not checked
