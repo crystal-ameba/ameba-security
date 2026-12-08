@@ -63,14 +63,9 @@ module Ameba::Security::Flow
       case receiver
       when nil           then extends_self?(frame)
       when Crystal::Var  then receiver.name == SELF
-      when Crystal::Path then in_type?(type, receiver.names)
+      when Crystal::Path then HelperMethod.type_ends_with?(type, receiver.names)
       else                    false
       end
-    end
-
-    private def in_type?(type : String?, names : Array(String)) : Bool
-      segments = type.try(&.split(HelperMethod::TYPE_SEPARATOR))
-      !segments.nil? && segments.size >= names.size && segments.last(names.size) == names
     end
 
     private def extends_self?(frame : Frame) : Bool

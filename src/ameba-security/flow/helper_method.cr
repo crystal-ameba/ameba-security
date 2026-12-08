@@ -30,9 +30,13 @@ module Ameba::Security::Flow
       type_name.nil?
     end
 
-    def in_type?(names : Array(String)) : Bool
-      segments = type_name.try(&.split(TYPE_SEPARATOR))
+    def self.type_ends_with?(type : String?, names : Array(String)) : Bool
+      segments = type.try(&.split(TYPE_SEPARATOR))
       !segments.nil? && segments.size >= names.size && segments.last(names.size) == names
+    end
+
+    def in_type?(names : Array(String)) : Bool
+      HelperMethod.type_ends_with?(type_name, names)
     end
 
     def reaches(call : Crystal::Call, below : Int32) : Array(HelperReach)
