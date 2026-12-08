@@ -7,7 +7,7 @@ module Ameba::Rule::Security
     subject = UnboundedRequestBodyRead.new
     medium = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium")
     low = UnboundedRequestBodyRead.from_yaml("MinConfidence: Low")
-    custom = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium\nSizeLimiters: [LimitedIO]")
+    custom = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium\nSanitizers: [LimitedIO.new]")
 
     describe "flagged reads" do
       it "flags a read through not_nil!" do
