@@ -49,11 +49,8 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows literal fallbacks for secrets read from the environment"
-      secret_names %w[
-        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
-        encryption_key access_key master_key credential credentials salt key_base
-      ], as: Array(String)
-      not_secret_names %w[ttl max limit prefix format url path file name header type kind id size length count], as: Array(String)
+      secret_names Support::SecretNames::DEFAULT_SECRET_WORDS, as: Array(String)
+      not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS, as: Array(String)
       allowed_literals [] of String, as: Array(String)
       non_production_file_names %w[development dev test testing], as: Array(String)
       environment_predicates %w[development? test? production?], as: Array(String)

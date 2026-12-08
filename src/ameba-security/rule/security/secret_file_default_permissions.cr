@@ -43,11 +43,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows creating files that may hold a secret with default permissions"
-      secret_names %w[
-        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
-        encryption_key access_key master_key credential credentials salt key_base
-        kubeconfig id_rsa .pem .key
-      ], as: Array(String)
+      secret_names Support::SecretNames::DEFAULT_SECRET_WORDS + %w[kubeconfig id_rsa .pem .key], as: Array(String)
       not_secret_names %w[dir directory folder .pub public_key], as: Array(String)
     end
 

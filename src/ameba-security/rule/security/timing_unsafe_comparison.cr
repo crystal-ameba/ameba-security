@@ -63,13 +63,8 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows comparing secrets with == or !="
-      secret_names %w[
-        secret password passwd pwd pass token api_key apikey private_key secret_key signing_key
-        encryption_key access_key master_key credential credentials salt key_base
-        signature hmac csrf digest nonce
-      ], as: Array(String)
-      not_secret_names %w[
-        ttl max limit prefix format url path file name header type kind id size length count
+      secret_names Support::SecretNames::DEFAULT_SECRET_WORDS + %w[signature hmac csrf digest nonce], as: Array(String)
+      not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS + %w[
         bytesize line method host scheme version origin referer accept protocol
       ], as: Array(String)
       checksum_names %w[checksum sum etag e_tag hsh md5 sha1 sha256 sha512 fingerprint], as: Array(String)
