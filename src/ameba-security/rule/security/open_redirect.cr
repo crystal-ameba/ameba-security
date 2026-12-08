@@ -249,7 +249,7 @@ module Ameba::Rule::Security
       before, after = first.location, second.location
       return true unless before && after
 
-      {before.line_number, before.column_number} < {after.line_number, after.column_number}
+      Flow.position(before) < Flow.position(after)
     end
 
     private def appended_values(frame : Flow::Frame) : Array(Crystal::ASTNode)
@@ -406,7 +406,7 @@ module Ameba::Rule::Security
         location = call.location
         return true unless limit && location
 
-        {location.line_number, location.column_number} < {limit.line_number, limit.column_number}
+        Flow.position(location) < Flow.position(limit)
       end
     end
   end

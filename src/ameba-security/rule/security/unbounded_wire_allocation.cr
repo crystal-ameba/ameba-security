@@ -262,7 +262,7 @@ module Ameba::Rule::Security
       second = allocation.location
       return true unless first && second
 
-      {first.line_number, first.column_number} < {second.line_number, second.column_number}
+      Flow.position(first) < Flow.position(second)
     end
 
     private def sized?(operand : Crystal::ASTNode, forms : SizeForms) : Bool

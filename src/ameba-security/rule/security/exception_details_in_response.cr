@@ -338,7 +338,7 @@ module Ameba::Rule::Security
       position = call.location
       return false unless first && last && position
 
-      {first.line_number, first.column_number} <= {position.line_number, position.column_number} <= {last.line_number, last.column_number}
+      Flow.position(first) <= Flow.position(position) <= Flow.position(last)
     end
 
     private def related?(condition : Crystal::ASTNode, frame : Flow::Frame, handler : Handler) : Bool
