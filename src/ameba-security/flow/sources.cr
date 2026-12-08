@@ -5,6 +5,10 @@ module Ameba::Security::Flow
     def handed_in?(node : Crystal::ASTNode, frame : Frame) : Bool
       false
     end
+
+    def follows_overwrite?(node : Crystal::ASTNode, binding : Binding) : Bool
+      false
+    end
   end
 
   class RequestSource < TaintSource
@@ -200,7 +204,12 @@ module Ameba::Security::Flow
     def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
       return false unless node.is_a?(Crystal::Var) && node.name == name
 
-      frame.lookup(name).try(&.kind.parameter?) || false
+      binding = frame.lookup(name)
+      !binding.nil? && binding.kind.parameter? && !binding.overwritten_before?(node)
+    end
+
+    def follows_overwrite?(node : Crystal::ASTNode, binding : Binding) : Bool
+      binding.name == name && binding.overwritten_before?(node)
     end
   end
 end

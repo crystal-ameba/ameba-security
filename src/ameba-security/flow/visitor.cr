@@ -137,7 +137,7 @@ module Ameba::Security::Flow
 
     private def enter(node : Crystal::Assign) : Bool
       node.value.accept(self)
-      record_assignment(node.target, node.value)
+      record_assignment(node.target, node.value, method_statement?(node))
       false
     end
 
@@ -196,8 +196,17 @@ module Ameba::Security::Flow
       end
     end
 
-    private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
-      @frame.assign(target.name, value) if target.is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
+    private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode, unconditional : Bool = false) : Nil
+      @frame.assign(target.name, value, unconditional) if target.is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
+    end
+
+    private def method_statement?(node : Crystal::ASTNode) : Bool
+      definition = @frame.node
+      return false unless definition.is_a?(Crystal::Def)
+
+      body = definition.body
+      statements = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
+      statements.any?(&.same?(node))
     end
 
     private def within(frame : Frame, &) : Nil

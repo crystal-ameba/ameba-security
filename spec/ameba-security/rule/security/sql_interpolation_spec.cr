@@ -961,6 +961,38 @@ module Ameba::Rule::Security
         source.issues.should be_empty
       end
 
+      describe "a parameter that the method overwrites" do
+        call = "Users.find_by_name(params[\"name\"])"
+        query = "    DB.query(\"select * from users where name = '\#{name}'\")"
+        method_with = ->(body : String) { {"src/users.cr" => "module Users\n  def self.find_by_name(name)\n#{body}\n  end\nend"} }
+
+        it "does not report it after an overwrite with a value not derived from it" do
+          reported.call(SqlInterpolation.new, call, method_with.call("    name = \"bob\"\n#{query}")).should be_empty
+          reported.call(SqlInterpolation.new, call, method_with.call("    name = default_name\n#{query}")).should be_empty
+        end
+
+        it "reports it after an overwrite with a value derived from it" do
+          reported.call(SqlInterpolation.new, call, method_with.call("    name = name.strip\n#{query}")).size.should eq 1
+        end
+
+        it "reports it after a conditional overwrite" do
+          reported.call(SqlInterpolation.new, call, method_with.call("    name = \"bob\" if name.empty?\n#{query}")).size.should eq 1
+          reported.call(SqlInterpolation.new, call, method_with.call("    unless name\n      name = \"bob\"\n    end\n#{query}")).size.should eq 1
+        end
+
+        it "reports it after an overwrite with ||=" do
+          reported.call(SqlInterpolation.new, call, method_with.call("    name ||= \"bob\"\n#{query}")).size.should eq 1
+        end
+
+        it "reports it in a query before the overwrite" do
+          reported.call(SqlInterpolation.new, call, method_with.call("#{query}\n    name = \"bob\"")).size.should eq 1
+        end
+
+        it "reports it on the right side of its own overwrite" do
+          reported.call(SqlInterpolation.new, call, method_with.call("    name = #{query.lstrip}.to_a")).size.should eq 1
+        end
+      end
+
       it "takes the file under test from the source" do
         source = Ameba::Source.new("module Users\n  def self.find_by_name(name)\n    DB.query(\"select 1\")\n  end\nend\nUsers.find_by_name(params[\"name\"])", "src/users.cr")
         with_project(SqlInterpolation.new, {"src/users.cr" => users}).test(source)

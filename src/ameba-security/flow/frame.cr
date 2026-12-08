@@ -1,5 +1,10 @@
 module Ameba::Security::Flow
-  record Assignment, value : Crystal::ASTNode, frame : Frame
+  record Assignment, value : Crystal::ASTNode, frame : Frame, unconditional : Bool = false do
+    def complete_before?(location : Crystal::Location) : Bool
+      finish = value.end_location
+      unconditional && !finish.nil? && Flow.position(finish) < Flow.position(location)
+    end
+  end
 
   class Binding
     enum Kind
@@ -19,6 +24,11 @@ module Ameba::Security::Flow
 
     def values : Array(Crystal::ASTNode)
       assignments.map(&.value)
+    end
+
+    def overwritten_before?(node : Crystal::ASTNode) : Bool
+      location = node.location
+      !location.nil? && assignments.any?(&.complete_before?(location))
     end
   end
 
@@ -109,9 +119,9 @@ module Ameba::Security::Flow
       bindings[name] ||= Binding.new(name, kind, self, owner)
     end
 
-    def assign(name : String, value : Crystal::ASTNode) : Binding
+    def assign(name : String, value : Crystal::ASTNode, unconditional : Bool = false) : Binding
       binding = lookup(name) || declare(name)
-      binding.assignments << Assignment.new(value, self)
+      binding.assignments << Assignment.new(value, self, unconditional)
       binding
     end
   end
