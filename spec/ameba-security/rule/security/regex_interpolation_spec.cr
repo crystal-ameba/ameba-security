@@ -3,7 +3,7 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe RegexInterpolation do
     msg = RegexInterpolation::MSG
-    request_msg = RegexInterpolation::REQUEST_MSG
+    request_msg = RegexInterpolation::MSG_REQUEST
     subject = RegexInterpolation.new
     medium = RegexInterpolation.from_yaml("MinConfidence: Medium")
     low = RegexInterpolation.from_yaml("MinConfidence: Low")
@@ -192,7 +192,7 @@ module Ameba::Rule::Security
       end
 
       it "says may for request data that went through a method the rule cannot see into" do
-        expect_issue low, <<-CRYSTAL, msg: RegexInterpolation::MAYBE_MSG
+        expect_issue low, <<-CRYSTAL, msg: RegexInterpolation::MSG_MAY
           x = Regex.new(Cleaner.clean(params["q"]))
                       # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
@@ -270,7 +270,7 @@ module Ameba::Rule::Security
       end
 
       it "reports an argument called params one level lower" do
-        expect_issue low, <<-CRYSTAL, msg: RegexInterpolation::MAYBE_MSG
+        expect_issue low, <<-CRYSTAL, msg: RegexInterpolation::MSG_MAY
           def search(params)
             Regex.new(params["q"])
                     # ^^^^^^^^^^^ error: %{msg}

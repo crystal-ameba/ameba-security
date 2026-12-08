@@ -3,7 +3,7 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe UnboundedRequestBodyRead do
     msg = UnboundedRequestBodyRead::MSG
-    checked_msg = UnboundedRequestBodyRead::CHECKED_MSG
+    checked_msg = UnboundedRequestBodyRead::MSG_CHECKED
     subject = UnboundedRequestBodyRead.new
     medium = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium")
     low = UnboundedRequestBodyRead.from_yaml("MinConfidence: Low")

@@ -65,13 +65,13 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    PIECE_MSG       = "Value is quoted by hand inside SQL; bind it as a query parameter"
-    REQUEST_MSG     = "Request data is built into SQL by text; bind it as a query parameter"
-    REQUEST_MAY_MSG = "Request data may be built into SQL by text; bind it as a query parameter"
-    LIST_MSG        = "List is quoted by hand for SQL; bind each element as a query parameter"
-    LIST_MAY_MSG    = "List may be quoted by hand for SQL; bind each element as a query parameter"
-    CALL_MSG        = "Request data is passed to a method that builds it into SQL by text %s; bind it as a query parameter"
-    CALL_MAY_MSG    = "Request data may be passed to a method that builds it into SQL by text %s; bind it as a query parameter"
+    MSG_PIECE       = "Value is quoted by hand inside SQL; bind it as a query parameter"
+    MSG_REQUEST     = "Request data is built into SQL by text; bind it as a query parameter"
+    MSG_REQUEST_MAY = "Request data may be built into SQL by text; bind it as a query parameter"
+    MSG_LIST        = "List is quoted by hand for SQL; bind each element as a query parameter"
+    MSG_LIST_MAY    = "List may be quoted by hand for SQL; bind each element as a query parameter"
+    MSG_CALL        = "Request data is passed to a method that builds it into SQL by text %s; bind it as a query parameter"
+    MSG_CALL_MAY    = "Request data may be passed to a method that builds it into SQL by text %s; bind it as a query parameter"
 
     MIGRATION_FOLDERS = %w[migrations migration migrate]
     HELPER_OPTIONS    = Flow::HelperOptions.new(scalar_parameters: false, excluded_folders: MIGRATION_FOLDERS, hint: Shapes::HINT, node_test: ->(node : Crystal::ASTNode) { Shapes.statement?(node) })
@@ -336,14 +336,14 @@ module Ameba::Rule::Security
 
       def findings : Array(Finding)
         unconsumed = @lists.reject { |list| @consumed.includes?(list.object_id) }
-        @findings + unconsumed.map { |list| Finding.new(list, LIST_MSG, Confidence::Medium) }
+        @findings + unconsumed.map { |list| Finding.new(list, MSG_LIST, Confidence::Medium) }
       end
 
       private def check_call(reach : Flow::HelperReach, frame : Flow::Frame) : Nil
         found = @request_tracer.reach(reach.argument, frame)
         return unless found
 
-        message = found.direct ? CALL_MSG : CALL_MAY_MSG
+        message = found.direct ? MSG_CALL : MSG_CALL_MAY
         @findings << Finding.new(reach.argument, message % reach.through, found.direct ? Confidence::High : Confidence::Medium)
       end
 
@@ -351,11 +351,11 @@ module Ameba::Rule::Security
         return if @shapes.fixed?(piece, frame)
 
         reach = @request_tracer.reach(piece, frame)
-        return add_finding(piece, PIECE_MSG, unknown_confidence(piece, frame)) if reach.nil? && quoted
+        return add_finding(piece, MSG_PIECE, unknown_confidence(piece, frame)) if reach.nil? && quoted
         return unless reach
 
         direct = reach.direct
-        add_finding(piece, direct ? REQUEST_MSG : REQUEST_MAY_MSG, direct ? Confidence::High : Confidence::Medium)
+        add_finding(piece, direct ? MSG_REQUEST : MSG_REQUEST_MAY, direct ? Confidence::High : Confidence::Medium)
       end
 
       private def add_finding(piece : Crystal::ASTNode, message : String, confidence : Confidence?) : Nil
@@ -372,9 +372,9 @@ module Ameba::Rule::Security
       private def list_finding(piece : Crystal::ASTNode, list : Crystal::Call, frame : Flow::Frame) : Finding
         elements = list_elements(list, frame)
         if elements && @request_tracer.origin(elements, frame)
-          Finding.new(piece, LIST_MSG, Confidence::High)
+          Finding.new(piece, MSG_LIST, Confidence::High)
         else
-          Finding.new(piece, LIST_MAY_MSG, Confidence::Medium)
+          Finding.new(piece, MSG_LIST_MAY, Confidence::Medium)
         end
       end
 

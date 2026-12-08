@@ -2,7 +2,7 @@ require "../../../spec_helper"
 
 module Ameba::Rule::Security
   describe HttpClientWithoutTimeouts do
-    msg = HttpClientWithoutTimeouts::ONE_SHOT_MSG
+    msg = HttpClientWithoutTimeouts::MSG_ONE_SHOT
     both = "HTTP client has no connect timeout and no read timeout; set `connect_timeout` and `read_timeout`"
     subject = HttpClientWithoutTimeouts.new
     low = HttpClientWithoutTimeouts.from_yaml("MinConfidence: Low")

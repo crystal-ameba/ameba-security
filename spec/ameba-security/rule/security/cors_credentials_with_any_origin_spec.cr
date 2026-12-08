@@ -3,9 +3,9 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe CorsCredentialsWithAnyOrigin do
     msg = CorsCredentialsWithAnyOrigin::MSG
-    wildcard = CorsCredentialsWithAnyOrigin::WILDCARD_MSG
+    wildcard = CorsCredentialsWithAnyOrigin::MSG_WILDCARD
     subject = CorsCredentialsWithAnyOrigin.new
-    indirect = CorsCredentialsWithAnyOrigin::INDIRECT_MSG
+    indirect = CorsCredentialsWithAnyOrigin::MSG_INDIRECT
     low = CorsCredentialsWithAnyOrigin.from_yaml("MinConfidence: Low")
     medium = CorsCredentialsWithAnyOrigin.from_yaml("MinConfidence: Medium")
     sourced = CorsCredentialsWithAnyOrigin.from_yaml("ExtraSources: [current_origin]")

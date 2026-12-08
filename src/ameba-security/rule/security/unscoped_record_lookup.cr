@@ -71,9 +71,9 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    MEDIUM_MSG = "Record is loaded by an id from the request and changed with no ownership check; scope the query to the current user or check the record first"
-    LOW_MSG    = "Record is loaded by an id from the request; check that the client may access it"
-    MAY_MSG    = "Record may be loaded by an id from the request; check that the client may access it"
+    MSG_MEDIUM = "Record is loaded by an id from the request and changed with no ownership check; scope the query to the current user or check the record first"
+    MSG_LOW    = "Record is loaded by an id from the request; check that the client may access it"
+    MSG_MAY    = "Record may be loaded by an id from the request; check that the client may access it"
 
     CHANGING_VERBS = %w[post put patch delete]
     ROUTE_VERBS    = CHANGING_VERBS + %w[get head options trace]
@@ -93,7 +93,7 @@ module Ameba::Rule::Security
       message, confidence = verdict(node, frame)
       return report(source, node, message, confidence) if reach.direct
 
-      confidence.lower.try { |lowered| report(source, node, MAY_MSG, lowered) }
+      confidence.lower.try { |lowered| report(source, node, MSG_MAY, lowered) }
     end
 
     private def lookup_reach(call : Crystal::Call, frame : Flow::Frame) : Flow::Tracer::Reach?
@@ -141,10 +141,10 @@ module Ameba::Rule::Security
 
     private def verdict(lookup : Crystal::Call, frame : Flow::Frame) : {String, Confidence}
       route = enclosing_route(frame)
-      return {LOW_MSG, Confidence::Low} unless route && route[:verb].in?(CHANGING_VERBS)
-      return {LOW_MSG, Confidence::Low} if authorized?(lookup, route[:scope])
+      return {MSG_LOW, Confidence::Low} unless route && route[:verb].in?(CHANGING_VERBS)
+      return {MSG_LOW, Confidence::Low} if authorized?(lookup, route[:scope])
 
-      {MEDIUM_MSG, Confidence::Medium}
+      {MSG_MEDIUM, Confidence::Medium}
     end
 
     private def enclosing_route(frame : Flow::Frame) : NamedTuple(verb: String, scope: Crystal::ASTNode)?

@@ -58,8 +58,8 @@ module Ameba::Rule::Security
       extra_allocators [] of String, as: Array(String)
     end
 
-    MSG       = "Allocation size comes from the input without an upper bound; check it against a maximum first"
-    MAYBE_MSG = "Allocation size may come from the input; check it against a maximum first"
+    MSG     = "Allocation size comes from the input without an upper bound; check it against a maximum first"
+    MSG_MAY = "Allocation size may come from the input; check it against a maximum first"
 
     ALLOCATION_TYPES = %w[Bytes Slice String Array Pointer]
     NEW_TYPES        = %w[Bytes Slice String Array]
@@ -108,7 +108,7 @@ module Ameba::Rule::Security
       return unless confidence = confidence_for(node, size, frame)
       return if bounded?(node, size, frame)
 
-      report(source, node, confidence.medium? ? MSG : MAYBE_MSG, confidence)
+      report(source, node, confidence.medium? ? MSG : MSG_MAY, confidence)
     end
 
     private def size_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?

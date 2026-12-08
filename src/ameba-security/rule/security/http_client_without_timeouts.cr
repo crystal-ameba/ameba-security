@@ -42,8 +42,8 @@ module Ameba::Rule::Security
       description "Disallows an HTTP client that can wait forever"
     end
 
-    ONE_SHOT_MSG = "Class-level HTTP request cannot set timeouts; use `HTTP::Client.new` and set `connect_timeout` and `read_timeout`"
-    MISSING_MSG  = "HTTP client has no %s; set %s"
+    MSG_ONE_SHOT = "Class-level HTTP request cannot set timeouts; use `HTTP::Client.new` and set `connect_timeout` and `read_timeout`"
+    MSG_MISSING  = "HTTP client has no %s; set %s"
 
     CLIENT_CLASS     = "HTTP::Client"
     CLIENT_VERBS     = %w[get post put patch delete head options exec]
@@ -57,7 +57,7 @@ module Ameba::Rule::Security
       if node.name == NEW_METHOD
         check_client(source, node, frame)
       elsif node.name.in?(CLIENT_VERBS)
-        report(source, node, ONE_SHOT_MSG, Confidence::Low)
+        report(source, node, MSG_ONE_SHOT, Confidence::Low)
       end
     end
 
@@ -99,7 +99,7 @@ module Ameba::Rule::Security
     private def missing_message(missing : Array(String)) : String
       setters = missing.map(&.chomp('='))
       nouns = setters.map { |name| "#{name.chomp("_timeout")} timeout" }
-      MISSING_MSG % {nouns.join(" and no "), setters.map { |name| "`#{name}`" }.join(" and ")}
+      MSG_MISSING % {nouns.join(" and no "), setters.map { |name| "`#{name}`" }.join(" and ")}
     end
 
     private class SetterCollector < Crystal::Visitor

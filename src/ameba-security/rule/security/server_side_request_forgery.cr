@@ -55,8 +55,8 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Request data is used as the address of an outbound request; check the host against an allow-list first"
-    MAY_MSG     = "Request data may be used as the address of an outbound request; check the host against an allow-list first"
-    CHECKED_MSG = "Request data may reach the address of an outbound request; make sure the host check also rejects private addresses"
+    MSG_MAY     = "Request data may be used as the address of an outbound request; check the host against an allow-list first"
+    MSG_CHECKED = "Request data may reach the address of an outbound request; make sure the host check also rejects private addresses"
 
     STDLIB_VERBS   = %w[get post put patch delete head options]
     CREST_VERBS    = %w[get delete post put patch options head]
@@ -105,9 +105,9 @@ module Ameba::Rule::Security
 
       confidence = reach.direct ? Confidence::High : Confidence::Medium
       if host_checked?(address, frame, node)
-        report(source, address, CHECKED_MSG, confidence.lower || Confidence::Low)
+        report(source, address, MSG_CHECKED, confidence.lower || Confidence::Low)
       else
-        report(source, address, reach.direct ? MSG : MAY_MSG, confidence)
+        report(source, address, reach.direct ? MSG : MSG_MAY, confidence)
       end
     end
 

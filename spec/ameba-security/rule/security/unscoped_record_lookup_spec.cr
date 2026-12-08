@@ -2,9 +2,9 @@ require "../../../spec_helper"
 
 module Ameba::Rule::Security
   describe UnscopedRecordLookup do
-    medium_msg = UnscopedRecordLookup::MEDIUM_MSG
-    low_msg = UnscopedRecordLookup::LOW_MSG
-    may_msg = UnscopedRecordLookup::MAY_MSG
+    medium_msg = UnscopedRecordLookup::MSG_MEDIUM
+    low_msg = UnscopedRecordLookup::MSG_LOW
+    may_msg = UnscopedRecordLookup::MSG_MAY
     subject = UnscopedRecordLookup.new
     medium = UnscopedRecordLookup.from_yaml("MinConfidence: Medium")
     low = UnscopedRecordLookup.from_yaml("MinConfidence: Low")

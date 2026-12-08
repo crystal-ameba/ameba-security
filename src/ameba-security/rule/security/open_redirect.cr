@@ -67,10 +67,10 @@ module Ameba::Rule::Security
       route_helper_suffixes %w[_path _url], as: Array(String)
     end
 
-    HIGH_MSG     = "Redirect target comes from request data; redirect to a local path or check the host against an allow-list"
-    MEDIUM_MSG   = "Redirect target comes from the request path or a request header; redirect to a local path or check the host against an allow-list"
-    INDIRECT_MSG = "Redirect target may come from request data that the rule cannot follow to its origin; redirect to a local path or check the host against an allow-list"
-    CHECKED_MSG  = "Redirect target may come from request data; make sure the check rejects `//` and backslash prefixes"
+    MSG_HIGH     = "Redirect target comes from request data; redirect to a local path or check the host against an allow-list"
+    MSG_MEDIUM   = "Redirect target comes from the request path or a request header; redirect to a local path or check the host against an allow-list"
+    MSG_INDIRECT = "Redirect target may come from request data that the rule cannot follow to its origin; redirect to a local path or check the host against an allow-list"
+    MSG_CHECKED  = "Redirect target may come from request data; make sure the check rejects `//` and backslash prefixes"
 
     REDIRECT_NAMES         = %w[redirect redirect_to]
     REDIRECT_RESPONSES     = %w[Athena::HTTP::RedirectResponse.new AHTTP::RedirectResponse.new Athena::Framework::RedirectResponse.new ATH::RedirectResponse.new]
@@ -165,10 +165,10 @@ module Ameba::Rule::Security
     end
 
     private def message_for(reach : Flow::Tracer::Reach, medium : Bool, checked : Bool) : String
-      return CHECKED_MSG if checked
-      return INDIRECT_MSG unless reach.direct
+      return MSG_CHECKED if checked
+      return MSG_INDIRECT unless reach.direct
 
-      medium ? MEDIUM_MSG : HIGH_MSG
+      medium ? MSG_MEDIUM : MSG_HIGH
     end
 
     private def step(level : Confidence) : Confidence

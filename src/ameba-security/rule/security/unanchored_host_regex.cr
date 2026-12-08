@@ -56,8 +56,8 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    HOST_MSG  = "Host check is not anchored, so a longer host can pass; anchor the pattern with `\\A` and `\\z`"
-    MAYBE_MSG = "Host pattern may match inside a longer value; anchor it with `\\A` and `\\z`"
+    MSG_HOST = "Host check is not anchored, so a longer host can pass; anchor the pattern with `\\A` and `\\z`"
+    MSG_MAY  = "Host pattern may match inside a longer value; anchor it with `\\A` and `\\z`"
 
     MATCH_CALLS      = %w[matches? match match! =~]
     TRY_METHOD       = "try"
@@ -145,7 +145,7 @@ module Ameba::Rule::Security
       return unless confidence = confidence_for(pattern, value, frame)
       return unless unanchored?(pattern, multi_line?(regex))
 
-      report(source, regex, confidence.medium? ? HOST_MSG : MAYBE_MSG, confidence)
+      report(source, regex, confidence.medium? ? MSG_HOST : MSG_MAY, confidence)
     end
 
     private def pattern_of(regex : Crystal::ASTNode) : String?

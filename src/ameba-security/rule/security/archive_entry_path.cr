@@ -56,7 +56,7 @@ module Ameba::Rule::Security
     end
 
     MSG     = "Archive entry name is used in a write path; check that the expanded path stays inside the target folder"
-    MAY_MSG = "Archive entry name may be used in a write path; check that the expanded path stays inside the target folder"
+    MSG_MAY = "Archive entry name may be used in a write path; check that the expanded path stays inside the target folder"
 
     enum Reader
       ZipReader
@@ -231,7 +231,7 @@ module Ameba::Rule::Security
       found = entry.paths(node).compact_map { |path| confidence(tracers, path, node, frame) }.max?
       return unless found
 
-      report(source, node, found.high? ? MSG : MAY_MSG, found)
+      report(source, node, found.high? ? MSG : MSG_MAY, found)
     end
 
     private def confidence(tracers : Tracers, path : Crystal::ASTNode, call : Crystal::Call, frame : Flow::Frame) : Confidence?

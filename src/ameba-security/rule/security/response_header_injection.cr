@@ -55,11 +55,11 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    HIGH_MSG     = "Request data is written into the `%s` response header; encode it or allow only known values"
-    INDIRECT_MSG = "Request data that the rule cannot follow to its origin may be written into the `%s` response header; encode it or allow only known values"
-    CHECKED_MSG  = "Request data may be written into the `%s` response header; make sure the check before it covers every value"
-    MEDIUM_MSG   = "File name in `Content-Disposition` is not encoded, so a quote in it changes the header; encode the name"
-    LOW_MSG      = "Request data is written into a response header; check that the client may choose this value"
+    MSG_HIGH     = "Request data is written into the `%s` response header; encode it or allow only known values"
+    MSG_INDIRECT = "Request data that the rule cannot follow to its origin may be written into the `%s` response header; encode it or allow only known values"
+    MSG_CHECKED  = "Request data may be written into the `%s` response header; make sure the check before it covers every value"
+    MSG_MEDIUM   = "File name in `Content-Disposition` is not encoded, so a quote in it changes the header; encode the name"
+    MSG_LOW      = "Request data is written into a response header; check that the client may choose this value"
 
     CONTENT_TYPE_SETTER = "content_type="
     CONTENT_TYPE        = "Content-Type"
@@ -118,7 +118,7 @@ module Ameba::Rule::Security
         report_request_data(source, write, name, reach, checked?(value, reach.origin, call, frame))
       elsif unencoded_file_name?(name, value, frame)
         level = checked?(value, nil, call, frame) ? Confidence::Low : Confidence::Medium
-        report(source, value, MEDIUM_MSG, level)
+        report(source, value, MSG_MEDIUM, level)
       end
     end
 
@@ -132,11 +132,11 @@ module Ameba::Rule::Security
     end
 
     private def message_for(name : String, level : Confidence, reach : Flow::Tracer::Reach, checked : Bool) : String
-      return LOW_MSG if level.low? && !sensitive?(name)
-      return CHECKED_MSG % name if checked
-      return INDIRECT_MSG % name unless reach.direct
+      return MSG_LOW if level.low? && !sensitive?(name)
+      return MSG_CHECKED % name if checked
+      return MSG_INDIRECT % name unless reach.direct
 
-      HIGH_MSG % name
+      MSG_HIGH % name
     end
 
     private def left_to_other_rules?(name : String) : Bool

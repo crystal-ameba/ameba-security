@@ -2,10 +2,10 @@ require "../../../spec_helper"
 
 module Ameba::Rule::Security
   describe OpenRedirect do
-    high = OpenRedirect::HIGH_MSG
-    medium_msg = OpenRedirect::MEDIUM_MSG
-    low_msg = OpenRedirect::CHECKED_MSG
-    indirect_msg = OpenRedirect::INDIRECT_MSG
+    high = OpenRedirect::MSG_HIGH
+    medium_msg = OpenRedirect::MSG_MEDIUM
+    low_msg = OpenRedirect::MSG_CHECKED
+    indirect_msg = OpenRedirect::MSG_INDIRECT
     subject = OpenRedirect.new
     medium = OpenRedirect.from_yaml("MinConfidence: Medium")
     low = OpenRedirect.from_yaml("MinConfidence: Low")

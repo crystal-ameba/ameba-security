@@ -62,11 +62,11 @@ module Ameba::Rule::Security
     end
 
     MSG               = "Request data reaches a file path; use `File.basename` or check that the expanded path stays inside the base folder"
-    MAY_MSG           = "Request data may reach a file path; use `File.basename` or check that the expanded path stays inside the base folder"
-    DIRECTORY_MSG     = "Request data reaches a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
-    DIRECTORY_MAY_MSG = "Request data may reach a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
-    MEDIUM_MSG        = "Request data is joined into a path; make sure the result cannot leave the base folder"
-    CHECK_MSG         = "Request data may reach a file existence or metadata check; use `File.basename` or check that the expanded path stays inside the base folder"
+    MSG_MAY           = "Request data may reach a file path; use `File.basename` or check that the expanded path stays inside the base folder"
+    MSG_DIRECTORY     = "Request data reaches a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
+    MSG_DIRECTORY_MAY = "Request data may reach a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
+    MSG_MEDIUM        = "Request data is joined into a path; make sure the result cannot leave the base folder"
+    MSG_CHECK         = "Request data may reach a file existence or metadata check; use `File.basename` or check that the expanded path stays inside the base folder"
     SEND_FILE         = "send_file"
     JOIN_METHOD       = "join"
     DIVIDE_METHOD     = "/"
@@ -113,7 +113,7 @@ module Ameba::Rule::Security
       found = finding(tracer, node, Confidence::Medium, nil, frame)
       return unless found
 
-      report(source, node, MEDIUM_MSG, found.confidence)
+      report(source, node, MSG_MEDIUM, found.confidence)
     end
 
     private def finding(tracer : Flow::Tracer, argument : Crystal::ASTNode, level : Confidence, call : Crystal::Call?, frame : Flow::Frame) : Finding?
@@ -131,12 +131,12 @@ module Ameba::Rule::Security
     end
 
     private def message(target : Target, found : Finding) : String
-      return CHECK_MSG if target.kind.try(&.test?)
+      return MSG_CHECK if target.kind.try(&.test?)
 
       seen = found.direct && found.confidence.high?
-      return seen ? DIRECTORY_MSG : DIRECTORY_MAY_MSG if target.on_directory
+      return seen ? MSG_DIRECTORY : MSG_DIRECTORY_MAY if target.on_directory
 
-      seen ? MSG : MAY_MSG
+      seen ? MSG : MSG_MAY
     end
 
     private def sink_in_scope?(frame : Flow::Frame) : Bool

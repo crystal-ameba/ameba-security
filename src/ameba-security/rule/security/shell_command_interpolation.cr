@@ -60,7 +60,7 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Shell command contains interpolated values; pass the arguments as an array or wrap values in `Process.quote`"
-    REQUEST_MSG = "Shell command contains request data; pass the arguments as an array or wrap values in `Process.quote`"
+    MSG_REQUEST = "Shell command contains request data; pass the arguments as an array or wrap values in `Process.quote`"
 
     SHELL_FUNCTIONS = Flow::CallPatternSet.new(%w[` system])
     SHELL_PROCESSES = Flow::CallPatternSet.new(%w[Process.run Process.new Process.exec])
@@ -93,7 +93,7 @@ module Ameba::Rule::Security
         next if unsafe.empty?
 
         confidence = confidence_for(unsafe, string_frame)
-        report(source, string, confidence.high? ? REQUEST_MSG : MSG, confidence)
+        report(source, string, confidence.high? ? MSG_REQUEST : MSG, confidence)
       end
     end
 

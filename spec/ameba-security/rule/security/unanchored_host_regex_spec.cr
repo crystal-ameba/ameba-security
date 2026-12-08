@@ -2,8 +2,8 @@ require "../../../spec_helper"
 
 module Ameba::Rule::Security
   describe UnanchoredHostRegex do
-    host_msg = UnanchoredHostRegex::HOST_MSG
-    maybe_msg = UnanchoredHostRegex::MAYBE_MSG
+    host_msg = UnanchoredHostRegex::MSG_HOST
+    maybe_msg = UnanchoredHostRegex::MSG_MAY
     subject = UnanchoredHostRegex.new
     medium = UnanchoredHostRegex.from_yaml("MinConfidence: Medium")
     low = UnanchoredHostRegex.from_yaml("MinConfidence: Low")

@@ -3,7 +3,7 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe ArchiveEntryPath do
     msg = ArchiveEntryPath::MSG
-    may_msg = ArchiveEntryPath::MAY_MSG
+    may_msg = ArchiveEntryPath::MSG_MAY
     subject = ArchiveEntryPath.new
     medium = ArchiveEntryPath.from_yaml("MinConfidence: Medium")
     configured = ArchiveEntryPath.from_yaml("Sanitizers: [Names.clean]")

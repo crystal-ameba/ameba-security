@@ -45,7 +45,7 @@ module Ameba::Rule::Security
     end
 
     MSG         = "Request body is read without a size limit; wrap it in `IO::Sized` or check the length first"
-    CHECKED_MSG = "Request body is read after a length check, which a chunked body bypasses; wrap it in `IO::Sized`"
+    MSG_CHECKED = "Request body is read after a length check, which a chunked body bypasses; wrap it in `IO::Sized`"
 
     FULL_READS         = %w[gets_to_end getb_to_end]
     COPY_CALL          = Flow::CallPattern.parse("IO.copy")
@@ -61,7 +61,7 @@ module Ameba::Rule::Security
       return unless full_read?(node, frame)
 
       if length_checked?(node, frame)
-        report(source, node, CHECKED_MSG, Confidence::Low)
+        report(source, node, MSG_CHECKED, Confidence::Low)
       else
         report(source, node, MSG, Confidence::Medium)
       end
