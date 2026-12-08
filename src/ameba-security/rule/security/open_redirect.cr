@@ -50,7 +50,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   SafeHelpers: []
+  #   Sanitizers: []
   #   RouteHelperSuffixes: [_path, _url]
   # ```
   #
@@ -63,7 +63,7 @@ module Ameba::Rule::Security
       description "Disallows redirecting to a target that comes from request data"
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
-      safe_helpers [] of String, as: Array(String)
+      sanitizers [] of String, as: Array(String)
       route_helper_suffixes %w[_path _url], as: Array(String)
     end
 
@@ -103,11 +103,11 @@ module Ameba::Rule::Security
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks, REDIRECT_RESPONSES) }
 
     @[YAML::Field(ignore: true)]
-    private getter safe_helper_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(safe_helpers, STORE_READS) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, STORE_READS) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer do
-      Flow::Tracer.new(request_sources, safe_helper_patterns, argument_methods: Flow::Tracer::JOINING_METHODS)
+      Flow::Tracer.new(request_sources, sanitizer_patterns, argument_methods: Flow::Tracer::JOINING_METHODS)
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)

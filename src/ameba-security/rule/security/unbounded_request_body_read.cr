@@ -32,8 +32,7 @@ module Ameba::Rule::Security
   # Security/UnboundedRequestBodyRead:
   #   Enabled: true
   #   MinConfidence: Medium
-  #   SizeLimiters:
-  #     - IO::Sized
+  #   Sanitizers: [IO::Sized.new]
   # ```
   #
   # Reference: [CWE-770](https://cwe.mitre.org/data/definitions/770.html)
@@ -41,7 +40,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows reading a request body without a size limit"
-      size_limiters ["IO::Sized"], as: Array(String)
+      sanitizers ["IO::Sized.new"], as: Array(String)
     end
 
     MSG         = "Request body is read without a size limit; wrap it in `IO::Sized` or check the length first"
@@ -56,6 +55,9 @@ module Ameba::Rule::Security
     LENGTH_METHOD      = "content_length"
     LENGTH_HEADER      = /\Acontent-length\z/i
     BODY_METHOD        = "body"
+
+    @[YAML::Field(ignore: true)]
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless full_read?(node, frame)
@@ -105,9 +107,7 @@ module Ameba::Rule::Security
     end
 
     private def limiter?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return false unless node.is_a?(Crystal::Call) && node.name == "new"
-
-      size_limiters.any? { |limiter| Flow.constant_named?(node.obj, limiter, frame) }
+      sanitizer_patterns.matches?(node, frame)
     end
 
     private def length_checked?(read : Crystal::Call, frame : Flow::Frame) : Bool

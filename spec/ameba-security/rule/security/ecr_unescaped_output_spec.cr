@@ -11,7 +11,7 @@ module Ameba::Rule::Security
     sourced = EcrUnescapedOutput.from_yaml("ExtraSources: [current_input]")
     low = EcrUnescapedOutput.from_yaml("MinConfidence: Low")
     escape_helpers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nEscapeHelpers: [clean]")
-    safe_helpers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSafeHelpers: [markup]")
+    sanitizers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSanitizers: [markup]")
     field_names = EcrUnescapedOutput.from_yaml("MinConfidence: Medium\nTextFieldNames: [nickname]")
     route_suffixes = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nRouteHelperSuffixes: [_href]")
     safe_names = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSafeNames: [code]")
@@ -363,7 +363,7 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "allows the default safe helpers" do
+      it "allows the default sanitizers" do
         expect_no_issues low, <<-ECR, path: path
           <%= render "header" %>
           <%= rendered %>
@@ -436,7 +436,7 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "allows a local assigned from a safe helper" do
+      it "allows a local assigned from a sanitizer" do
         expect_no_issues low, <<-ECR, path: path
           <% back = users_path %>
           <a href="<%= back %>">
@@ -561,11 +561,11 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "uses the configured safe helpers" do
-        expect_no_issues safe_helpers, <<-ECR, path: path
+      it "uses the configured sanitizers" do
+        expect_no_issues sanitizers, <<-ECR, path: path
           <p><%= markup(item) %></p>
           ECR
-        expect_issue safe_helpers, <<-ECR, path: path, msg: low_msg
+        expect_issue sanitizers, <<-ECR, path: path, msg: low_msg
           <p><%= render("x") %></p>
                # ^^^^^^^^^^^ error: %{msg}
           ECR

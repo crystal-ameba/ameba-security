@@ -39,7 +39,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   Headers: [Content-Type, Content-Disposition, Refresh, X-Accel-Redirect, X-Sendfile, Set-Cookie]
-  #   Encoders: []
+  #   Sanitizers: []
   #   ExtraSources: []
   # ```
   #
@@ -51,7 +51,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows writing request data into response headers that decide how the response is handled"
       headers %w[Content-Type Content-Disposition Refresh X-Accel-Redirect X-Sendfile Set-Cookie], as: Array(String)
-      encoders [] of String, as: Array(String)
+      sanitizers [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
@@ -77,16 +77,16 @@ module Ameba::Rule::Security
     MAX_DEPTH           = 8
 
     @[YAML::Field(ignore: true)]
-    private getter encoder_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, BUILTIN_ENCODERS) }
 
     @[YAML::Field(ignore: true)]
-    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, encoder_patterns) }
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
     @[YAML::Field(ignore: true)]
     private getter content_type_tracer : Flow::Tracer do
       Flow::Tracer.new(
         request_sources,
-        Flow::CallPatternSet.from_config(encoders, BUILTIN_ENCODERS + MIME_ENCODERS)
+        Flow::CallPatternSet.from_config(sanitizers, BUILTIN_ENCODERS + MIME_ENCODERS)
       )
     end
 
@@ -153,7 +153,7 @@ module Ameba::Rule::Security
 
     private def harmless?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
-      return true if encoder_patterns.matches?(node, frame) || Flow::Tracer.neutral?(node) || Flow.constant?(node, frame)
+      return true if sanitizer_patterns.matches?(node, frame) || Flow::Tracer.neutral?(node) || Flow.constant?(node, frame)
 
       case node
       when Crystal::Var  then harmless_variable?(node, frame, depth)
