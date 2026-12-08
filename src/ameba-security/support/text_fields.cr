@@ -17,4 +17,24 @@ module Ameba::Security::Support::TextFields
 
     final_name(expression).try(&.in?(text_field_names)) || false
   end
+
+  protected def member_text_field?(expression : Crystal::ASTNode) : Bool
+    return member_text_field?(expression.left) || member_text_field?(expression.right) if expression.is_a?(Crystal::Or)
+
+    text_field?(expression) && object_member?(expression)
+  end
+
+  private def object_member?(expression : Crystal::ASTNode) : Bool
+    member = strip_pass_through(expression)
+    return false unless member.is_a?(Crystal::Call) && (receiver = member.obj)
+
+    !constant_chain?(receiver)
+  end
+
+  private def constant_chain?(node : Crystal::ASTNode) : Bool
+    while node.is_a?(Crystal::Call) && node.args.empty? && (receiver = node.obj)
+      node = receiver
+    end
+    node.is_a?(Crystal::Path)
+  end
 end

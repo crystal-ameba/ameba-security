@@ -22,9 +22,13 @@ module Ameba::Rule::Security
   # ```
   #
   # With default settings the rule reports request data (except the raw path,
-  # query and method, which are medium) and common text fields inside an
-  # attribute or a script block. Other values inside an attribute or a script
-  # block, and text fields in page text, are medium. Any other value is low.
+  # query and method, which are medium), common text fields inside an
+  # attribute or a script block, and a text field read from an object, such
+  # as `post.title`, in page text. A local or an instance variable named like
+  # a text field is medium in page text, because it is often a page title or a
+  # status text set by the code, and so is a text field of a constant, such as
+  # `Settings.name`. Other values inside an attribute or a script block are
+  # medium too. Any other value is low.
   # Browsers percent-encode the raw path and query, and a link or a form on
   # another site cannot set the request method freely, so these three are
   # reported one level below other request data.
@@ -255,10 +259,10 @@ module Ameba::Rule::Security
     end
 
     private def unknown_confidence(expression : Crystal::ASTNode, context : Context) : Confidence
-      stored_text = text_field?(expression)
-      return stored_text ? Confidence::Medium : Confidence::Low if context.text?
+      return text_field?(expression) ? Confidence::High : Confidence::Medium unless context.text?
+      return Confidence::High if member_text_field?(expression)
 
-      stored_text ? Confidence::High : Confidence::Medium
+      text_field?(expression) ? Confidence::Medium : Confidence::Low
     end
   end
 end
