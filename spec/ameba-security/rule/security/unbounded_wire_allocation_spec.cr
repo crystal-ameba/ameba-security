@@ -9,7 +9,7 @@ module Ameba::Rule::Security
     low = UnboundedWireAllocation.from_yaml("MinConfidence: Low")
     custom_reads = UnboundedWireAllocation.from_yaml("MinConfidence: Low\nReadMethods: [read_len]")
     custom_bounds = UnboundedWireAllocation.from_yaml("MinConfidence: Medium\nBoundNames: [limit_]")
-    extra = UnboundedWireAllocation.from_yaml("MinConfidence: Low\nExtraAllocators: [Arena.reserve]")
+    extra = UnboundedWireAllocation.from_yaml("MinConfidence: Low\nExtraSinks: [Arena.reserve]")
 
     describe "default confidence" do
       it "reports nothing by default" do

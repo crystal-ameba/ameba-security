@@ -45,7 +45,7 @@ module Ameba::Rule::Security
   #   MinConfidence: Low
   #   ReadMethods: [read_u32, read_i32, read_u64, read_i64, read_uint32, read_int32, read_varint, read_length, read_size]
   #   BoundNames: [max_]
-  #   ExtraAllocators: []
+  #   ExtraSinks: []
   # ```
   #
   # Reference: [CWE-789](https://cwe.mitre.org/data/definitions/789.html)
@@ -55,7 +55,7 @@ module Ameba::Rule::Security
       description "Disallows allocating memory with an unbounded size read from the input"
       read_methods %w[read_u32 read_i32 read_u64 read_i64 read_uint32 read_int32 read_varint read_length read_size], as: Array(String)
       bound_names %w[max_], as: Array(String)
-      extra_allocators [] of String, as: Array(String)
+      extra_sinks [] of String, as: Array(String)
     end
 
     MSG     = "Allocation size comes from the input without an upper bound; check it against a maximum first"
@@ -90,7 +90,7 @@ module Ameba::Rule::Security
     private record SizeForms, variables : Set(String), texts : Set(String)
 
     @[YAML::Field(ignore: true)]
-    private getter extra_allocator_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_allocators) }
+    private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
     private getter wire_tracer : Flow::Tracer { tracer(ReadSource.new(read_methods, WIDE_INTEGERS)) }
@@ -116,7 +116,7 @@ module Ameba::Rule::Security
     end
 
     private def allocation?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      return true if extra_allocator_patterns.matches?(call, frame)
+      return true if extra_sink_patterns.matches?(call, frame)
 
       type = type_name(call.obj, frame)
       case call.name
