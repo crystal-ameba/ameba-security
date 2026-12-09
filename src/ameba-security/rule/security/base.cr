@@ -5,11 +5,12 @@ module Ameba::Rule::Security
     alias Support = Ameba::Security::Support
     alias ProductionPath = Ameba::Security::ProductionPath
 
-    DOCUMENTATION_URL = "https://github.com/crystal-ameba/ameba-security/blob/main/src/ameba-security/rule/security/%s.cr"
+    DEFAULT_MIN_CONFIDENCE = Confidence::High
+    DOCUMENTATION_URL      = "https://github.com/crystal-ameba/ameba-security/blob/main/src/ameba-security/rule/security/%s.cr"
 
     macro inherited
       @[YAML::Field(key: "MinConfidence")]
-      property min_confidence : Ameba::Security::Confidence = Ameba::Security::Confidence::High
+      property min_confidence : Ameba::Security::Confidence = DEFAULT_MIN_CONFIDENCE
 
       macro finished
         def self.documentation_url : String

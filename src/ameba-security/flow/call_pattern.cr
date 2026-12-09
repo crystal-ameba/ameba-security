@@ -56,6 +56,13 @@ module Ameba::Security::Flow
       @patterns = patterns.map { |pattern| CallPattern.parse(pattern) }
     end
 
+    def initialize(@patterns : Array(CallPattern))
+    end
+
+    def -(other : CallPatternSet) : CallPatternSet
+      CallPatternSet.new(reject { |pattern| other.includes?(pattern) })
+    end
+
     def each(& : CallPattern ->)
       @patterns.each { |pattern| yield pattern }
     end

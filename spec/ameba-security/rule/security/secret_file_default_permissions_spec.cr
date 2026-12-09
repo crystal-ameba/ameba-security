@@ -3,13 +3,13 @@ require "../../../spec_helper"
 module Ameba::Rule::Security
   describe SecretFileDefaultPermissions do
     msg = SecretFileDefaultPermissions::MSG
-    subject = SecretFileDefaultPermissions.new
+    high = SecretFileDefaultPermissions.from_yaml("MinConfidence: High")
     low = SecretFileDefaultPermissions.from_yaml("MinConfidence: Low")
     custom = SecretFileDefaultPermissions.from_yaml("{MinConfidence: Low, SecretNames: [pin]}")
 
-    describe "default level" do
-      it "reports nothing by default" do
-        expect_no_issues subject, <<-CRYSTAL
+    describe "high level" do
+      it "reports nothing" do
+        expect_no_issues high, <<-CRYSTAL
           File.write(token_file, token)
           CRYSTAL
       end

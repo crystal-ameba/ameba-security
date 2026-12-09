@@ -7,9 +7,9 @@ module Ameba::Rule::Security
   # on the variable that holds the cookie. `HTTP::Cookie.new` and
   # `response.cookies["name"] = "value"` (which makes a cookie without flags) are checked. A cookie whose name is
   # a string literal, or a constant that holds one, with a sensitive word in it
-  # has medium confidence, any other cookie has low confidence. With default
-  # settings nothing is reported: this is an audit rule, so set `MinConfidence: Medium`
-  # for sensitive names or `MinConfidence: Low` for all cookies. A cookie with an
+  # has medium confidence, any other cookie has low confidence. This is an
+  # audit rule and is disabled by default. Once enabled it reports cookies with
+  # sensitive names; set `MinConfidence: Low` for all cookies. A cookie with an
   # empty value only clears an old cookie and is not reported. A raw `Set-Cookie`
   # header string is not checked.
   #
@@ -43,8 +43,11 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows cookies that are created without secure or http_only"
+      enabled false
       sensitive_names %w[session sid token auth remember jwt], as: Array(String)
     end
+
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_SENSITIVE = "Session cookie is created without %s; pass `secure: true` and `http_only: true`"
     MSG_OTHER     = "Cookie is created without %s; set `secure` and `http_only` unless a script must read the cookie"

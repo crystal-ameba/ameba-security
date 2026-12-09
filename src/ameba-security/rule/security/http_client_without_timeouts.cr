@@ -8,8 +8,8 @@ module Ameba::Rule::Security
   # the message names the missing one. The class-level calls such as
   # `HTTP::Client.get` cannot take timeouts at all and are reported.
   #
-  # This rule reports nothing by default: every finding has low confidence, so
-  # set `MinConfidence: Low` to see them. A client reached through
+  # This is an audit rule and is disabled by default. Every finding has low
+  # confidence, and an enabled rule shows them all. A client reached through
   # `include HTTP` (written as `Client`) is not covered.
   #
   # For example, this is considered invalid:
@@ -32,7 +32,6 @@ module Ameba::Rule::Security
   # ```
   # Security/HttpClientWithoutTimeouts:
   #   Enabled: true
-  #   MinConfidence: Low
   # ```
   #
   # Reference: [CWE-1088](https://cwe.mitre.org/data/definitions/1088.html)
@@ -40,7 +39,10 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows an HTTP client that can wait forever"
+      enabled false
     end
+
+    DEFAULT_MIN_CONFIDENCE = Confidence::Low
 
     MSG_ONE_SHOT = "Class-level HTTP request cannot set timeouts; use `HTTP::Client.new` and set `connect_timeout` and `read_timeout`"
     MSG_MISSING  = "HTTP client has no %s; set %s"

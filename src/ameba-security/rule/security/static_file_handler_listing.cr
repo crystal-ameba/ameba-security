@@ -3,8 +3,8 @@ module Ameba::Rule::Security
   #
   # `HTTP::StaticFileHandler` shows the content of every folder it serves unless
   # the code turns that off. Whether that matters depends on what the folder
-  # holds, which the rule cannot see, so this is an audit rule and reports
-  # nothing by default. A handler created with fewer than three positional
+  # holds, which the rule cannot see, so this is an audit rule and is disabled
+  # by default. A handler created with fewer than three positional
   # arguments and no `directory_listing` argument has medium confidence. An
   # explicit `directory_listing: true`, or the Kemal setting `serve_static`
   # with `"dir_listing" => true`, has low confidence. Kemal's own handler ignores
@@ -38,7 +38,10 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows static file handlers that list directory contents"
+      enabled false
     end
+
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_DEFAULT  = "Static file handler lists directory contents by default; pass `directory_listing: false`"
     MSG_EXPLICIT = "Static file handler is set to list directory contents; make sure the folder holds nothing private"

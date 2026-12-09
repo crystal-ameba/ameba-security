@@ -10,9 +10,9 @@ module Ameba::Rule::Security
   # are not reported, since the server has no size limit for bodies and that
   # would mark nearly every handler.
   #
-  # This is an audit rule: it reports nothing with default settings.
-  # `MinConfidence: Medium` shows its reports, `MinConfidence: Low` also the
-  # reads after a length check.
+  # This is an audit rule and is disabled by default. Once enabled it reports
+  # reads without a length check; `MinConfidence: Low` also shows the reads
+  # after a length check.
   #
   # For example, this is considered invalid:
   #
@@ -31,7 +31,6 @@ module Ameba::Rule::Security
   # ```
   # Security/UnboundedRequestBodyRead:
   #   Enabled: true
-  #   MinConfidence: Medium
   #   Sanitizers: [IO::Sized.new]
   # ```
   #
@@ -40,8 +39,11 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows reading a request body without a size limit"
+      enabled false
       sanitizers ["IO::Sized.new"], as: Array(String)
     end
+
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG         = "Request body is read without a size limit; wrap it in `IO::Sized` or check the length first"
     MSG_CHECKED = "Request body is read after a length check, which a chunked body bypasses; wrap it in `IO::Sized`"

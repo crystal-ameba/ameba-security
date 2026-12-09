@@ -5,6 +5,7 @@ module Ameba::Rule::Security
     msg = RegexInterpolation::MSG
     request_msg = RegexInterpolation::MSG_REQUEST
     subject = RegexInterpolation.new
+    high = RegexInterpolation.from_yaml("MinConfidence: High")
     medium = RegexInterpolation.from_yaml("MinConfidence: Medium")
     low = RegexInterpolation.from_yaml("MinConfidence: Low")
     sourced = RegexInterpolation.from_yaml("{MinConfidence: Medium, ExtraSources: [current_params]}")
@@ -16,8 +17,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "reports nothing for request data" do
-        expect_no_issues subject, <<-CRYSTAL
+      it "reports nothing for request data at high confidence" do
+        expect_no_issues high, <<-CRYSTAL
           x = Regex.new(params["q"])
           CRYSTAL
       end

@@ -10,8 +10,9 @@ module Ameba::Rule::Security
   #
   # A value that comes from request data has medium confidence, request data
   # that went through a method the rule cannot see into has low confidence,
-  # and any other unsafe value has low confidence. This rule reports nothing by
-  # default: set `MinConfidence: Low` to see the reports.
+  # and any other unsafe value has low confidence. This is an audit rule and is
+  # disabled by default. Once enabled it reports request data; set
+  # `MinConfidence: Low` to see every report.
   #
   # For example, this is considered invalid:
   #
@@ -43,8 +44,11 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows building a regular expression from an unescaped value"
+      enabled false
       extra_sources [] of String, as: Array(String)
     end
+
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_REQUEST = "Request data is used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
     MSG_MAY     = "Request data may be used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"

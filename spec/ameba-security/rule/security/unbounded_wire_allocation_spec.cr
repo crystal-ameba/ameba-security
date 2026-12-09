@@ -4,16 +4,16 @@ module Ameba::Rule::Security
   describe UnboundedWireAllocation do
     msg = UnboundedWireAllocation::MSG
     maybe_msg = UnboundedWireAllocation::MSG_MAY
-    subject = UnboundedWireAllocation.new
+    high = UnboundedWireAllocation.from_yaml("MinConfidence: High")
     medium = UnboundedWireAllocation.from_yaml("MinConfidence: Medium")
     low = UnboundedWireAllocation.from_yaml("MinConfidence: Low")
     custom_reads = UnboundedWireAllocation.from_yaml("MinConfidence: Low\nReadMethods: [read_len]")
     custom_bounds = UnboundedWireAllocation.from_yaml("MinConfidence: Medium\nBoundNames: [limit_]")
     extra = UnboundedWireAllocation.from_yaml("MinConfidence: Low\nExtraSinks: [Arena.reserve]")
 
-    describe "default confidence" do
-      it "reports nothing by default" do
-        expect_no_issues subject, <<-CRYSTAL
+    describe "high confidence" do
+      it "reports nothing" do
+        expect_no_issues high, <<-CRYSTAL
           def parse(io)
             length = io.read_bytes(UInt32)
             data = Bytes.new(length)

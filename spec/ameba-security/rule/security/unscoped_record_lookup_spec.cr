@@ -5,7 +5,7 @@ module Ameba::Rule::Security
     medium_msg = UnscopedRecordLookup::MSG_MEDIUM
     low_msg = UnscopedRecordLookup::MSG_LOW
     may_msg = UnscopedRecordLookup::MSG_MAY
-    subject = UnscopedRecordLookup.new
+    high = UnscopedRecordLookup.from_yaml("MinConfidence: High")
     medium = UnscopedRecordLookup.from_yaml("MinConfidence: Medium")
     low = UnscopedRecordLookup.from_yaml("MinConfidence: Low")
     other_methods = UnscopedRecordLookup.from_yaml("MinConfidence: Medium\nLookupMethods: [fetch_record]")
@@ -13,9 +13,9 @@ module Ameba::Rule::Security
     other_names = UnscopedRecordLookup.from_yaml("MinConfidence: Medium\nAuthorizationNames: [guard]")
     extra_sources = UnscopedRecordLookup.from_yaml("MinConfidence: Medium\nExtraSources: [current_params]")
 
-    describe "default level" do
+    describe "high level" do
       it "reports nothing" do
-        expect_no_issues subject, <<-CRYSTAL
+        expect_no_issues high, <<-CRYSTAL
           class Drafts::Delete < BrowserAction
             delete "/drafts/:draft_id" do
               draft = DraftQuery.find(draft_id)

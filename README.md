@@ -94,7 +94,7 @@ Each finding has a confidence level. Only high-confidence findings are shown by 
 
 Request data that went through a method the rule cannot see into is reported one level lower than request data the rule sees directly. The same holds for a method argument, block argument or instance variable that is request data only by its name, such as an argument called `params`: the rule cannot see who passes it.
 
-Ten rules are for audits and report nothing by default: `CookieWithoutSecurityFlags`, `HttpClientWithoutTimeouts`, `PredictableTempFile`, `RegexInterpolation`, `SecretFileDefaultPermissions`, `StaticFileHandlerListing`, `UnanchoredHostRegex`, `UnboundedRequestBodyRead`, `UnboundedWireAllocation` and `UnscopedRecordLookup`. Lower their `MinConfidence` to use them.
+Ten rules are for audits and are disabled by default. Enable a rule (`Enabled: true`) to use it. `CookieWithoutSecurityFlags`, `RegexInterpolation`, `StaticFileHandlerListing`, `UnanchoredHostRegex`, `UnboundedRequestBodyRead`, `UnboundedWireAllocation` and `UnscopedRecordLookup` then report from medium confidence. `HttpClientWithoutTimeouts`, `PredictableTempFile` and `SecretFileDefaultPermissions` report from low confidence. `ameba --only Security` turns them on too, because `--only` enables every rule it names.
 
 ## Configuration
 
@@ -116,7 +116,7 @@ Many rules share three option names:
 
 - `ExtraSources`: more calls that return request data.
 - `ExtraSinks`: more dangerous calls for the rule to check.
-- `Sanitizers`: calls whose result the rule treats as safe.
+- `Sanitizers`: calls whose result the rule treats as safe. The default is the full list, shown in the rule's YAML example. Your list replaces it, so copy it and edit it to add or remove calls.
 
 Options that hold call names accept a bare name or a class method. `escape` matches `escape(x)` and `conn.escape(x)`. `Process.quote` matches only that call.
 

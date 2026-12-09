@@ -773,6 +773,30 @@ module Ameba::Rule::Security
           FileUtils.rm_rf(File.join("data", Paths.clean(params["name"])))
           CRYSTAL
       end
+
+      it "does not accept a base name that the configured list leaves out" do
+        rule = PathTraversal.from_yaml("Sanitizers: [File.extname]")
+        expect_issue rule, <<-CRYSTAL, msg: msg
+          x = File.delete(File.join("data", File.basename(params["name"])))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not accept a configured base name for a tree call" do
+        rule = PathTraversal.from_yaml("Sanitizers: ['#basename']")
+        expect_issue rule, <<-CRYSTAL, directory_msg: directory_msg
+          x = FileUtils.rm_rf(File.join("data", File.basename(params["name"])))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
+
+      it "does not accept a base name written with a leading `::` for a tree call" do
+        rule = PathTraversal.from_yaml("Sanitizers: ['::File.basename']")
+        expect_issue rule, <<-CRYSTAL, directory_msg: directory_msg
+          x = FileUtils.rm_rf(File.join("data", File.basename(params["name"])))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
     end
 
     describe "value checks" do

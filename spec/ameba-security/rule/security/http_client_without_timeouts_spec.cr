@@ -4,11 +4,11 @@ module Ameba::Rule::Security
   describe HttpClientWithoutTimeouts do
     msg = HttpClientWithoutTimeouts::MSG_ONE_SHOT
     both = "HTTP client has no connect timeout and no read timeout; set `connect_timeout` and `read_timeout`"
-    subject = HttpClientWithoutTimeouts.new
+    high = HttpClientWithoutTimeouts.from_yaml("MinConfidence: High")
     low = HttpClientWithoutTimeouts.from_yaml("MinConfidence: Low")
 
-    it "reports nothing by default" do
-      expect_no_issues subject, <<-CRYSTAL
+    it "reports nothing at high confidence" do
+      expect_no_issues high, <<-CRYSTAL
         x = HTTP::Client.get(url)
         CRYSTAL
     end

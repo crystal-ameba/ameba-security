@@ -4,7 +4,7 @@ module Ameba::Rule::Security
   describe UnboundedRequestBodyRead do
     msg = UnboundedRequestBodyRead::MSG
     checked_msg = UnboundedRequestBodyRead::MSG_CHECKED
-    subject = UnboundedRequestBodyRead.new
+    high = UnboundedRequestBodyRead.from_yaml("MinConfidence: High")
     medium = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium")
     low = UnboundedRequestBodyRead.from_yaml("MinConfidence: Low")
     custom = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium\nSanitizers: [LimitedIO.new]")
@@ -55,8 +55,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "is hidden at the default level" do
-        expect_no_issues subject, <<-CRYSTAL
+      it "is hidden at high confidence" do
+        expect_no_issues high, <<-CRYSTAL
           payload = env.request.body.not_nil!.gets_to_end
           CRYSTAL
       end

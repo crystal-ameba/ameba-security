@@ -80,6 +80,30 @@ module Ameba::Rule::Security
     end
   end
 
+  describe "audit rules" do
+    {
+      Ameba::Security::Confidence::Medium => [
+        CookieWithoutSecurityFlags, RegexInterpolation, StaticFileHandlerListing, UnanchoredHostRegex,
+        UnboundedRequestBodyRead, UnboundedWireAllocation, UnscopedRecordLookup,
+      ],
+      Ameba::Security::Confidence::Low => [HttpClientWithoutTimeouts, PredictableTempFile, SecretFileDefaultPermissions],
+    }.each do |level, rules|
+      it "turns off #{rules.join(", ", &.rule_name)} by default and reports them from #{level}" do
+        rules.each do |rule|
+          default = rule.new
+          default.enabled?.should be_false
+          default.min_confidence.should eq level
+        end
+      end
+    end
+
+    it "takes the enabled state and the level from the configuration" do
+      rule = CookieWithoutSecurityFlags.from_yaml("Enabled: true\nMinConfidence: High")
+      rule.enabled?.should be_true
+      rule.min_confidence.should eq Ameba::Security::Confidence::High
+    end
+  end
+
   describe BaseSpecRule do
     subject = BaseSpecRule.new
 
