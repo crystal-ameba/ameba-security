@@ -48,12 +48,19 @@ module Ameba::Security::Flow
       CallPatternSet.new(builtin.to_a + entries.map { |entry| config_pattern(entry) })
     end
 
-    def self.config_pattern(entry : String) : String
+    private def self.config_pattern(entry : String) : String
       entry.includes?('.') || entry.starts_with?('#') ? entry : "##{entry}"
     end
 
     def initialize(patterns : Enumerable(String) = Array(String).new)
       @patterns = patterns.map { |pattern| CallPattern.parse(pattern) }
+    end
+
+    def initialize(@patterns : Array(CallPattern))
+    end
+
+    def -(other : CallPatternSet) : CallPatternSet
+      CallPatternSet.new(reject { |pattern| other.includes?(pattern) })
     end
 
     def each(& : CallPattern ->)

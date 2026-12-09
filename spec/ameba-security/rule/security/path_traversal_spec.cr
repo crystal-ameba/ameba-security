@@ -789,6 +789,14 @@ module Ameba::Rule::Security
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
           CRYSTAL
       end
+
+      it "does not accept a base name written with a leading `::` for a tree call" do
+        rule = PathTraversal.from_yaml("Sanitizers: ['::File.basename']")
+        expect_issue rule, <<-CRYSTAL, directory_msg: directory_msg
+          x = FileUtils.rm_rf(File.join("data", File.basename(params["name"])))
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
+          CRYSTAL
+      end
     end
 
     describe "value checks" do
