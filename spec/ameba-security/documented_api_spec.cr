@@ -269,10 +269,6 @@ module DocumentedApi
     types.map { |type| "#{type}.new" }
   end
 
-  def self.receiver_calls(entries : Array(String)) : Array(String)
-    entries.select(&.includes?('.'))
-  end
-
   METHOD_LISTS = [
     methods_of(Rules::ShellCommandInterpolation::SHELL_FUNCTIONS, TOP_LEVEL),
     methods_of(Rules::ShellCommandInterpolation::SHELL_PROCESSES),
@@ -307,7 +303,7 @@ module DocumentedApi
     methods_of(Rules::UnboundedWireAllocation::DECODE_METHOD, "IO::ByteFormat::BigEndian", false),
     methods_of(Rules::UnboundedWireAllocation::FROM_IO_METHOD, "Int", false),
     MethodList.new("UnboundedWireAllocation::NEW_TYPES", constructor_calls(Rules::UnboundedWireAllocation::NEW_TYPES), nil, true),
-    MethodList.new("HtmlSafety sanitizers with a receiver", receiver_calls(Rules::HtmlStringInterpolation.new.sanitizers), nil, true),
+    methods_of(Support::HtmlSafety::URL_ENCODERS),
     methods_of(Support::HtmlSafety::PASS_THROUGH),
     methods_of(Support::HtmlSafety::STDLIB_RAW_MEMBERS, "HTTP::Request"),
     methods_of(Support::HtmlSafety::VALUE_GETTERS),

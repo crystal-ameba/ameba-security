@@ -59,13 +59,16 @@ module Ameba::Security::Support::HtmlSafety
     properties do
       {{ block.body }}
       escape_helpers ["HTML.escape", "h", "escape_html"] of String, as: Array(String)
-      sanitizers ["render", "rendered", "ecr", "content_for", "yield_content", "embed", "partial", "translate", "t", "URI.encode_path", "URI.encode_path_segment", "URI.encode_www_form", "HTTP::Params.encode"] of String, as: Array(String)
+      sanitizers Support::HtmlSafety::DEFAULT_SANITIZERS.dup, as: Array(String)
       route_helper_suffixes ["_path", "_url"] of String, as: Array(String)
       safe_names ["id", "index", "idx", "_id", "token", "_token"] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
   end
 
+  RENDER_HELPERS        = %w[render rendered ecr content_for yield_content embed partial translate t]
+  URL_ENCODERS          = %w[URI.encode_path URI.encode_path_segment URI.encode_www_form HTTP::Params.encode]
+  DEFAULT_SANITIZERS    = RENDER_HELPERS + URL_ENCODERS
   PASS_THROUGH          = %w[to_s not_nil! strip downcase upcase underscore gsub sub to_json to_pretty_json]
   STDLIB_RAW_MEMBERS    = %w[path query resource uri method]
   FRAMEWORK_RAW_MEMBERS = %w[full_path]
