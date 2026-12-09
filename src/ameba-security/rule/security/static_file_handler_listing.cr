@@ -41,9 +41,7 @@ module Ameba::Rule::Security
       enabled false
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Medium
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_DEFAULT  = "Static file handler lists directory contents by default; pass `directory_listing: false`"
     MSG_EXPLICIT = "Static file handler is set to list directory contents; make sure the folder holds nothing private"

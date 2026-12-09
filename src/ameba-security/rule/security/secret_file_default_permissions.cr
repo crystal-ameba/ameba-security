@@ -48,9 +48,7 @@ module Ameba::Rule::Security
       not_secret_names %w[dir directory folder .pub public_key], as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Low
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Low
 
     MSG = "File that may hold a secret is created with default permissions; pass a mode without group and other bits, such as `0o600`"
 

@@ -47,9 +47,7 @@ module Ameba::Rule::Security
       sensitive_names %w[session sid token auth remember jwt], as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Medium
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_SENSITIVE = "Session cookie is created without %s; pass `secure: true` and `http_only: true`"
     MSG_OTHER     = "Cookie is created without %s; set `secure` and `http_only` unless a script must read the cookie"

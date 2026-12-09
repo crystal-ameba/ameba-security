@@ -43,9 +43,7 @@ module Ameba::Rule::Security
       sanitizers ["IO::Sized.new"], as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Medium
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG         = "Request body is read without a size limit; wrap it in `IO::Sized` or check the length first"
     MSG_CHECKED = "Request body is read after a length check, which a chunked body bypasses; wrap it in `IO::Sized`"

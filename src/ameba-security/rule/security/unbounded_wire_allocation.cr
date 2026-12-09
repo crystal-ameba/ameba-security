@@ -59,9 +59,7 @@ module Ameba::Rule::Security
       extra_sinks [] of String, as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Medium
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG     = "Allocation size comes from the input without an upper bound; check it against a maximum first"
     MSG_MAY = "Allocation size may come from the input; check it against a maximum first"

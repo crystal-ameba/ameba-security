@@ -72,9 +72,7 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Medium
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_MEDIUM = "Record is loaded by an id from the request and changed with no ownership check; scope the query to the current user or check the record first"
     MSG_LOW    = "Record is loaded by an id from the request; check that the client may access it"

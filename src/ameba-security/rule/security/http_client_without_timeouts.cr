@@ -42,9 +42,7 @@ module Ameba::Rule::Security
       enabled false
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Low
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Low
 
     MSG_ONE_SHOT = "Class-level HTTP request cannot set timeouts; use `HTTP::Client.new` and set `connect_timeout` and `read_timeout`"
     MSG_MISSING  = "HTTP client has no %s; set %s"

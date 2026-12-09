@@ -50,9 +50,7 @@ module Ameba::Rule::Security
       allowed_paths [] of String, as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Low
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Low
 
     MSG_TEMPNAME = "Name from `File.tempname` is not reserved before the file is created; use `File.tempfile`"
     MSG_LITERAL  = "Fixed path in a shared temp folder can be taken over by another local user; use `File.tempfile` or a private folder"

@@ -58,9 +58,7 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Medium
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_HOST = "Host check is not anchored, so a longer host can pass; anchor the pattern with `\\A` and `\\z`"
     MSG_MAY  = "Host pattern may match inside a longer value; anchor it with `\\A` and `\\z`"

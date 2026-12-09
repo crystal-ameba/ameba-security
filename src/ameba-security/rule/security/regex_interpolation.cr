@@ -48,9 +48,7 @@ module Ameba::Rule::Security
       extra_sources [] of String, as: Array(String)
     end
 
-    def self.default_min_confidence : Confidence
-      Confidence::Medium
-    end
+    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_REQUEST = "Request data is used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
     MSG_MAY     = "Request data may be used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
