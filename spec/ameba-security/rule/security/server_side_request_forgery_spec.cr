@@ -318,10 +318,413 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows a constant that ends with a slash, followed by a dynamic part" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          API_ROOT = "https://api.example.com/"
+          HTTP::Client.get("#{API_ROOT}#{params["id"]}")
+          CRYSTAL
+      end
+
       it "flags a literal host followed directly by a dynamic part" do
         expect_issue subject, <<-'CRYSTAL', msg: msg
           HTTP::Client.get("https://api.example.com#{params["path"]}")
                          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a host from configuration, followed by a slash" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          API_URL = ENV["API_URL"]
+          HTTP::Client.get("#{API_URL}/users/#{params["id"]}")
+          HTTP::Client.get(API_URL + "/" + params["id"])
+          HTTP::Client.get("#{config.base_url}/x?id=#{params["id"]}")
+          HTTP::Client.get("https://#{CONFIG.host}/#{params["id"]}")
+          CRYSTAL
+      end
+
+      it "allows a port from configuration, followed by a slash" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          PORT = ENV["PORT"]
+          HTTP::Client.get("https://api.example.com:#{PORT}/users/#{params["id"]}")
+
+          def fetch(base, port)
+            HTTP::Client.get("#{base}:#{port}/#{params["id"]}")
+          end
+          CRYSTAL
+      end
+
+      it "allows an empty port of a fixed host" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          HTTP::Client.get("https://api.example.com:/items/#{params["id"]}")
+          CRYSTAL
+      end
+
+      it "allows a scheme from configuration in front of a fixed host" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          HTTP::Client.get("#{scheme}://#{CONFIG.host}/#{params["id"]}")
+          HTTP::Client.get("#{scheme}//api.example.com/#{params["id"]}")
+          HTTP::Client.get("http#{suffix}://api.example.com/#{params["id"]}")
+          CRYSTAL
+      end
+
+      it "allows a host followed by a query or a fragment" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          HTTP::Client.get("https://api.example.com?id=#{params["id"]}")
+          HTTP::Client.get("#{CONFIG.base_url}?id=#{params["id"]}")
+          HTTP::Client.get("https://api.example.com#" + params["id"])
+          CRYSTAL
+      end
+
+      it "allows a local path that starts with a slash" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          path = "/images/#{params["id"]}.jpg"
+          HTTP::Client.get("https://img.example.com#{path}")
+          CRYSTAL
+      end
+
+      it "flags a local path that starts with request data" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          path = "#{params["id"]}/thumb.jpg"
+          HTTP::Client.get("https://img.example.com#{path}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data directly after a host from configuration" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          API_URL = ENV["API_URL"]
+          HTTP::Client.get("#{API_URL}#{params["path"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://#{SUBDOMAIN}#{params["name"]}/")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data in the host after a scheme from configuration" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          HTTP::Client.get("#{scheme}://#{params["host"]}/")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("#{scheme}//#{params["host"]}/")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data that a join puts behind the scheme" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          HTTP::Client.get(["#{scheme}:/", params["host"], "items"].join("/"))
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data at the start of the host and in the port" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          HTTP::Client.get("https://#{params["name"]}.example.com/")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://api.example.com:#{params["port"]}/")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a number from request data in the host and in the port" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          port = params["port"].to_i
+          HTTP::Client.get("http://127.0.0.1:#{port}/#{params["path"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("http://127.0.0.1:#{params["port"].as_i}/#{params["path"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("http://10.0.0.#{params["node"].to_i}/status?q=#{params["q"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+
+          def fetch(port = nil)
+            port ||= params["port"].to_i
+            HTTP::Client.get("http://127.0.0.1:#{port}/#{params["path"]}")
+                           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a host held in a local that comes from request data" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          host = "api-#{params["name"]}.example.com"
+          HTTP::Client.get("https://#{host}/items/#{id}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a host that a block takes from request data" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          base = String.build { |io| io << "https://" << params["host"] }
+          HTTP::Client.get("#{base}/items/#{params["id"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+
+          host = params["host"]
+          root = String.build do |io|
+            io << "https://"
+            io << host
+            io << "/v1"
+          end
+          HTTP::Client.get("#{root}/items/#{params["id"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+
+          cached = cache.fetch("base") { params["base"] }
+          HTTP::Client.get("#{cached}/items/#{params["id"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a host that a block builds without request data" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          base = String.build { |io| io << "https://" << CONFIG.host }
+          HTTP::Client.get("#{base}/items/#{params["id"]}")
+          cached = cache.fetch("base") { CONFIG.base_url }
+          HTTP::Client.get("#{cached}/items/#{params["id"]}")
+          CRYSTAL
+      end
+
+      it "allows a host from a fixed table" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          HTTP::Client.get("https://#{HOSTS[params["region"]]?}/items/#{params["id"]}")
+          CRYSTAL
+      end
+
+      it "reads a local where it was assigned" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          name = params["name"]
+          base = "https://#{name}"
+          %w[a b].each do |name|
+            HTTP::Client.get("#{base}/#{name}")
+                           # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+
+          root = String.build { |io| io << "https://" << name }
+          root = CONFIG.base_url if root.empty?
+          %w[a b].each do |name|
+            HTTP::Client.get("#{root}/#{name}/#{params["id"]}")
+                           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "stops at a constant or a local that holds itself" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          API_URL = "#{API_URL}/v1"
+          HTTP::Client.get("#{API_URL}/items/#{params["id"]}")
+          base : String?
+          base = "#{base}/v1"
+          HTTP::Client.get("#{base}/items/#{params["id"]}")
+          CRYSTAL
+      end
+
+      it "flags a host that is request data in one of its assignments" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          base = "https://api.example.com"
+          base = params["base"] if params["base"]?
+          HTTP::Client.get("#{base}/items/#{params["id"]}")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data assigned to an argument of the method" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          def fetch(base = nil)
+            base ||= params["base"]
+            HTTP::Client.get("#{base}/items/#{params["id"]}")
+                           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a routed parameter that is extended to a host" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          class Proxy
+            @[ARTA::Get("/proxy")]
+            def show(host : String)
+              host += ".example.com"
+              HTTP::Client.get("https://#{host}/items")
+                             # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "allows a local that holds a fixed address in every branch" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          if live?
+            url = "https://api.example.com/items/#{params["id"]}"
+          else
+            url = "#{TEST_URL}/items/#{params["id"]}"
+          end
+          HTTP::Client.get(url)
+          CRYSTAL
+      end
+
+      it "allows a routed host that is always replaced" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          class Proxy
+            @[ARTA::Get("/proxy")]
+            def show(host : String)
+              host = "api.example.com"
+              HTTP::Client.get("https://#{host}/items/#{params["id"]}")
+            end
+          end
+          CRYSTAL
+      end
+
+      it "flags a routed host that is replaced by itself, sometimes or later" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          class Proxy
+            @[ARTA::Get("/a")]
+            def itself(host : String)
+              host = "#{host}.example.com"
+              HTTP::Client.get("https://#{host}/items/#{params["id"]}")
+                             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+
+            @[ARTA::Get("/b")]
+            def sometimes(host : String)
+              host = "api.example.com" if host.empty?
+              HTTP::Client.get("https://#{host}/items/#{params["id"]}")
+                             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+
+            @[ARTA::Get("/c")]
+            def later(host : String)
+              HTTP::Client.get("https://#{host}/items/#{params["id"]}")
+                             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+              host = "api.example.com"
+            end
+          end
+          CRYSTAL
+      end
+
+      it "flags a parsed text, because its host may be set later" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          HTTP::Client.get(URI.parse("#{API_URL}/items/#{params["id"]}"))
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          uri = URI.parse("https://api.example.com/items/#{params["id"]}")
+          uri.host = params["host"]
+          HTTP::Client.get(uri)
+                         # ^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a value that is replaced earlier in the same list of statements" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          class Proxy
+            @[ARTA::Get("/proxy")]
+            def show(id : String)
+              id = "https://api.example.com/items/#{id}"
+              HTTP::Client.get(id)
+            rescue
+              nil
+            end
+
+            @[ARTA::Get("/first")]
+            def first(id : String)
+              begin
+                id = "https://api.example.com/items/#{id}"
+                HTTP::Client.get(id)
+              end
+              log
+            end
+
+            @[ARTA::Get("/warm")]
+            def warm(id : String)
+              spawn do
+                id = "https://api.example.com/items/#{id}"
+                HTTP::Client.get(id)
+              end
+            end
+          end
+
+          params["ids"].split(",").each do |id|
+            id = "https://api.example.com/items/#{id}"
+            HTTP::Client.get(id)
+          end
+          CRYSTAL
+      end
+
+      it "flags a value that is replaced only in a branch or before an error" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          class Proxy
+            @[ARTA::Get("/proxy")]
+            def show(url : String)
+              if url.size < 20
+                log(url)
+                url = "https://api.example.com/#{url}"
+              end
+              HTTP::Client.get(url)
+                             # ^^^ error: %{msg}
+            end
+
+            @[ARTA::Get("/first")]
+            def first(url : String)
+              url = "https://api.example.com/#{url}"
+              log(url)
+            rescue
+              HTTP::Client.get(url)
+                             # ^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "flags a value that is replaced by itself or after the call" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          class Proxy
+            @[ARTA::Get("/proxy")]
+            def show(url : String)
+              url = url.strip
+              HTTP::Client.get(url)
+                             # ^^^ error: %{msg}
+            end
+          end
+
+          params["urls"].split(",").each do |url|
+            HTTP::Client.get(url)
+                           # ^^^ error: %{msg}
+            url = "https://api.example.com/#{url}"
+          end
+          CRYSTAL
+      end
+
+      it "flags a format whose host is an argument" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          HTTP::Client.get("https://%s/items" % params["host"])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          base = "https://%s/v1" % params["host"]
+          HTTP::Client.get("#{base}/items")
+                         # ^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a format that gets the scheme, and one that follows an unknown start" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          HTTP::Client.get("%s://api.example.com/items" % params["scheme"])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get(PROTOCOL + "%s/items" % params["host"])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a format whose host is fixed" do
+        expect_no_issues medium, <<-CRYSTAL
+          HTTP::Client.get("https://api.example.com/items/%s" % params["id"])
+          CRYSTAL
+      end
+
+      it "reports a host that may hold request data at medium confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          HTTP::Client.get("#{lookup(params["name"])}/items")
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', msg: may_msg
+          HTTP::Client.get("#{lookup(params["name"])}/items")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+
+          def fetch(params)
+            HTTP::Client.get("#{params["base"]}/items")
+                           # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
           CRYSTAL
       end
     end
@@ -449,6 +852,14 @@ module Ameba::Rule::Security
           HTTP::Client.get(url)
                          # ^^^ error: %{msg}
           return unless url.starts_with?("https://example.com/")
+          CRYSTAL
+      end
+
+      it "does not count a check inside the block of the call" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          url = params["url"]
+          HTTP::Client.get(url) { |response| puts "ok" if url.starts_with?("https://example.com/") }
+                         # ^^^ error: %{msg}
           CRYSTAL
       end
 
