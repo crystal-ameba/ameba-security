@@ -52,6 +52,33 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a value that passes through several locals and choices" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def show(env)
+            raw = env.params.query["next"]?
+            back = raw.try(&.strip)
+            path = back.presence || session["back"]? || "/"
+            target = signed_in? ? path : "/"
+            env.redirect(target)
+                       # ^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a value that is read through a getter of the class" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          class Login
+            getter back : String?
+
+            def call(context)
+              @back = context.request.query_params["back"]?
+              context.response.redirect(back || "/")
+                                      # ^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
       it "flags a body value" do
         expect_issue subject, <<-CRYSTAL, msg: high
           env.redirect(env.params.body["back"])
@@ -228,6 +255,71 @@ module Ameba::Rule::Security
             url += env.params.query["next"]
             env.redirect(url)
                        # ^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "allows a value that continues the query of an unknown target" do
+        expect_no_issues low, <<-'CRYSTAL'
+          def share(env, url)
+            url += "&label=#{env.params.query["label"]}"
+            env.redirect(url)
+          end
+
+          env.redirect("#{target}&title=#{params["title"]}")
+          env.redirect(target + "&title=" + params["title"])
+          env.redirect("https://#{SEARCH_PAGE}&title=#{params["title"]}")
+          CRYSTAL
+      end
+
+      it "allows a fixed host after an unknown scheme" do
+        expect_no_issues low, <<-'CRYSTAL'
+          env.redirect("#{scheme}://#{BASE_HOST}/items/#{params["id"]}")
+          env.redirect("http#{suffix}://example.com/items/#{params["id"]}")
+          CRYSTAL
+      end
+
+      it "flags an ampersand after a literal host" do
+        expect_issue subject, <<-'CRYSTAL', msg: high
+          env.redirect("https://example.com&title=#{params["title"]}")
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          env.redirect("#{scheme}://example.com&title=#{params["title"]}")
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          env.redirect("https://#{subdomain}.example.com&title=#{params["title"]}")
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data directly after an unknown value" do
+        expect_issue subject, <<-'CRYSTAL', msg: high
+          env.redirect("#{target}#{params["title"]}")
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags request data in front of an ampersand" do
+        expect_issue subject, <<-'CRYSTAL', msg: high
+          env.redirect("https://#{params["host"]}&page=1")
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          env.redirect("#{params["next"]}&page=1")
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a request value that is continued with an ampersand" do
+        expect_issue subject, <<-'CRYSTAL', msg: high
+          def show(env)
+            url = env.params.query["next"]
+            url += "&title=#{env.params.query["title"]}"
+            env.redirect(url)
+                       # ^^^ error: %{msg}
+          end
+
+          @[AC::Route::GET("/go")]
+          def go(target : String)
+            target += "&page=1"
+            redirect target
+                   # ^^^^^^ error: %{msg}
           end
           CRYSTAL
       end
@@ -685,6 +777,55 @@ module Ameba::Rule::Security
             env.redirect(target) if target.starts_with?("/")
           end
           CRYSTAL
+      end
+
+      it "lowers a target that is chosen by a check inside the call" do
+        expect_no_issues subject, <<-CRYSTAL
+          def show(env)
+            target = env.params.query["next"]
+            env.redirect(target.starts_with?("/") && !target.starts_with?("//") ? target : "/")
+          end
+
+          def move(env)
+            target = env.params.query["next"]
+            env.redirect(signed_in? && ALLOWED.includes?(target) ? target : "/")
+          end
+
+          def open(env)
+            target = env.params.query["next"]
+            env.redirect(LOCAL_PATH.matches?(target) ? target : "/")
+          end
+          CRYSTAL
+
+        expect_issue medium, <<-CRYSTAL, msg: low_msg
+          def show(env)
+            target = env.params.query["next"]
+            env.redirect(target.starts_with?("/") && !target.starts_with?("//") ? target : "/")
+                       # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      {
+        "the other branch"          => %q(target == "" ? "/" : target),
+        "a negated check"           => %q(!target.in?("", "/login") ? target : "/"),
+        "a negated match"           => %q(target !~ /login/ ? target : "/"),
+        "both branches"             => %q(target.starts_with?("/") ? target : target.strip),
+        "a longer text"             => %q(target.starts_with?("/") ? "#{target}?ok=1" : "/"),
+        "a fallback from a call"    => %q(target.starts_with?("/") ? target : fallback),
+        "one of two conditions"     => %q(admin? || target.starts_with?("/") ? target : "/"),
+        "a choice in a longer text" => %q("#{target.starts_with?("/") ? target : "/"}?ok=1"),
+        "a check on another value"  => %q(other.starts_with?("/") ? target : "/"),
+      }.each do |form, arguments|
+        it "keeps #{form} inside the call at high confidence" do
+          expect_issue subject, <<-CRYSTAL, target: arguments, msg: high
+            def show(env)
+              target = env.params.query["next"]
+              env.redirect(%{target})
+                         # ^{target} error: %{msg}
+            end
+            CRYSTAL
+        end
       end
 
       it "ignores a check on another value" do
