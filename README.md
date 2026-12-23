@@ -125,7 +125,7 @@ Options that hold call names accept a bare name or a class method. `escape` matc
 - Spec files, and test, example, sample and benchmark folders. Code under `src` is always checked.
 - Code inside macros.
 - Values that cross a method or file boundary. `SqlInterpolation` follows a value into methods of the same project, up to three calls deep, when the call can be matched to one method; the other rules follow a value inside one method. The project files are read from the project root that Ameba uses.
-- The order of assignments. A variable that gets request data anywhere in a method counts as request data at every use. `SqlInterpolation` and `ServerSideRequestForgery` leave out a method parameter that is always overwritten first.
+- The order of assignments, except for a plain overwrite. A new value replaces the old one for the later statements of the same block of code. Request data in the old value still counts one level lower, unless the new value is clearly safe: a literal, a number or the result of a sanitizer. After an assignment inside a branch, a loop or a block, both values count. `OpenRedirect` and `ServerSideRequestForgery` look at every value that a local variable gets.
 - `SqlInterpolation` skips migration folders. `SecretEnvFallback` skips files named after a development or test environment, such as `development.cr`.
 
 ## Responsible use

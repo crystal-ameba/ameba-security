@@ -209,7 +209,7 @@ module Ameba::Rule::Security
     end
 
     private def request_data?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      # The tracer does not follow what a method assigns to its own parameter.
+      # The tracer follows what a method assigns to its own parameter only when that always runs.
       ([{piece, frame}] + traced_nodes(piece, frame, 0)).any? do |node, node_frame|
         !host_tracer.reach(node, node_frame).nil? || request_data_in_block?(node, node_frame)
       end

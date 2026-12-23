@@ -9,6 +9,11 @@ module Ameba::Security::Flow
     def follows_overwrite?(node : Crystal::ASTNode, binding : Binding) : Bool
       false
     end
+
+    # A parameter that is a source until it gets a new value.
+    def parameter?(binding : Binding, frame : Frame) : Bool
+      false
+    end
   end
 
   class RequestSource < TaintSource
@@ -70,6 +75,22 @@ module Ameba::Security::Flow
       !chain.nil? && Roots.handed_in?(chain[0], frame)
     end
 
+    def follows_overwrite?(node : Crystal::ASTNode, binding : Binding) : Bool
+      binding.overwritten_before?(node)
+    end
+
+    def parameter?(binding : Binding, frame : Frame) : Bool
+      owner = binding.frame
+      routes = owner.annotations.select { |candidate| route?(candidate, frame) }
+      return false if routes.empty?
+
+      definition = owner.node
+      return false unless definition.is_a?(Crystal::Def)
+
+      arg = definition.args.find { |candidate| candidate.name == binding.name }
+      !arg.nil? && request_parameter?(arg, routes, frame)
+    end
+
     private def documented?(node : Crystal::ASTNode, frame : Frame) : Bool
       @extra.matches?(node, frame) || routed_parameter?(node, frame) || declared_name?(node, frame) || form_part_member?(node, frame)
     end
@@ -120,15 +141,7 @@ module Ameba::Security::Flow
       binding = frame.lookup(node.name)
       return false unless binding && binding.kind.parameter?
 
-      owner = binding.frame
-      routes = owner.annotations.select { |candidate| route?(candidate, frame) }
-      return false if routes.empty?
-
-      definition = owner.node
-      return false unless definition.is_a?(Crystal::Def)
-
-      arg = definition.args.find { |candidate| candidate.name == node.name }
-      !arg.nil? && request_parameter?(arg, routes, frame)
+      !binding.overwritten_before?(node) && parameter?(binding, frame)
     end
 
     private def route?(candidate : Crystal::Annotation, frame : Frame) : Bool

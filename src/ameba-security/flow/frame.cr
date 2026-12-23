@@ -1,16 +1,35 @@
 module Ameba::Security::Flow
-  # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
-  record Assignment, value : Crystal::ASTNode, frame : Frame, statements : Crystal::Expressions? = nil do
-    def replaces?(node : Crystal::ASTNode) : Bool
-      list = statements
-      return false if list.nil?
+  # Numbers the statement of every node once, so that a long list is not searched for each variable.
+  class StatementList < Crystal::Visitor
+    private getter positions : Hash(UInt64, Int32) { Hash(UInt64, Int32).new }
+    @position = 0
 
-      later = list.expressions.skip_while { |statement| !holds?(statement, value) }.skip(1)
-      later.any? { |statement| holds?(statement, node) }
+    def initialize(@list : Crystal::Expressions)
     end
 
-    private def holds?(statement : Crystal::ASTNode, node : Crystal::ASTNode) : Bool
-      NodeFinder.found_in?(statement, &.same?(node))
+    def in_order?(first : Crystal::ASTNode, second : Crystal::ASTNode) : Bool
+      number_statements if positions.empty?
+      earlier, later = positions[first.object_id]?, positions[second.object_id]?
+      !earlier.nil? && !later.nil? && earlier < later
+    end
+
+    def visit(node : Crystal::ASTNode) : Bool
+      positions[node.object_id] = @position
+      true
+    end
+
+    private def number_statements : Nil
+      @list.expressions.each_with_index do |statement, position|
+        @position = position
+        statement.accept(self)
+      end
+    end
+  end
+
+  # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
+  record Assignment, value : Crystal::ASTNode, frame : Frame, statements : StatementList? = nil do
+    def replaces?(node : Crystal::ASTNode) : Bool
+      statements.try(&.in_order?(value, node)) || false
     end
   end
 
@@ -26,6 +45,7 @@ module Ameba::Security::Flow
     getter frame : Frame
     getter owner : Crystal::Call?
     getter assignments = Array(Assignment).new
+    private getter answers : Hash(UInt64, {Int32, Int32?}) { Hash(UInt64, {Int32, Int32?}).new }
 
     def initialize(@name, @kind, @frame, @owner = nil)
     end
@@ -35,7 +55,29 @@ module Ameba::Security::Flow
     end
 
     def overwritten_before?(node : Crystal::ASTNode) : Bool
-      assignments.any?(&.replaces?(node))
+      !first_after_overwrite(node).nil?
+    end
+
+    # The first assignment that `node` can still read. It can read the later ones too, in the next round of a loop.
+    def first_readable(node : Crystal::ASTNode) : Int32
+      return 0 if assignments.size < 2
+
+      first_after_overwrite(node) || 0
+    end
+
+    # Assignments are only added, so the next question about a node looks at the new ones.
+    private def first_after_overwrite(node : Crystal::ASTNode) : Int32?
+      checked, first = answers[node.object_id]? || {0, nil}
+      overwrite = (checked...assignments.size).reverse_each.find { |index| assignments[index].replaces?(node) }
+      first = first_kept_by(overwrite) if overwrite
+      answers[node.object_id] = {assignments.size, first}
+      first
+    end
+
+    # A block may run after the overwrite, so an overwrite outside of it does not replace what it assigns.
+    def first_kept_by(overwrite : Int32) : Int32
+      scope = assignments[overwrite].frame
+      (0...overwrite).find { |index| !scope.within?(assignments[index].frame) } || overwrite
     end
   end
 
@@ -129,6 +171,10 @@ module Ameba::Security::Flow
       parent.try(&.root) || self
     end
 
+    def within?(outer : Frame) : Bool
+      same?(outer) || parent.try(&.within?(outer)) || false
+    end
+
     def unit : Frame
       outer = parent
       return self if outer.nil? || (outer.root? && !outer.node.is_a?(Crystal::Def))
@@ -148,7 +194,7 @@ module Ameba::Security::Flow
       bindings[name] ||= Binding.new(name, kind, self, owner)
     end
 
-    def assign(name : String, value : Crystal::ASTNode, statements : Crystal::Expressions? = nil) : Binding
+    def assign(name : String, value : Crystal::ASTNode, statements : StatementList? = nil) : Binding
       binding = lookup(name) || declare(name)
       binding.assignments << Assignment.new(value, self, statements)
       binding

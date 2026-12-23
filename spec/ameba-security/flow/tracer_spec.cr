@@ -1,5 +1,19 @@
 require "../../spec_helper"
 
+# Asks after the walk, when the assignments behind the call are recorded too.
+private def late_reach_of(code : String) : {String, Flow::Tracer::Route}?
+  tracer = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
+  asked = nil
+  visit_flow(code) do |node, frame|
+    asked = {node.args.first, frame} if node.is_a?(Crystal::Call) && node.name == "sink"
+  end
+  asked.try { |node, frame| tracer.reach(node, frame) }.try { |reach| {reach.origin.to_s, reach.route} }
+end
+
+private def late_origin_of(code : String) : String?
+  late_reach_of(code).try { |origin, route| origin if route.direct? }
+end
+
 module Ameba::Security::Flow
   class CountingSource < TaintSource
     getter count = 0
@@ -78,6 +92,137 @@ module Ameba::Security::Flow
 
       it "treats def parameters as unknown" do
         origin_of("def run(a)\n  sink(a)\nend").should be_nil
+      end
+    end
+
+    describe "a new value for the same name" do
+      source = %q(params["x"])
+
+      {
+        "a method of the old one"           => %q(a = a.strip),
+        "a chain of methods"                => %q(a = a.strip.downcase[0, 9]),
+        "a part of the old one"             => %q(a = a.split(",").first),
+        "a cast of the old one"             => %q(a = a.as(String)),
+        "a text with the old one"           => %q(a = "#{a}.txt"),
+        "a sum with the old one"            => %q(a = "x" + a),
+        "a replacement in the old one"      => %q(a = a.gsub("..", "")),
+        "a call of the standard library"    => %q(a = File.join("x", a)),
+        "a short block on the old one"      => %q(a = a.try(&.strip)),
+        "a block on the old one"            => %q(a = a.try { |x| x.strip }),
+        "a list with the old one"           => %q(a = ["x", a]),
+        "a fallback to the old one"         => %q(a = b || a),
+        "a branch with the old one"         => %q(a = b ? "x" : a),
+        "a case with the old one"           => %q(a = case b when 1 then "x" else a end),
+        "a rescue with the old one"         => %q(a = b rescue a),
+        "a begin block with the old one"    => %q(a = begin; b; a.strip; end),
+        "an assignment of the old one"      => %q(a = b = a),
+        "an assignment in the new value"    => %q(a = (b = a; b.strip)),
+        "itself"                            => %q(a = a),
+        "another name for the old one"      => %q(b = a; a = b),
+        "a method of another name for it"   => %q(b = a.strip; c = b; a = c.downcase),
+        "the same method several times"     => %q(a = a.strip; a = a.strip; a = a.strip),
+        "several methods one by one"        => %q(a = a.strip; a = a.downcase; a = "#{a}.txt"),
+        "a swap"                            => %q(b = "x"; a, b = b, a; a, b = b, a),
+        "a multiple assignment of itself"   => %q(a, b = a.strip, "x"),
+        "a multiple assignment of one text" => %q(a, b = a.split(",")),
+      }.each do |action, statements|
+        it "keeps the request data through #{action}" do
+          origin_of("a = #{source}\n#{statements}\nsink(a)").should eq source
+          late_origin_of("a = #{source}\n#{statements}\nsink(a)").should eq source
+        end
+      end
+
+      it "reads every use with the value that the name had there" do
+        origin_of("a = #{source}\nb = a\na = \"x\"\nsink(\"\#{a}\#{b}\")").should eq source
+        origin_of("a = #{source}\nb = a\na = \"x\"\nsink(a + b)").should eq source
+        origin_of("a = #{source}\nb = a\na = \"x\"\nsink([a, a, b])").should eq source
+      end
+
+      it "keeps the request data through a long row of new values" do
+        rows = Tracer::MAX_DEPTH + 10
+        origin_of("a = #{source}\n#{"a = a.strip.downcase\n" * rows}sink(a)").should eq source
+        origin_of("a = #{source}\n#{"b = a.strip\na = b.downcase\n" * rows}sink(a)").should eq source
+        origin_of("a = \"x\"\n#{"a = a.strip\n" * rows}sink(a)").should be_nil
+      end
+
+      {
+        "a literal"                      => %q(a = "x"; sink(a)),
+        "a call"                         => %q(a = row.name; sink(a)),
+        "a value found with the old one" => %q(b = ITEMS[a]; a = b.try(&.name); sink(a)),
+        "a value fetched by the old one" => %q(a = ITEMS.fetch(a, "x"); sink(a)),
+        "a number of the old one"        => %q(a = a.to_i; sink(a)),
+        "the last of several values"     => %q(a = params["y"]; a = "x"; sink(a)),
+        "a value in begin"               => %q(begin; a = row.name; sink(a); rescue; end),
+        "a value in the same branch"     => %q(if b; a = "x"; sink(a); end),
+        "a value in the same loop"       => %q(while b; a = "x"; sink(a); end),
+        "a value in the same block"      => %q(items.each { a = "x"; sink(a) }),
+        "a value before a branch"        => %q(a = "x"; if b; sink(a); end),
+        "a value before a block"         => %q(a = "x"; items.each { sink(a) }),
+        "one of several values"          => %q(a, b = "x", a; sink(a)),
+      }.each do |action, statements|
+        it "drops the request data for #{action}" do
+          origin_of("a = #{source}\n#{statements}").should be_nil
+          late_origin_of("a = #{source}\n#{statements}").should be_nil
+        end
+      end
+
+      it "drops the request data of an instance variable" do
+        origin_of("def run\n  @a = #{source}\n  @a = \"x\"\n  sink(@a)\nend").should be_nil
+        origin_of("def run\n  @a = #{source}\n  @a = @a.strip\n  sink(@a)\nend").should eq source
+      end
+
+      it "drops a value that a sanitizer replaced" do
+        origin_of("a = #{source}\na = Process.quote(a)\nsink(a)", sanitizers: %w[Process.quote]).should be_nil
+        origin_of("a = #{source}\na = Process.quote(a) if b\nsink(a)", sanitizers: %w[Process.quote]).should eq source
+      end
+
+      {
+        "an if"                         => %q(if b; c; a = "x"; end; sink(a)),
+        "the other branch"              => %q(if b; a = "x"; c; else; sink(a); end),
+        "a trailing if"                 => %q(a = "x" if b; sink(a)),
+        "a trailing unless"             => %q(a = "x" unless b; sink(a)),
+        "a case"                        => %q(case b when 1; c; a = "x"; end; sink(a)),
+        "a while loop"                  => %q(while b; c; a = "x"; end; sink(a)),
+        "a block"                       => %q(items.each { c; a = "x" }; sink(a)),
+        "a proc"                        => %q(b = -> { c; a = "x" }; sink(a)),
+        "the right side of &&"          => %q(b && (a = "x"); sink(a)),
+        "begin with a rescue"           => %q(begin; c; a = "x"; rescue; end; sink(a)),
+        "begin, read in its rescue"     => %q(begin; a = "x"; c; rescue; sink(a); end),
+        "begin, read in its ensure"     => %q(begin; a = "x"; c; ensure; sink(a); end),
+        "an assignment with ||="        => %q(a ||= "x"; sink(a)),
+        "an assignment with +="         => %q(a += "x"; sink(a)),
+        "the same statement"            => %q(a = sink(a)),
+        "a later statement"             => %q(sink(a); a = "x"),
+        "a proc that was built earlier" => %q(b = -> { sink(a) }; a = "x"; b.call),
+      }.each do |place, statements|
+        it "keeps the request data after a new value in #{place}" do
+          origin_of("a = #{source}\n#{statements}").should eq source
+          late_origin_of("a = #{source}\n#{statements}").should eq source
+        end
+      end
+
+      it "keeps request data that a block or a proc may assign later" do
+        origin_of("a = \"\"\nb = -> { a = #{source} }\na = \"x\"\nb.call\nsink(a)").should eq source
+        origin_of("a = \"\"\nsocket.on_message { a = #{source} }\na = \"x\"\nsink(a)").should eq source
+        origin_of("a = \"\"\nsocket.on_message { a = #{source}; a = \"x\"; sink(a) }").should be_nil
+      end
+
+      it "keeps request data that the last round of a loop assigned" do
+        origin_of("a = \"x\"\nwhile c\n  b = a\n  a = #{source}\n  sink(b)\nend").should eq source
+        late_origin_of("a = \"x\"\nwhile c\n  sink(a)\n  a = #{source}\nend").should eq source
+        late_origin_of("while c\n  a = \"x\"\n  items.each { sink(a) }\n  a = #{source}\nend").should eq source
+      end
+
+      it "keeps an indirect origin when a clean value follows the use" do
+        late_reach_of("a = #{source}\na = row.name\nsink(a)\na = \"x\"").should eq({source, Tracer::Route::ThroughCall})
+        late_reach_of("a = \"x\"\nwhile c\n  sink(a)\n  a = helper(#{source})\n  b\nend").should eq({source, Tracer::Route::ThroughCall})
+        late_reach_of("a = #{source}\na = \"x\"\na = row.name\nsink(a)\na = \"x\"").should be_nil
+      end
+
+      it "follows a parameter that gets request data" do
+        origin_of("def run(a)\n  a = #{source}\n  sink(a)\nend").should eq source
+        origin_of("def run(a)\n  a = #{source}\n  a = a.strip\n  sink(a)\nend").should eq source
+        origin_of("def run(a)\n  a = #{source}\n  a = \"x\"\n  sink(a)\nend").should be_nil
       end
     end
 

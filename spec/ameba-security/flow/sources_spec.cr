@@ -226,6 +226,40 @@ module Ameba::Security::Flow
       end
     end
 
+    describe "a routed parameter with a new value" do
+      body_with = ->(statements : String) { routed("AC::Route::GET(\"/\")", body: statements) }
+
+      it "is no request data after the assignment" do
+        origin_of(body_with.call("name = \"x\"; sink(name)")).should be_nil
+        origin_of(body_with.call("name = row.name; sink(name)")).should be_nil
+        origin_of(body_with.call("if a; name = \"x\"; sink(name); end")).should be_nil
+        origin_of(body_with.call("name = \"x\"; items.each { sink(name) }")).should be_nil
+      end
+
+      {
+        "built from the old one"         => %q(name = name.strip; sink(name)),
+        "built from the old one twice"   => %q(name = name.strip; name = "#{name}.txt"; sink(name)),
+        "built from another name for it" => %q(a = name; name = a.strip; sink(name)),
+        "that is the old one"            => %q(name = name; sink(name)),
+        "in one branch"                  => %q(if a; b; name = "x"; end; sink(name)),
+        "with a trailing if"             => %q(name = "x" if name.empty?; sink(name)),
+        "with ||="                       => %q(name ||= "x"; sink(name)),
+        "with +="                        => %q(name += "x"; sink(name)),
+        "in a block"                     => %q(items.each { a; name = "x" }; sink(name)),
+        "shared by several names"        => %q(name, a = b; sink(name)),
+        "after the use"                  => %q(sink(name); name = "x"),
+      }.each do |action, statements|
+        it "stays request data with a value #{action}" do
+          origin_of(body_with.call(statements)).should eq "name"
+        end
+      end
+
+      it "is request data for another name that got it before" do
+        origin_of(body_with.call("a = name; name = \"x\"; sink(a)")).should eq "name"
+        origin_of(body_with.call("name, a = \"x\", name; sink(a)")).should eq "name"
+      end
+    end
+
     describe "extra sources" do
       it "matches a bare name with and without a receiver" do
         extra_origin("sink(current_params)", "current_params").should eq "current_params"
@@ -274,6 +308,11 @@ module Ameba::Security::Flow
 
     it "does not match other parameters" do
       origin_of("def run(command, other)\n  sink(other)\nend", sources).should be_nil
+    end
+
+    it "follows the parameter through its new values" do
+      origin_of("def run(command)\n  command = command.strip\n  command = command.downcase\n  sink(command)\nend", sources).should eq "command"
+      origin_of("def run(command)\n  command = command.strip\n  command = \"x\"\n  sink(command)\nend", sources).should be_nil
     end
 
     it "does not match a local variable of the same name" do

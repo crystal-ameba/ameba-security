@@ -22,8 +22,12 @@ private def receiver_origin_of(code : String, name : String) : String?
   origin.try(&.to_s)
 end
 
-private def reach_of(code : String, sources : Array(Flow::TaintSource) = [Flow::RequestSource.new] of Flow::TaintSource) : {String, Bool}?
-  tracer = Flow::Tracer.new(sources)
+private def reach_of(
+  code : String,
+  sources : Array(Flow::TaintSource) = [Flow::RequestSource.new] of Flow::TaintSource,
+  sanitizers : Array(String) = Array(String).new,
+) : {String, Bool}?
+  tracer = Flow::Tracer.new(sources, Flow::CallPatternSet.new(sanitizers))
   result = nil
   visit_flow(code) do |node, frame|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
@@ -187,8 +191,96 @@ module Ameba::Security::Flow
         reach_of("sink(Pool.map(params[\"x\"]) { |x| x })").should eq({"params[\"x\"]", false})
       end
 
+      it "reports an indirect origin for a name that such a call gave a new value" do
+        reach_of("a = params[\"x\"]\na = helper(a)\nsink(a)").should eq({"params[\"x\"]", false})
+        reach_of("a = params[\"x\"]\na = Repository.lookup(a)\na = a.strip\nsink(a)").should eq({"params[\"x\"]", false})
+        reach_of("a = params[\"x\"]\na = helper(a) if b\nsink(a)").should eq({"params[\"x\"]", true})
+      end
+
       it "keeps calls on a request value direct" do
         origin_of("sink(params[\"x\"].strip.downcase)").should eq "params[\"x\"]"
+      end
+    end
+
+    describe "a new value that may hold the old one" do
+      source = "params[\"x\"]"
+
+      {
+        "a block"                       => %q(a = String.build { |io| io << a }),
+        "a block with another name"     => %q(b = a.strip; a = String.build { |io| io << b }),
+        "a lookup with a block"         => %q(a = ITEMS.fetch(a) { |key| key }),
+        "a lookup with a fallback"      => %q(a = ITEMS.fetch(a, a)),
+        "a list filled in a block"      => %q(b = [] of String; a.each_char { |c| b << c }; a = b.join),
+        "the name of a filled list"     => %q(b = [] of String; b << a; a = b),
+        "a text with a filled list"     => %q(b = [] of String; b << a; a = "x#{b}"),
+        "a buffer"                      => %q(b = IO::Memory.new; b << a; a = b.to_s),
+        "yield"                         => %q(a = yield a),
+        "a proc"                        => %q(a = ->{ a }.call),
+        "a part of a match"             => %q(a = $1),
+        "a macro expression"            => %q(a = {{ a }}),
+        "a macro condition"             => %q(a = {% if flag?(:linux) %} a {% else %} "x" {% end %}),
+        "a macro loop"                  => %q(a = {% for _ in [1] %} a {% end %}),
+        "a method of the same class"    => %q(a = helper),
+        "a method of another variable"  => %q(a = row.name),
+        "a method of a project type"    => %q(CACHE["x"] = a; a = CACHE["x"]),
+        "a method of a clean value"     => %q(a = a.to_i.clamp(1, 9)),
+        "a clean and an unknown part"   => %q(a = "#{a.to_i}#{row.name}"),
+        "an unknown branch"             => %q(a = b ? a.to_i : row.name),
+        "a block of a constant list"    => %q(a = LIST.sum("") { |x| x + a }),
+        "two values one after another"  => %q(a = row.name; a = other.name),
+        "a value that is changed later" => %q(a = row.name; a = a.strip; a = "#{a}.txt"),
+      }.each do |way, statements|
+        it "leaves an indirect origin after #{way}" do
+          reach_of("def run\n  a = #{source}\n  #{statements}\n  sink(a)\nend").should eq({source, false})
+        end
+      end
+
+      {
+        "a literal"                   => %q(a = "x"),
+        "a constant"                  => %q(a = NAME),
+        "a number"                    => %q(a = a.to_i),
+        "a text with a number"        => %q(a = "x/#{a.to_i}.txt"),
+        "a list of clean values"      => %q(a = ["x", a.to_i]),
+        "a branch with clean values"  => %q(a = b ? a.to_i : 0),
+        "a rescue with clean values"  => %q(a = begin; a.to_i; rescue; 0; end),
+        "a clean value before others" => %q(a = "x"; a = row.name; a = String.build { |io| io << a }),
+      }.each do |way, statements|
+        it "leaves no origin after #{way}" do
+          reach_of("def run\n  a = #{source}\n  #{statements}\n  sink(a)\nend").should be_nil
+        end
+      end
+
+      it "leaves no origin after a sanitizer" do
+        reach_of("a = #{source}\na = Process.quote(a)\nsink(a)", sanitizers: %w[Process.quote]).should be_nil
+        reach_of("a = #{source}\na = \"-x \#{Process.quote(a)}\"\nsink(a)", sanitizers: %w[Process.quote]).should be_nil
+        reach_of("a = #{source}\na = Process.quote(a)\nsink(a)").should eq({source, true})
+      end
+
+      it "leaves an indirect origin for another name that got the value before a clean one" do
+        reach_of("a = #{source}\na = row.name\nb = a\na = \"x\"\nsink(a + b)").should eq({source, false})
+        reach_of("a = #{source}\na = row.name\na = \"x\"\nb = a\nsink(a + b)").should be_nil
+      end
+
+      it "leaves an indirect origin that a block may assign after a clean value" do
+        reach_of("a = \"\"\nsocket.on_message { a = helper(#{source}) }\na = \"x\"\nsink(a)").should eq({source, false})
+        reach_of("a = \"\"\nsocket.on_message { a = helper(#{source}); a = \"x\"; sink(a) }").should be_nil
+      end
+
+      it "leaves an indirect origin after a long row of such values" do
+        rows = Tracer::MAX_DEPTH + 10
+        reach_of("a = #{source}\n#{"a = String.build { |io| io << a }\n" * rows}sink(a)").should eq({source, false})
+      end
+
+      it "leaves an indirect origin for the parameter of a route" do
+        code = ->(statements : String) { "class Pages\n  @[AC::Route::GET(\"/:name\")]\n  def show(name : String)\n    #{statements}\n    sink(name)\n  end\nend" }
+        reach_of(code.call("name = String.build { |io| io << name }")).should eq({"name", false})
+        reach_of(code.call("name = row.name; name = name.strip")).should eq({"name", false})
+        reach_of(code.call("name = name.to_i")).should be_nil
+        reach_of(code.call("name = \"x\"; name = row.name")).should be_nil
+      end
+
+      it "leaves no origin for the parameter of another method" do
+        reach_of("def show(name : String)\n  name = row.name\n  sink(name)\nend").should be_nil
       end
     end
 
