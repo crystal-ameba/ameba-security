@@ -27,9 +27,10 @@ module Ameba::Rule::Security
   # script block. Any other value in page text is low. A call without arguments
   # on a constant, such as `Settings.name`, is not reported.
   #
-  # The raw path, query and method are medium. Browsers percent-encode the raw
-  # path and query, and a link or a form on another site cannot set the request
-  # method freely.
+  # The raw path, query and method and the `Host` and `User-Agent` headers of
+  # the visitor's own request are medium. Browsers percent-encode the raw path
+  # and query, and a link or a form on another site cannot set the request
+  # method, `Host` or `User-Agent` freely.
   #
   # `to_json` is not an HTML escape: the result keeps `<`, `>` and `'`, so
   # it has the level of the value it is called on. `HTML.escape` is not
@@ -182,7 +183,7 @@ module Ameba::Rule::Security
         return unless node.is_a?(Crystal::Call)
 
         if text = literal_text(node)
-          @markup ||= MARKUP_PATTERN.matches?(text)
+          @markup ||= MARKUP_PATTERN.matches?(text.scrub)
           @scanner.feed(text)
         elsif expression = output_expression(node)
           record(expression, frame)

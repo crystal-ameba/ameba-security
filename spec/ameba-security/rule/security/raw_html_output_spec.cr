@@ -374,6 +374,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "reports the User-Agent header one level below other request data" do
+        expect_no_issues subject, <<-CRYSTAL
+          raw request.headers["User-Agent"]
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: request_msg
+          raw request.headers["User-Agent"]
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "reports request data that went through a method of the project one level lower" do
         expect_no_issues subject, <<-CRYSTAL
           def show(env)

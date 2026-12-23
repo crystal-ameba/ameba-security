@@ -12,10 +12,11 @@ module Ameba::Rule::Security
   #
   # With default settings the rule reports request data only. A common text
   # field such as `name` or `bio` is medium, and any other value that is not
-  # known to be safe HTML is low. The raw path, query and method of the
-  # request, and request data that went through a method the rule cannot see
-  # into, are one level lower than other request data. `to_json` is not an
-  # HTML escape, so it has the level of the value it is called on.
+  # known to be safe HTML is low. The raw path, query and method and the `Host`
+  # and `User-Agent` headers of the visitor's own request, and request data that
+  # went through a method the rule cannot see into, are one level lower than
+  # other request data. `to_json` is not an HTML escape, so it has the level of
+  # the value it is called on.
   #
   # `RawHelpers` holds Lucky's `raw`, and a project can add its own raw
   # helpers. The names in `EscapeHelpers`, `Sanitizers`, `RouteHelperSuffixes`,

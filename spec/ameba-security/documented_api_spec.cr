@@ -306,6 +306,7 @@ module DocumentedApi
     methods_of(Support::HtmlSafety::URL_ENCODERS),
     methods_of(Support::HtmlSafety::PASS_THROUGH),
     methods_of(Support::HtmlSafety::STDLIB_RAW_MEMBERS, "HTTP::Request"),
+    methods_of(Support::HtmlSafety::HEADERS_MEMBER, "HTTP::Request"),
     methods_of(Support::HtmlSafety::VALUE_GETTERS),
     methods_of(Support::HtmlSafety::PARAMETER_SETS, "HTTP::Request"),
     methods_of(Support::HtmlSafety::QUERY_MEMBER, "HTTP::Request"),
