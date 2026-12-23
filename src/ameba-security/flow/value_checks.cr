@@ -10,6 +10,12 @@ module Ameba::Security::Flow
       new(scope) { |_| Array(String).new }
     end
 
+    def self.check?(call : Crystal::Call, forms : Set(String)) : Bool
+      return false unless call.name.in?(CHECK_METHODS)
+
+      call.obj.try { |obj| forms.includes?(obj.to_s) } || call.args.any? { |arg| forms.includes?(arg.to_s) } || false
+    end
+
     def seeds(value : Crystal::ASTNode, frame : Frame) : Set(String)
       forms = Set{value.to_s}
       return forms unless value.is_a?(Crystal::Var)
@@ -70,7 +76,7 @@ module Ameba::Security::Flow
       end
 
       def visit(node : Crystal::Call)
-        @found = true if check?(node) && preceding?(node)
+        @found = true if ValueChecks.check?(node, @forms) && preceding?(node)
         true
       end
 
@@ -104,12 +110,6 @@ module Ameba::Security::Flow
         return false unless limit && first && last
 
         Flow.position(first) <= Flow.position(limit) <= Flow.position(last)
-      end
-
-      private def check?(call : Crystal::Call) : Bool
-        return false unless call.name.in?(CHECK_METHODS)
-
-        call.obj.try { |obj| @forms.includes?(obj.to_s) } || call.args.any? { |arg| @forms.includes?(arg.to_s) } || false
       end
     end
   end

@@ -16,9 +16,9 @@ module Ameba::Rule::Security
   # value assigned before it. A redirect to a value that went through a call the
   # rule cannot see into, such as a project helper, has one level less, and so
   # has a value that the method checks before the call, or in the call when the
-  # other side is a literal (`back.starts_with?("/") ? back : "/"`). A value
-  # read with `query_one`, `query_all` or `scalar` of crystal-db is not request
-  # data. With default settings only the high findings are reported;
+  # other side is a literal or a constant (`back.starts_with?("/") ? back : "/"`).
+  # A value read with `query_one`, `query_all` or `scalar` of crystal-db is not
+  # request data. With default settings only the high findings are reported;
   # `MinConfidence: Medium` and `MinConfidence: Low` show the audit findings. A
   # redirect call is a sink when it has no receiver, `self`, a context or a
   # response as receiver (`HTTP::Server::Response#redirect`, and the redirect
@@ -99,8 +99,8 @@ module Ameba::Rule::Security
     SAME_DOCUMENT_STARTS   = ['?', '#']
     APPEND_OPERATOR        = "+"
 
-    # `!~` only says what a target is not.
-    CHOICE_CHECKS = Flow::ValueChecks::CHECK_METHODS - ["!~"]
+    # Only says what a target is not.
+    NEGATED_MATCH = "!~"
 
     record Piece, node : Crystal::ASTNode, frame : Flow::Frame, incoming : Bool = false
 
@@ -317,7 +317,7 @@ module Ameba::Rule::Security
     end
 
     private def checked_choice?(target : Crystal::ASTNode) : Bool
-      return false unless target.is_a?(Crystal::If) && target.else.is_a?(Crystal::StringLiteral)
+      return false unless target.is_a?(Crystal::If) && target.else.is_a?(Crystal::StringLiteral | Crystal::Path)
 
       passes_check?(target.cond, target.then.to_s)
     end
@@ -327,7 +327,7 @@ module Ameba::Rule::Security
       when Crystal::And
         passes_check?(condition.left, value) || passes_check?(condition.right, value)
       when Crystal::Call
-        condition.name.in?(CHOICE_CHECKS) && [condition.obj, condition.args.first?].any? { |operand| operand.to_s == value }
+        condition.name != NEGATED_MATCH && Flow::ValueChecks.check?(condition, Set{value})
       else
         false
       end

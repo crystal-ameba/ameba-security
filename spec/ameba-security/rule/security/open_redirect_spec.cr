@@ -795,6 +795,16 @@ module Ameba::Rule::Security
             target = env.params.query["next"]
             env.redirect(LOCAL_PATH.matches?(target) ? target : "/")
           end
+
+          def back(env)
+            target = env.params.query["next"]
+            env.redirect(target.starts_with?("/") ? target : HOME)
+          end
+
+          def leave(env)
+            target = env.params.query["next"]
+            env.redirect(ALLOWED.includes?(target) ? target : ::Settings::HOME)
+          end
           CRYSTAL
 
         expect_issue medium, <<-CRYSTAL, msg: low_msg
@@ -803,6 +813,12 @@ module Ameba::Rule::Security
             env.redirect(target.starts_with?("/") && !target.starts_with?("//") ? target : "/")
                        # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
+
+          def back(env)
+            target = env.params.query["next"]
+            env.redirect(target.starts_with?("/") ? target : HOME)
+                       # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
           CRYSTAL
       end
 
@@ -810,9 +826,12 @@ module Ameba::Rule::Security
         "the other branch"          => %q(target == "" ? "/" : target),
         "a negated check"           => %q(!target.in?("", "/login") ? target : "/"),
         "a negated match"           => %q(target !~ /login/ ? target : "/"),
+        "a match before a constant" => %q(target !~ /login/ ? target : HOME),
+        "a constant for the match"  => %q(target == "" ? HOME : target),
         "both branches"             => %q(target.starts_with?("/") ? target : target.strip),
         "a longer text"             => %q(target.starts_with?("/") ? "#{target}?ok=1" : "/"),
         "a fallback from a call"    => %q(target.starts_with?("/") ? target : fallback),
+        "a fallback from a setting" => %q(target.starts_with?("/") ? target : Settings.home),
         "one of two conditions"     => %q(admin? || target.starts_with?("/") ? target : "/"),
         "a choice in a longer text" => %q("#{target.starts_with?("/") ? target : "/"}?ok=1"),
         "a check on another value"  => %q(other.starts_with?("/") ? target : "/"),

@@ -312,6 +312,7 @@ module DocumentedApi
     methods_of(Support::HtmlSafety::QUERY_MEMBER, "HTTP::Request"),
     methods_of(Rules::OpenRedirect::STDLIB_PATH_MEMBERS, "HTTP::Request"),
     methods_of(Rules::OpenRedirect::CHECK_METHODS),
+    methods_of(Rules::OpenRedirect::NEGATED_MATCH),
     methods_of(Rules::OpenRedirect::PARSE_CALL),
     methods_of(Rules::OpenRedirect::PARSED_MEMBERS, "URI"),
     methods_of(Rules::SecretFileDefaultPermissions::PATH_COMPOSITIONS),
