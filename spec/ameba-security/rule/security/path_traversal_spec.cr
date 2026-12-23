@@ -80,6 +80,35 @@ module Ameba::Rule::Security
           end
           CRYSTAL
       end
+
+      it "flags a routed parameter that a multiple assignment keeps or passes on" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          class Files
+            @[ARTA::Get("/a/{name}")]
+            def show(name : String)
+              name, original = "index.html", name
+              File.read(original)
+            # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+
+            @[ARTA::Get("/b/{name}")]
+            def split(name : String)
+              name, format = normalize(name)
+              File.read(name)
+            # ^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "flags a request value handed to the block of try" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          env.params.query["name"]?.try do |name|
+            File.delete("tmp/#{name}")
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
     end
 
     describe "arguments named like request data" do
@@ -309,6 +338,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows a configured sanitiser that hands its values to a block" do
+        rule = PathTraversal.from_yaml("{Sanitizers: [Allowed.map], MinConfidence: Medium}")
+        expect_no_issues rule, <<-CRYSTAL
+          Allowed.map(params["names"]) { |name| File.read(name) }
+          CRYSTAL
+      end
+
       it "allows a bare sanitiser name on a call with a receiver" do
         expect_no_issues bare, <<-CRYSTAL
           File.read(File.join("public", params["name"].clean))
@@ -332,6 +368,17 @@ module Ameba::Rule::Security
           def serve(env)
             path = File.expand_path(env.params.url["name"], "public")
             raise "bad path" unless path.starts_with?("public/")
+            File.read(path)
+          end
+          CRYSTAL
+      end
+
+      it "allows an expanded path checked against an expanded root" do
+        expect_no_issues subject, <<-CRYSTAL
+          def serve(env)
+            root = File.expand_path("public").rchop('/')
+            path = File.expand_path(env.params.url["name"], root)
+            raise "invalid path" unless path.starts_with?(root + File::SEPARATOR)
             File.read(path)
           end
           CRYSTAL
@@ -838,6 +885,16 @@ module Ameba::Rule::Security
             name = env.params.url["name"]
             File.read(File.join("public", name)) if name.starts_with?("pub/")
           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{may_msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not count a check inside the call" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def serve(env)
+            name = env.params.url["name"]
+            File.read(name.in?(ALLOWED) ? name : "index.html")
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           end
           CRYSTAL
       end

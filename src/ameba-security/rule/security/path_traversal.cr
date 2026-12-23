@@ -34,6 +34,7 @@ module Ameba::Rule::Security
   # ```
   # File.read(File.join("public", File.basename(env.params.url["name"])))
   #
+  # root = File.expand_path("public").rchop('/')
   # path = File.expand_path(name, root)
   # raise "invalid path" unless path.starts_with?(root + File::SEPARATOR)
   # ```

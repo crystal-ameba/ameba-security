@@ -444,6 +444,19 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "lowers an expanded path that is checked against the expanded target" do
+        expect_no_issues subject, <<-CRYSTAL
+          def extract(reader : Compress::Zip::Reader, target)
+            root = File.expand_path(target).rchop('/')
+            reader.each_entry do |entry|
+              path = File.expand_path(entry.filename, root)
+              raise "invalid entry" unless path.starts_with?(root + File::SEPARATOR)
+              File.write(path, entry.io.gets_to_end)
+            end
+          end
+          CRYSTAL
+      end
+
       it "shows a checked path at medium confidence" do
         expect_issue medium, <<-CRYSTAL, may_msg: may_msg
           def extract(reader : Compress::Zip::Reader, target)
