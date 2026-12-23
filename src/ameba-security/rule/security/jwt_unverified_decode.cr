@@ -8,11 +8,13 @@ module Ameba::Rule::Security
   # and `JWT::Algorithm::None` are reported at high confidence. When the same
   # token is also passed to a verifying `JWT.decode` call in the same method
   # (read the header to choose the key, then verify), the unverified call is
-  # reported at low confidence. A call with a splat cannot be judged by its
-  # arguments, and a `verify` value that is not a literal can be false: both
-  # are reported at low confidence. `verify` and `validate` are read as named
-  # and as positional arguments. With default settings the rule reports the
-  # high confidence shapes.
+  # reported at low confidence. When another `JWT.decode` call of the same
+  # class, struct or module verifies and names its algorithm, it is reported at
+  # medium confidence. A call with a splat cannot be judged by its arguments,
+  # and a `verify` value that is not a literal can be false: both are reported
+  # at low confidence. `verify` and `validate` are read as named and as
+  # positional arguments. With default settings the rule reports the high
+  # confidence shapes.
   #
   # For example, this is considered invalid:
   #
@@ -63,13 +65,13 @@ module Ameba::Rule::Security
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless decode?(node, frame)
 
-      message, confidence = finding(node, frame)
+      message, confidence = finding(source, node, frame)
       report(source, node, message, confidence) if message
     end
 
-    private def finding(call : Crystal::Call, frame : Flow::Frame) : {String?, Confidence}
+    private def finding(source : Source, call : Crystal::Call, frame : Flow::Frame) : {String?, Confidence}
       case
-      when disabled?(call, VERIFY)   then {MSG_NO_VERIFY, verify_confidence(call, frame)}
+      when disabled?(call, VERIFY)   then {MSG_NO_VERIFY, verify_confidence(source, call, frame)}
       when unsigned?(call, frame)    then {MSG_UNSIGNED, Confidence::High}
       when !algorithm?(call)         then missing_algorithm(call)
       when variable?(call, VERIFY)   then {MSG_MAY_SKIP, Confidence::Low}
@@ -130,8 +132,24 @@ module Ameba::Rule::Security
       call.named_args.try(&.find(&.name.== name))
     end
 
-    private def verify_confidence(call : Crystal::Call, frame : Flow::Frame) : Confidence
-      sibling_verifies?(call, frame) ? Confidence::Low : Confidence::High
+    private def verify_confidence(source : Source, call : Crystal::Call, frame : Flow::Frame) : Confidence
+      case
+      when sibling_verifies?(call, frame)      then Confidence::Low
+      when type_verifies?(source, call, frame) then Confidence::Medium
+      else                                          Confidence::High
+      end
+    end
+
+    private def type_verifies?(source : Source, call : Crystal::Call, frame : Flow::Frame) : Bool
+      collector = DecodeCollector.new
+      source.ast.accept(collector)
+      type_calls = collector.calls_by_type.find(&.any?(&.same?(call))) || return false
+      type_calls.any? { |other| decode?(other, frame) && surely_verifying?(other, frame) }
+    end
+
+    # The token can be another one, so only a call that names its algorithm counts.
+    private def surely_verifying?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      verifying?(call, frame) && !variable?(call, VERIFY) && algorithm_argument(call).is_a?(Crystal::Path)
     end
 
     private def sibling_verifies?(call : Crystal::Call, frame : Flow::Frame) : Bool
@@ -163,9 +181,26 @@ module Ameba::Rule::Security
 
     private class DecodeCollector < Crystal::Visitor
       getter calls = Array(Crystal::Call).new
+      getter calls_by_type = Array(Array(Crystal::Call)).new
+
+      @enclosing = Array(Array(Crystal::Call)).new
+
+      def visit(node : Crystal::ClassDef | Crystal::ModuleDef)
+        type_calls = Array(Crystal::Call).new
+        @calls_by_type << type_calls
+        @enclosing << type_calls
+        true
+      end
+
+      def end_visit(node : Crystal::ClassDef | Crystal::ModuleDef)
+        @enclosing.pop
+      end
 
       def visit(node : Crystal::Call)
-        @calls << node if node.name == DECODE
+        return true unless node.name == DECODE
+
+        @calls << node
+        @enclosing.last?.try(&.<<(node))
         true
       end
 

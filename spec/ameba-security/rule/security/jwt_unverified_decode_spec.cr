@@ -242,7 +242,7 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "does not lower the level for a decode in another method" do
+      it "does not lower the level for a decode in another method outside any type" do
         expect_issue subject, <<-CRYSTAL, msg: no_verify
           def peek(token)
             x = JWT.decode(token, verify: false)
@@ -251,6 +251,212 @@ module Ameba::Rule::Security
 
           def verified(token)
             JWT.decode(token, key, JWT::Algorithm::HS256)
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level of a route when a method outside any type verifies" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          get "/peek" do |env|
+            JWT.decode(env.params.query["token"], verify: false).to_s
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+
+          def verified(token)
+            JWT.decode(token, key, JWT::Algorithm::HS256)
+          end
+          CRYSTAL
+      end
+
+      %w[class struct module].each do |keyword|
+        it "reports medium confidence when another method of the same #{keyword} verifies" do
+          source = <<-CRYSTAL
+            #{keyword} Sessions
+              def issuer(token)
+                x = JWT.decode(token, verify: false)
+              end
+
+              private def claims(value)
+                JWT.decode(value, key, JWT::Algorithm::HS256)
+              end
+            end
+            CRYSTAL
+
+          expect_no_issues subject, source
+          expect_issue medium, <<-CRYSTAL, msg: no_verify
+            #{keyword} Sessions
+              def issuer(token)
+                x = JWT.decode(token, verify: false)
+                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+              end
+
+              private def claims(value)
+                JWT.decode(value, key, JWT::Algorithm::HS256)
+              end
+            end
+            CRYSTAL
+        end
+      end
+
+      it "does not lower the level for a decode in another class" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          class Reader
+            def claims(token)
+              x = JWT.decode(token, verify: false)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+
+          class Verifier
+            def claims(token)
+              JWT.decode(token, key, JWT::Algorithm::HS256)
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level for a decode in a nested class" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          class Sessions
+            class Verifier
+              def claims(token)
+                JWT.decode(token, key, JWT::Algorithm::HS256)
+              end
+            end
+
+            def claims(token)
+              x = JWT.decode(token, verify: false)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level for a decode in the outer class" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          class Sessions
+            def claims(token)
+              JWT.decode(token, key, JWT::Algorithm::HS256)
+            end
+
+            class Reader
+              def claims(token)
+                x = JWT.decode(token, verify: false)
+                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+              end
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level of a method outside any type for a decode in a class" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          class Verifier
+            def claims(token)
+              JWT.decode(token, key, JWT::Algorithm::HS256)
+            end
+          end
+
+          def claims(token)
+            x = JWT.decode(token, verify: false)
+              # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level of a class for a decode outside any type" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          class Reader
+            def claims(token)
+              x = JWT.decode(token, verify: false)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+
+          def claims(token)
+            JWT.decode(token, key, JWT::Algorithm::HS256)
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level when the other decode of the class does not verify" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify, no_algorithm: no_algorithm, unsigned: unsigned
+          class Sessions
+            def issuer(token)
+              x = JWT.decode(token, verify: false)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+
+            def subject(token)
+              x = JWT.decode(token, key, JWT::Algorithm::HS256, verify: false)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+
+            def claims(token)
+              x = JWT.decode(token, key)
+                # ^^^^^^^^^^^^^^^^^^^^^^ error: %{no_algorithm}
+            end
+
+            def header(token)
+              x = JWT.decode(token, key, JWT::Algorithm::None)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{unsigned}
+            end
+
+            def body(text)
+              Base64.decode(text)
+            end
+          end
+          CRYSTAL
+      end
+
+      it "does not lower the level when the other decode of the class may skip verification" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          class Sessions
+            def issuer(token)
+              x = JWT.decode(token, verify: false)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+
+            def claims(token, flag)
+              JWT.decode(token, key, JWT::Algorithm::HS256, verify: flag)
+            end
+          end
+          CRYSTAL
+      end
+
+      ["JWT.decode(token, nil, \"none\")", "JWT.decode(token, key, algorithm)", "JWT.decode(token, *options)"].each do |other|
+        it "does not lower the level when the other decode of the class is `#{other}`" do
+          expect_issue subject, <<-CRYSTAL, msg: no_verify
+            class Sessions
+              def issuer(token)
+                x = JWT.decode(token, verify: false)
+                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+              end
+
+              def claims(token)
+                #{other}
+              end
+            end
+            CRYSTAL
+        end
+      end
+
+      it "keeps the level of an unsigned token and a missing algorithm when the class verifies" do
+        expect_issue subject, <<-CRYSTAL, no_algorithm: no_algorithm, unsigned: unsigned
+          class Sessions
+            def claims(token)
+              JWT.decode(token, key, JWT::Algorithm::HS256)
+            end
+
+            def issuer(token)
+              x = JWT.decode(token, key)
+                # ^^^^^^^^^^^^^^^^^^^^^^ error: %{no_algorithm}
+            end
+
+            def header(token)
+              x = JWT.decode(token, key, JWT::Algorithm::None)
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{unsigned}
+            end
           end
           CRYSTAL
       end
