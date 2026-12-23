@@ -246,6 +246,25 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows a name ending in email, issuer or audience" do
+        expect_no_issues subject, <<-CRYSTAL
+          a = ENV.fetch("PASSWORD_RESET_EMAIL", "support@example.org")
+          b = ENV["TOKEN_ISSUER"]? || "https://example.org"
+          c = ENV["TOKEN_AUDIENCE"]? || "accounts"
+          CRYSTAL
+      end
+
+      it "flags a secret of an email address, an issuer or an audience" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          a = ENV.fetch("EMAIL_PASSWORD", "fallback-value")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          b = ENV["AUDIENCE_TOKEN"]? || "fallback-value"
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          c = ENV["ISSUER_PRIVATE_KEY"]? || "fallback-value"
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "uses the configured words that mark a name as not secret" do
         rule = SecretEnvFallback.from_yaml("NotSecretNames: [handle]")
         expect_no_issues rule, <<-CRYSTAL
