@@ -113,7 +113,7 @@ module Ameba::Rule::Security
 
       node = named_argument(call, MODE_ARG) || call.args[position]?
       mode = node.as?(Crystal::StringLiteral).try(&.value)
-      !mode.nil? && CREATING_MODE.matches?(mode)
+      !mode.nil? && CREATING_MODE.matches?(mode.scrub)
     end
 
     private def permissive?(call : Crystal::Call, sink : Sink, frame : Flow::Frame) : Bool

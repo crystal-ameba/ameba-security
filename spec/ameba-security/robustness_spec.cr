@@ -119,6 +119,23 @@ ROBUSTNESS_PROJECT = {
   "src/looper.cr"   => "module Looper\n  def self.again(x)\n    two(x)\n    again(x)\n    db.query(\"select 1 where a = '\#{x}'\")\n  end\nend",
 }
 
+ROBUSTNESS_BYTES = {
+  "SQL text"                        => %q(db.query("select \x89 from t where a = '#{name}'")),
+  "a character written as bytes"    => %q(puts "\xE2\x82\xAC charged to #{name}"),
+  "HTML text before a value"        => %q(page = "<b>\x89" + name),
+  "a redirect target"               => %q(redirect_to "\x89/" + params["next"]),
+  "the address of an HTTP request"  => %q(HTTP::Client.get("\x89/" + params["id"])),
+  "a shell command"                 => %q(Process.run("\x89/sh", ["-c", command])),
+  "a shell command with a NUL byte" => %q(Process.run("ls\0", ["-l"])),
+  "an argument of a shell command"  => %q(Process.run("sh", ["\x89", "-c", command])),
+  "an ENV key"                      => %q(key = ENV["\x89"]? || "x"),
+  "a hash key in a comparison"      => %q(valid = data["\x89"] == other),
+  "the regex of a host check"       => %q(host.matches?(Regex.new("\x89"))),
+  "a header name in a length check" => %q(request.body.not_nil!.gets_to_end if request.headers["\x89"].to_i < 10),
+  "a file mode"                     => %q(File.open("x", "\x89")),
+  "a route path"                    => %q(class Show; get("/users/:\x89") { id }; end),
+}
+
 private def robustness_sources : Hash(String, String)
   sources = Hash(String, String).new
   ROBUSTNESS_STATEMENTS.each do |name, lines|
@@ -148,6 +165,17 @@ describe "Security rules on values that are assigned from each other" do
       it "finishes #{rule.class.name.split("::").last} on #{name}" do
         rule.test(Ameba::Source.new(code, "src/sample.cr"))
       end
+    end
+  end
+end
+
+describe "Security rules on literal text with a NUL byte or with bytes that are not valid UTF-8" do
+  rules = robustness_rules
+
+  ROBUSTNESS_BYTES.each do |name, code|
+    it "finish on #{name}" do
+      source = Ameba::Source.new(code, "src/sample.cr")
+      rules.each(&.test(source))
     end
   end
 end

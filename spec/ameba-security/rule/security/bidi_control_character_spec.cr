@@ -113,6 +113,10 @@ module Ameba::Rule::Security
       it "does not flag plain text" do
         expect_no_issues subject, %(x = "naïve café 日本語")
       end
+
+      it "does not flag a template in another encoding" do
+        expect_no_issues subject, "<p>caf\xE9</p>", path: "src/page.ecr"
+      end
     end
 
     describe "confidence" do

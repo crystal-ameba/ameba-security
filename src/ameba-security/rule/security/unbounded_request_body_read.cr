@@ -157,7 +157,7 @@ module Ameba::Rule::Security
         Flow::NodeFinder.found_in?(node) do |inner|
           case inner
           when Crystal::Call          then inner.name == LENGTH_METHOD
-          when Crystal::StringLiteral then inner.value.matches?(LENGTH_HEADER)
+          when Crystal::StringLiteral then inner.value.scrub.matches?(LENGTH_HEADER)
           else                             false
           end
         end

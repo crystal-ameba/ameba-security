@@ -13,6 +13,7 @@ module Ameba::Security::Support
 
     def self.words(text : String) : Array(String)
       text
+        .scrub
         .gsub(/([a-z0-9])([A-Z])/, "\\1_\\2")
         .gsub(/([A-Z]+)([A-Z][a-z])/, "\\1_\\2")
         .downcase
