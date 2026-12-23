@@ -230,6 +230,46 @@ module Ameba::Rule::Security
           ECR
       end
 
+      it "flags a request parameter after the raw path" do
+        expect_issue subject, <<-'ECR', path: path, msg: msg
+          <a href="<%= "#{request.path}?q=#{params["q"]}" %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <a href="<%= "#{request.path}#{request.query_params["q"]}" %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <a href="<%= "#{request.path}?#{request.query_params}&x=#{params["x"]}" %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <a href="<%= request.path + params["q"] %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <% link = "#{request.path}?q=#{params["q"]}" %>
+          <a href="<%= link %>">
+                     # ^^^^ error: %{msg}
+          <script>var link = "<%= "#{request.path}?q=#{HTML.escape(params["q"])}" %>";</script>
+                                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      [
+        %("\#{request.path}?\#{request.query}"), %("\#{request.headers["Host"]}\#{request.path}"),
+        %("\#{request.path}?q=\#{HTML.escape(params["q"])}"),
+      ].each do |value|
+        it "reports #{value} one level lower" do
+          expect_no_issues subject, <<-ECR, path: path
+            <a href="<%= #{value} %>">
+            ECR
+          expect_issue medium, <<-ECR, path: path, msg: msg
+            <a href="<%= #{value} %>">
+                       # #{"^" * value.size} error: %{msg}
+            ECR
+        end
+      end
+
+      it "flags a parameter called query in a longer text" do
+        expect_issue subject, <<-'ECR', path: path, msg: msg
+          <p><%= "Results for #{params.query}" %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
       it "does not lower the values of a parameter object" do
         expect_issue subject, <<-ECR, path: path, msg: msg
           <% request.query_params.each do |key, values| %>

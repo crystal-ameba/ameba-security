@@ -158,6 +158,39 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a local that holds a request parameter after the raw path" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          link = "#{request.path}?q=#{params["q"]}"
+          a = "<a href='#{link}'>"
+                        # ^^^^ error: %{msg}
+          item = "#{request.path}#{request.query_params["q"]}"
+          b = "<a href='#{item}'>"
+                        # ^^^^ error: %{msg}
+          page = "#{request.path}?#{request.query_params}&x=#{params["x"]}"
+          c = "<a href='#{page}'>"
+                        # ^^^^ error: %{msg}
+          text = request.path + params["q"]
+          d = "<p>#{text}</p>"
+                  # ^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a local that holds the raw path without a request parameter one level lower" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          link = "#{request.path}?#{request.query}"
+          a = "<a href='#{link}'>"
+          page = "#{request.path}?#{request.query_params}"
+          b = "<a href='#{page}'>"
+          item = "#{request.path}?q=#{HTML.escape(params["q"])}"
+          c = "<a href='#{item}'>"
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', msg: request_msg
+          page = "#{request.path}?#{request.query_params}"
+          a = "<a href='#{page}'>"
+                        # ^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "reports the Host and User-Agent headers one level below other request data" do
         expect_no_issues subject, <<-'CRYSTAL'
           ua = env.request.headers["User-Agent"]? || "none"

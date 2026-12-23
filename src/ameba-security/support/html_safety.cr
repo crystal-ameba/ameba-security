@@ -175,10 +175,13 @@ module Ameba::Security::Support::HtmlSafety
   end
 
   private def hard_to_exploit?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
-    return true if HtmlSafety.raw_request_member?(origin, frame) || whole_parameters?(expression, origin, frame)
-
-    stops = VisitorDataSet.new(script ? sanitizer_patterns : html_stops)
-    Flow::Tracer.new(request_sources, stops).reach(expression, frame).nil?
+    # The tracer returns the first request data, so a raw path would hide a parameter printed after it.
+    printed = HtmlSafety.raw_request_member?(origin, frame) ? Flow.opened_pieces(expression, frame) : [{expression, frame}]
+    tracer = Flow::Tracer.new(request_sources, VisitorDataSet.new(script ? sanitizer_patterns : html_stops))
+    printed.all? do |piece, piece_frame|
+      reach = tracer.reach(piece, piece_frame)
+      reach.nil? || whole_parameters?(piece, reach.origin, piece_frame)
+    end
   end
 
   private def whole_parameters?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
