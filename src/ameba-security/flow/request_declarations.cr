@@ -205,7 +205,7 @@ module Ameba::Security::Flow
       private def collect_segment(segment : String) : Nil
         return names << GLOB_NAME if segment == UNNAMED_GLOB
 
-        match = PATH_PARAMETER.match(segment)
+        match = PATH_PARAMETER.match(segment.scrub)
         names << match[1] if match
       end
     end

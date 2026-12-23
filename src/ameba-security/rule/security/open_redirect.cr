@@ -4,29 +4,31 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows redirecting to a target that comes from request data.
   #
-  # A link to the trusted site can then send the visitor to any other site.
-  # A redirect to a request parameter has high confidence. A redirect to the
+  # A link to the trusted site can then send the visitor to any other site. A
+  # redirect to a request parameter has high confidence. A redirect to the
   # request path (`path`, `resource`, `uri`) or to a request header has medium
   # confidence: a path that starts with two slashes leaves the site, and a link
   # on another site cannot set a header (`Referer` and `Origin` only name the
   # page the visitor came from). Request data that follows a fixed start is not
-  # reported: a local path (`/items/`), a host followed by a slash, or a target
-  # that starts with `?` or `#`. A value extended with `+=` is read together
-  # with each value assigned before it. A redirect to a value that went
-  # through a call the rule cannot see into, such as a project helper, has one
-  # level less, and so has a value that the method checks first. A value read
-  # from the database with `query_one`,
-  # `query_all` or `scalar` of crystal-db is not request data. With default
-  # settings only the high findings are reported; `MinConfidence: Medium` and
-  # `MinConfidence: Low` show the audit findings. A redirect call is a sink when
-  # it has no receiver, `self`, a context or a response as receiver
-  # (`HTTP::Server::Response#redirect`, and the redirect helpers of Kemal, Lucky,
-  # Amber, Marten, Athena and Grip), or when it writes the `Location` header.
-  # Redirect helpers of other libraries are not known: list them in `ExtraSinks`.
-  # The route methods of a Lucky action class (`with`, `path`, `url`, `route`)
-  # build local addresses. Names ending in `_path` or `_url` are taken as route
-  # helpers by naming convention when they have no receiver and no request data
-  # in their arguments; a project can change that list.
+  # reported: a local path (`/items/`), a host followed by a slash, a target
+  # that starts with `?` or `#`, or an unknown value followed by `&`, which
+  # already has a query. A value extended with `+=` is read together with each
+  # value assigned before it. A redirect to a value that went through a call the
+  # rule cannot see into, such as a project helper, has one level less, and so
+  # has a value that the method checks before the call, or in the call when the
+  # other side is a literal or a constant (`back.starts_with?("/") ? back : "/"`).
+  # A value read with `query_one`, `query_all` or `scalar` of crystal-db is not
+  # request data. With default settings only the high findings are reported;
+  # `MinConfidence: Medium` and `MinConfidence: Low` show the audit findings. A
+  # redirect call is a sink when it has no receiver, `self`, a context or a
+  # response as receiver (`HTTP::Server::Response#redirect`, and the redirect
+  # helpers of Kemal, Lucky, Amber, Marten, Athena and Grip), or when it writes
+  # the `Location` header. Redirect helpers of other libraries are not known:
+  # list them in `ExtraSinks`. The route methods of a Lucky action class
+  # (`with`, `path`, `url`, `route`) build local addresses. Names ending in
+  # `_path` or `_url` are taken as route helpers by naming convention when they
+  # have no receiver and no request data in their arguments; a project can
+  # change that list.
   #
   # For example, this is considered invalid:
   #
@@ -85,8 +87,8 @@ module Ameba::Rule::Security
     CHECK_METHODS          = %w[starts_with? in? includes? matches? =~ ==]
     DOUBLE_SLASH           = "//"
     LOCAL_PREFIX           = "/"
-    UNKNOWN_PIECE          = "X"
-    FIXED_HOST             = /\A(?:[a-z][a-z0-9+.\-]*:\/\/[^\/\\]+|[^\/\\:]+)[\/?#]/i
+    # An unknown value that is continued with `&` already has a query.
+    FIXED_HOST             = /\A(?:[a-z\0][a-z0-9+.\-\0]*:\/\/[^\/\\]+|[^\/\\:]+)(?:[\/?#]|(?<=\0)&)/i
     ROUTE_HELPERS          = %w[with path url route]
     PASS_THROUGH_CONSTANTS = %w[URI String URI::Params HTTP::Params Path]
     PARSE_CALL             = "URI.parse"
@@ -96,6 +98,9 @@ module Ameba::Rule::Security
     PREFIX_ESCAPES         = ['/', '\\']
     SAME_DOCUMENT_STARTS   = ['?', '#']
     APPEND_OPERATOR        = "+"
+
+    # Only says what a target is not.
+    NEGATED_MATCH = "!~"
 
     record Piece, node : Crystal::ASTNode, frame : Flow::Frame, incoming : Bool = false
 
@@ -148,7 +153,7 @@ module Ameba::Rule::Security
       medium = medium_source?(origin, frame)
       level = medium ? Confidence::Medium : Confidence::High
       level = step(level) unless reach.direct
-      checked = checked?(target, origin, call, frame)
+      checked = checked_choice?(target) || checked?(target, origin, call, frame)
       level = step(level) if checked
       level = step(level) if checked && path_member?(origin, frame) && double_slash_checked?(target, origin, call, frame)
 
@@ -293,7 +298,7 @@ module Ameba::Rule::Security
     end
 
     private def fixed_prefix?(parts : Array(Crystal::ASTNode)) : Bool
-      text = parts.join { |part| part.is_a?(Crystal::StringLiteral) ? part.value : UNKNOWN_PIECE }
+      text = Flow.text(parts)
       return true if text[0]?.in?(SAME_DOCUMENT_STARTS)
       return text.size >= 2 && !text[1].in?(PREFIX_ESCAPES) if text.starts_with?(LOCAL_PREFIX)
 
@@ -304,17 +309,28 @@ module Ameba::Rule::Security
       return false unless node.is_a?(Crystal::Call)
       return node.name.in?(ROUTE_HELPERS) if node.obj.is_a?(Crystal::Path)
 
-      convention_helper?(node) && argument_values(node).none? { |value| tracer.reach(value, frame) }
+      convention_helper?(node) && Flow.argument_values(node).none? { |value| tracer.reach(value, frame) }
     end
 
     private def convention_helper?(call : Crystal::Call) : Bool
       call.obj.nil? && route_helper_suffixes.any? { |suffix| call.name.ends_with?(suffix) }
     end
 
-    private def argument_values(call : Crystal::Call) : Array(Crystal::ASTNode)
-      values = call.args.map(&.as(Crystal::ASTNode))
-      call.named_args.try(&.each { |argument| values << argument.value })
-      values
+    private def checked_choice?(target : Crystal::ASTNode) : Bool
+      return false unless target.is_a?(Crystal::If) && target.else.is_a?(Crystal::StringLiteral | Crystal::Path)
+
+      passes_check?(target.cond, target.then.to_s)
+    end
+
+    private def passes_check?(condition : Crystal::ASTNode, value : String) : Bool
+      case condition
+      when Crystal::And
+        passes_check?(condition.left, value) || passes_check?(condition.right, value)
+      when Crystal::Call
+        condition.name != NEGATED_MATCH && Flow::ValueChecks.check?(condition, Set{value})
+      else
+        false
+      end
     end
 
     private def checked?(target : Crystal::ASTNode, origin : Crystal::ASTNode, call : Crystal::Call, frame : Flow::Frame) : Bool

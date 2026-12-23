@@ -91,6 +91,124 @@ module Ameba::Rule::Security
           ECR
       end
 
+      [
+        %(request.headers["Host"]), %(env.request.headers["user-agent"]?), %(request.headers.fetch("USER-AGENT")),
+        %(request.headers.get("Host").first), %(request.headers.get?("User-Agent")),
+        %(env.request.headers["Host"]? || "localhost:3000"), %("\#{request.headers["Host"]}\#{HTML.escape(params["q"])}"),
+      ].each do |value|
+        it "reports #{value} one level below other request data" do
+          expect_no_issues subject, <<-ECR, path: path
+            <p><%= #{value} %></p>
+            ECR
+          expect_issue medium, <<-ECR, path: path, msg: msg
+            <p><%= #{value} %></p>
+                 # #{"^" * value.size} error: %{msg}
+            ECR
+        end
+      end
+
+      it "reports a Host header held by a local one level below other request data" do
+        expect_no_issues subject, <<-'ECR', path: path
+          <% host = env.request.headers["Host"] %>
+          <meta content="https://<%= host %>/x">
+          <% url = "https://#{host}#{env.request.resource}" %>
+          <a href="<%= url %>">
+          ECR
+        expect_issue medium, <<-'ECR', path: path, msg: msg
+          <% host = env.request.headers["Host"] %>
+          <meta content="https://<%= host %>/x">
+                                   # ^^^^ error: %{msg}
+          <% url = "https://#{host}#{env.request.resource}" %>
+          <a href="<%= url %>">
+                     # ^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports a User-Agent header that went through a method of the project two levels lower" do
+        expect_no_issues medium, <<-ECR, path: path
+          <p><%= shorten(request.headers["User-Agent"]) %></p>
+          ECR
+        expect_issue low, <<-ECR, path: path, msg: may_msg
+          <p><%= shorten(request.headers["User-Agent"]) %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      [
+        %(request.headers["Referer"]), %(request.headers["X-Forwarded-Host"]), %(request.headers["Accept-Language"]?),
+        "request.headers[name]", "request.headers[HOST_HEADER]", "request.headers", %(request.cookies["host"].value),
+        %(params.headers["Host"]), %(request.headers.fetch("User-Agent", "none")),
+        %(request.headers.fetch("User-Agent", params["agent"])), %(request.headers.fetch("User-Agent", default: params["agent"])),
+        %(request.headers.fetch("User-Agent") { params["agent"] }), %(request.headers.fetch("User-Agent", &fallback)),
+        %(request.headers["User-Agent"]? || params["agent"]), "request.hostname", "request.host_with_port", "request.host",
+      ].each do |value|
+        it "flags #{value}" do
+          expect_issue subject, <<-ECR, path: path, msg: msg
+            <p><%= #{value} %></p>
+                 # #{"^" * value.size} error: %{msg}
+            ECR
+        end
+      end
+
+      it "flags a Host header of a form part" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% HTTP::FormData.parse(request) do |part| %>
+          <p><%= part.headers["Host"] %></p>
+               # ^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <% end %>
+          ECR
+      end
+
+      it "flags a header of a request that a block receives, because it can be a stored one of somebody else" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% requests.each do |request| %>
+          <td><%= request.headers["User-Agent"] %></td>
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <td><%= request.not_nil!.headers["User-Agent"] %></td>
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <% current = request %>
+          <td><%= current.headers["User-Agent"] %></td>
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <% headers = request.headers %>
+          <td><%= headers["User-Agent"] %></td>
+                # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <% end %>
+          <% agents = requests.map { |request| request.headers["User-Agent"] }.join(", ") %>
+          <p><%= agents %></p>
+               # ^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags a header name looked up in a local that can hold other request data" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% source = params["raw"]? ? request.headers : params %>
+          <p><%= source["host"] %></p>
+               # ^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags other request data next to a Host or User-Agent header" do
+        expect_issue subject, <<-'ECR', path: path, msg: msg
+          <% url = "https://#{request.headers["Host"]}/items/#{params["slug"]}" %>
+          <a href="<%= url %>">
+                     # ^^^ error: %{msg}
+          <% url = "https://#{request.headers["Host"]}#{request.path}?q=#{params["q"]}" %>
+          <a href="<%= url %>">
+                     # ^^^ error: %{msg}
+          <p><%= "#{request.headers["User-Agent"]} #{normalize(params["q"])}" %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <script>var agent = "<%= "#{request.headers["User-Agent"]} #{HTML.escape(params["q"])}" %>";</script>
+                                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags an extra source next to a Host header" do
+        expect_issue sourced, <<-'ECR', path: path, msg: msg
+          <p><%= "#{request.headers["Host"]} #{current_input}" %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
       it "reports a whole parameter object one level lower because it prints encoded" do
         expect_no_issues subject, <<-ECR, path: path
           <a href="/items?<%= env.params.query %>">
@@ -99,6 +217,56 @@ module Ameba::Rule::Security
         expect_issue medium, <<-ECR, path: path, msg: msg
           <a href="/items?<%= env.params.query %>">
                             # ^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports a parameter object after the raw path one level lower" do
+        expect_no_issues subject, <<-'ECR', path: path
+          <a href="<%= "#{request.path}?#{request.query_params}" %>">next</a>
+          ECR
+        expect_issue medium, <<-'ECR', path: path, msg: msg
+          <a href="<%= "#{request.path}?#{request.query_params}" %>">next</a>
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags a request parameter after the raw path" do
+        expect_issue subject, <<-'ECR', path: path, msg: msg
+          <a href="<%= "#{request.path}?q=#{params["q"]}" %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <a href="<%= "#{request.path}#{request.query_params["q"]}" %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <a href="<%= "#{request.path}?#{request.query_params}&x=#{params["x"]}" %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <a href="<%= request.path + params["q"] %>">
+                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <% link = "#{request.path}?q=#{params["q"]}" %>
+          <a href="<%= link %>">
+                     # ^^^^ error: %{msg}
+          <script>var link = "<%= "#{request.path}?q=#{HTML.escape(params["q"])}" %>";</script>
+                                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      [
+        %("\#{request.path}?\#{request.query}"), %("\#{request.headers["Host"]}\#{request.path}"),
+        %("\#{request.path}?q=\#{HTML.escape(params["q"])}"),
+      ].each do |value|
+        it "reports #{value} one level lower" do
+          expect_no_issues subject, <<-ECR, path: path
+            <a href="<%= #{value} %>">
+            ECR
+          expect_issue medium, <<-ECR, path: path, msg: msg
+            <a href="<%= #{value} %>">
+                       # #{"^" * value.size} error: %{msg}
+            ECR
+        end
+      end
+
+      it "flags a parameter called query in a longer text" do
+        expect_issue subject, <<-'ECR', path: path, msg: msg
+          <p><%= "Results for #{params.query}" %></p>
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -166,6 +334,15 @@ module Ameba::Rule::Security
           ECR
       end
 
+      it "flags a text field in a tag without quotes" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <option value=<%= user.name %>>
+                          # ^^^^^^^^^ error: %{msg}
+          <option <%= post.title %>>
+                    # ^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
       it "reports another value in an attribute at medium confidence" do
         expect_issue medium, <<-ECR, path: path, msg: msg
           <a href="/x/<%= item.slug %>">
@@ -179,67 +356,29 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "flags a text field of an object in text at high confidence" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+      it "reports a text field in text at medium confidence" do
+        expect_no_issues subject, <<-ECR, path: path
+          <h1><%= user.name %></h1>
+          <h1><%= title %></h1>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= user.name %></h1>
                 # ^^^^^^^^^ error: %{msg}
-          <p><%= @post.description %></p>
-               # ^^^^^^^^^^^^^^^^^ error: %{msg}
-          <p><%= current_user.bio %></p>
-               # ^^^^^^^^^^^^^^^^ error: %{msg}
-          ECR
-      end
-
-      it "flags a text field of an object read by key" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
           <h1><%= photo["title"] %></h1>
                 # ^^^^^^^^^^^^^^ error: %{msg}
-          ECR
-      end
-
-      it "flags a text field of an object after a string transformation" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
           <h1><%= post.title.to_s.strip %></h1>
                 # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-          ECR
-      end
-
-      it "flags a text field of a record that is looked up" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
-          <h1><%= Post.find(id).title %></h1>
-                # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
-          ECR
-      end
-
-      it "reports a local named like a text field at medium confidence" do
-        expect_no_issues subject, <<-ECR, path: path
-          <h1><%= title %></h1>
-          <p><%= message.to_s %></p>
-          ECR
-        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= title %></h1>
                 # ^^^^^ error: %{msg}
-          ECR
-      end
-
-      it "reports an instance variable named like a text field at medium confidence" do
-        expect_no_issues subject, <<-ECR, path: path
-          <h1><%= @title %></h1>
-          ECR
-        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= @title %></h1>
                 # ^^^^^^ error: %{msg}
           ECR
       end
 
-      it "reports a text field of a constant at medium confidence" do
-        expect_no_issues subject, <<-ECR, path: path
-          <h1><%= Settings.name %></h1>
-          <h1><%= Application.settings.title %></h1>
-          ECR
-        expect_issue medium, <<-ECR, path: path, msg: msg
-          <h1><%= Application.settings.title %></h1>
-                # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+      it "flags request data named like a text field in text" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <h1><%= params["title"] %></h1>
+                # ^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -353,6 +492,18 @@ module Ameba::Rule::Security
           <% policy = Sanitize::Policy::HTMLSanitizer.common %>
           <p><%= policy.process(user.bio) %></p>
           <p><%= Sanitize::Policy::HTMLSanitizer.common.process(params["q"]) %></p>
+          ECR
+      end
+
+      it "does not count the output of a Sanitize policy inside a longer text as request data" do
+        expect_no_issues medium, <<-'ECR', path: path
+          <p><%= "<b>#{Sanitize::Policy::HTMLSanitizer.common.process(params["q"])}</b>" %></p>
+          ECR
+      end
+
+      it "accepts a number read from JSON" do
+        expect_no_issues low, <<-ECR, path: path
+          <p><%= item["count"].as_i %></p>
           ECR
       end
 
@@ -490,6 +641,10 @@ module Ameba::Rule::Security
           ECR
       end
 
+      it "accepts a template in another encoding" do
+        expect_no_issues low, "<p>caf\xE9</p>", path: path
+      end
+
       it "skips other double extensions" do
         %w[json xml yml cr txt js css md].each do |extension|
           expect_no_issues low, <<-ECR, path: "views/page.#{extension}.ecr"
@@ -535,17 +690,11 @@ module Ameba::Rule::Security
       end
 
       it "treats a fallback with a text field side as a text field" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <p><%= "none" || user.name %></p>
                # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           <p><%= user.name || user.login %></p>
                # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-          ECR
-      end
-
-      it "keeps a fallback between locals named like text fields at medium confidence" do
-        expect_no_issues subject, <<-ECR, path: path
-          <p><%= title || name %></p>
           ECR
       end
     end

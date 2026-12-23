@@ -24,6 +24,7 @@ module Ameba::Rule::Security
     sourced = without_files(SqlInterpolation.from_yaml("ExtraSources: [current_input]"))
     sanitized = without_files(SqlInterpolation.from_yaml("Sanitizers: [Shield.wrap]"))
     medium_rule = -> { without_files(SqlInterpolation.from_yaml("MinConfidence: Medium")) }
+    low_rule = -> { without_files(SqlInterpolation.from_yaml("MinConfidence: Low")) }
     low = without_files(SqlInterpolation.from_yaml("MinConfidence: Low"))
     ignoring = without_files(SqlInterpolation.from_yaml("{IgnoredNames: [label], MinConfidence: Medium}"))
 
@@ -31,6 +32,7 @@ module Ameba::Rule::Security
       it "does not report the data after it" do
         expect_no_issues subject, <<-'CRYSTAL'
           db.exec("INSERT INTO events FORMAT JSONEachRow #{params["row"]}")
+          db.exec("INSERT INTO events FORMAT ORC #{params["row"]}")
           CRYSTAL
       end
 
@@ -78,6 +80,34 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      %w[from as is in not like ilike between where and or on join left inner group order having limit union asc desc].each do |word|
+        it "flags an insert with #{word} after a column called format" do
+          source = Ameba::Source.new(%(db.exec("insert into archive (kind) select b.format #{word} \#{params["v"]}")), "src/sample.cr")
+          subject.test(source)
+          source.issues.map(&.message).should eq [request_msg]
+        end
+      end
+
+      it "flags an insert with a column called format at the end of a line" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.exec("insert into archive (id)
+            select id from books where format
+            between 'a' and '#{params["last"]}'")
+                             # ^^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "flags an insert in a heredoc that selects a column called format" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.exec(<<-SQL)
+            insert into archive (title, format)
+            select title, format
+            from books where id = #{params["id"]}
+                                  # ^^^^^^^^^^^^ error: %{request_msg}
+          SQL
+          CRYSTAL
+      end
+
       it "does not change the word elsewhere" do
         expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
           db.query("select format('%s', name) from users where id = #{params["id"]}")
@@ -89,6 +119,141 @@ module Ameba::Rule::Security
         expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
           db.query("select * from users where format = 'x' and id = #{params["id"]}")
                                                                     # ^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+    end
+
+    describe "text that the parser splits" do
+      it "reads words that an escape separates" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.exec("insert\ninto users (name) values (#{params["name"]})")
+                                                     # ^^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "reads words that stand in neighbouring literals" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.exec("insert " \
+                  "into users (name) values (#{params["name"]})")
+                                             # ^^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "reads brackets inside a percent literal" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.query(%(where t.id in (#{params["ids"]})))
+                                    # ^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "does not join words that an interpolation separates" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          puts "insert #{params["coin"]} into the slot"
+          CRYSTAL
+      end
+
+      it "flags a value next to a character that is written as bytes" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.query("select id from users where name = '\xE2\x82\xAC #{params["name"]}'")
+                                                                    # ^^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+    end
+
+    describe "a list after in" do
+      [
+        %q(and id in (#{params["v"]})),
+        %q(status in (#{params["v"]})),
+        %q((data ->> 'id')::int in (#{params["v"]})),
+        %q(payload ->> 'kind' in (#{params["v"]})),
+        %q(#{joiner} author_id in (#{params["v"]})),
+        %q(id #{negation}in (#{params["v"]})),
+        %q( in (#{params["v"]})),
+        %q(CREATE TABLE a PARTITION OF events FOR VALUES IN ('#{params["v"]}')),
+        %q(id NOT IN (#{params["v"]})),
+      ].each do |text|
+        it "reports #{text}" do
+          source = Ameba::Source.new(%(clause = "#{text}"), "src/sample.cr")
+          subject.test(source)
+          source.issues.map(&.message).should eq [request_msg]
+        end
+      end
+
+      it "does not flag a word that only ends with in" do
+        expect_no_issues low, <<-'CRYSTAL'
+          message = "Please try the opt-in (#{params["status"]})"
+          message = "No such built-in (#{params["name"]})"
+          message = "Admin (#{params["name"]})"
+          CRYSTAL
+      end
+    end
+
+    describe "markup" do
+      it "does not flag a page with form fields" do
+        expect_no_issues low, <<-'CRYSTAL'
+          page = <<-HTML
+            <!doctype html>
+            <select name="from">#{params["options"]}</select>
+            HTML
+          CRYSTAL
+      end
+
+      it "does not flag a script" do
+        expect_no_issues low, <<-'CRYSTAL'
+          script = "<SCRIPT>update(#{params["count"]}); set(1)</SCRIPT>"
+          CRYSTAL
+      end
+
+      it "does not flag an XML document" do
+        expect_no_issues low, <<-'CRYSTAL'
+          query = "<?xml version='1.0'?><select>#{params["name"]}</select><from/>"
+          CRYSTAL
+      end
+
+      it "does not flag a tag after an interpolation" do
+        expect_no_issues low, <<-'CRYSTAL'
+          page = "#{header}\n</div><select name=\"from\">#{params["options"]}</select>"
+          CRYSTAL
+      end
+
+      it "does not flag text in a tag with attributes, without content or with an interpolated name" do
+        expect_no_issues low, <<-'CRYSTAL'
+          page = "<p class='seat'>Select a seat from #{params["row"]}</p>"
+          page = "<br/>Select a seat from #{params["row"]}"
+          page = "<h#{level}>Select a seat from #{params["row"]}</h#{level}>"
+          page = "<seat-map>Select a seat from #{params["row"]}</seat-map>"
+          page = "<x:seat>Select a seat from #{params["row"]}</x:seat>"
+          CRYSTAL
+      end
+
+      it "flags SQL that stores markup" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          db.exec("insert into pages (html) values ('<p>#{params["body"]}</p>')")
+                                                        # ^^^^^^^^^^^^^^ error: %{request_msg}
+          db.exec("update t set body = '<b>#{params["body"]}</b>'")
+                                           # ^^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "flags a comparison with an interpolated column" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          clause = "#{column} < 5 and id in (#{params["ids"]})"
+                                             # ^^^^^^^^^^^^^ error: %{request_msg}
+          clause = "#{column} <> '' and id in (#{params["ids"]})"
+                                               # ^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "flags a comparison without blanks" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          clause = "#{column}<now() and id in (#{params["ids"]})"
+                                               # ^^^^^^^^^^^^^ error: %{request_msg}
+          clause = "#{column}<t.max and id in (#{params["ids"]})"
+                                               # ^^^^^^^^^^^^^ error: %{request_msg}
+          clause = "#{column}<? and id in (#{params["ids"]})"
+                                           # ^^^^^^^^^^^^^ error: %{request_msg}
+          clause = "#{column}<updated_at::date and id in (#{params["ids"]})"
+                                                          # ^^^^^^^^^^^^^ error: %{request_msg}
           CRYSTAL
       end
     end
@@ -501,6 +666,56 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "does not flag placeholders for a list from the request" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          ids = params["ids"].split(",")
+          db.query("select id from users where id in (#{ids.map { "?" }.join(", ")})", args: ids)
+          db.query("select id from users where id in (#{ids.join(", ") { "?" }})", args: ids)
+          db.query("select id from users where id in (#{ids.map_with_index { |_, i| "$#{i + 1}" }.join(", ")})", args: ids)
+          CRYSTAL
+      end
+
+      it "does not flag a number conversion in a block" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          ids = params["ids"].split(",").map(&.to_i64)
+          limit = params["limit"]?.try(&.to_i) || 10
+          db.query("select id from users where id in (#{ids.join(",")}) limit #{limit}")
+          CRYSTAL
+      end
+
+      it "flags request data that a block returns" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          sort = params["sort"]?.try(&.downcase)
+          order = %w[name age].map { |column| "#{column} #{sort}" }.join(", ")
+          db.query("select id from users order by #{order}")
+                                                  # ^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "flags request data that a block reads as a list" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          ids = params["ids"]?.try { |text| Array(String).from_json(text) } || [] of String
+          db.query("select id from users where id in (#{ids.join(",")})")
+                                                      # ^^^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "does not flag a column that a block selects by a request value" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          sort = params["sort"]?.try { |name| COLUMNS.find { |column| column == name } } || "id"
+          order = params["dir"]?.try { |value| DIRECTIONS.any? { |known| known == value } ? "desc" : "asc" }
+          db.query("select id from users order by #{sort} #{order}")
+          CRYSTAL
+      end
+
+      it "flags a request value that replaces a missing column" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          sort = params["sort"]?.try { |name| COLUMNS.find { |column| column == name } || name }
+          db.query("select id from users order by #{sort}")
+                                                  # ^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
       it "does not flag a value of unknown origin without quotes" do
         expect_no_issues medium, <<-'CRYSTAL'
           def find(order : String)
@@ -806,6 +1021,14 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a value that a call from ExtraSources hands to its block" do
+        rule = without_files(SqlInterpolation.from_yaml("ExtraSources: [Uploads.map]"))
+        expect_issue rule, <<-'CRYSTAL', request_msg: request_msg
+          Uploads.map(env) { |row| db.query("select id from users where name = #{row}") }
+                                                                               # ^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
       it "does not report the value at high confidence without ExtraSources" do
         expect_no_issues subject, <<-'CRYSTAL'
           db.query("select id from users where name = '#{ctx.current_input}'")
@@ -884,6 +1107,18 @@ module Ameba::Rule::Security
         reported.call(SqlInterpolation.new, "Users.find_all(params[\"ids\"].split(\",\"))", files).size.should eq 1
       end
 
+      it "reports a method with text that is not valid UTF-8" do
+        files = {"src/users.cr" => "module Users\n  def self.find_by_name(name)\n    DB.query(\"select * from users where name = '\\x89\#{name}'\")\n  end\nend"}
+        reported.call(SqlInterpolation.new, "Users.find_by_name(params[\"name\"])", files).size.should eq 1
+      end
+
+      it "reports request data next to a long file that repeats a SQL word" do
+        code = "DB.query(\"select * from users where name = '\#{params[\"name\"]}'\")"
+        long_file = ->(line : String) { {"src/page.cr" => "def page(name)\n  \"#{line * 5_000}\#{name}\"\nend"} }
+        reported.call(SqlInterpolation.new, code, long_file.call("show item\n")).size.should eq 1
+        reported.call(SqlInterpolation.new, code, long_file.call("select item\n")).size.should eq 1
+      end
+
       it "reports one entry for each argument" do
         files = {"src/users.cr" => "module Users\n  def self.find_by(a, b)\n    DB.query(\"select * from users where a = '\#{a}' and b = '\#{b}'\")\n  end\nend"}
         reported.call(SqlInterpolation.new, "Users.find_by(params[\"a\"], params[\"b\"])", files).size.should eq 2
@@ -926,6 +1161,16 @@ module Ameba::Rule::Security
         }
         reported.call(SqlInterpolation.new, "first(params[\"name\"])", files).should be_empty
         reported.call(SqlInterpolation.new, "second(params[\"name\"])", files).size.should eq 1
+      end
+
+      it "does not follow a parameter that goes through another call" do
+        files = {"src/users.cr" => "module Users\n  def self.find_by_name(name)\n    DB.query(\"select * from users where name = \#{quoted(name)}\")\n  end\n\n  def self.quoted(value)\n    \"'\#{value}'\"\n  end\nend"}
+        reported.call(low_rule.call, "Users.find_by_name(params[\"name\"])", files).should be_empty
+      end
+
+      it "does not follow a list whose elements go through another call" do
+        files = {"src/posts.cr" => "module Posts\n  def self.by_tags(tags)\n    DB.query(\"select * from posts where tag in (\#{tags.map { |tag| quoted(tag) }.join(\",\")})\")\n  end\nend"}
+        reported.call(low_rule.call, "Posts.by_tags(params[\"tags\"].split(\",\"))", files).should be_empty
       end
 
       it "does not report values that are not request data" do
@@ -978,6 +1223,19 @@ module Ameba::Rule::Security
         it "reports it after a conditional overwrite" do
           reported.call(SqlInterpolation.new, call, method_with.call("    name = \"bob\" if name.empty?\n#{query}")).size.should eq 1
           reported.call(SqlInterpolation.new, call, method_with.call("    unless name\n      name = \"bob\"\n    end\n#{query}")).size.should eq 1
+        end
+
+        it "does not report it in the branch that overwrites it" do
+          branch = "    if name.empty?\n      name = \"bob\"\n#{query}\n    end"
+          reported.call(SqlInterpolation.new, call, method_with.call(branch)).should be_empty
+          reported.call(SqlInterpolation.new, call, method_with.call("#{branch}\n#{query}")).size.should eq 1
+        end
+
+        it "does not report it in a heredoc after the overwrite" do
+          text = "DB.query(<<-SQL)\n  select * from users where name = '\#{name}'\n  SQL"
+          reported.call(SqlInterpolation.new, call, method_with.call("name = \"bob\"\n#{text}")).should be_empty
+          reported.call(SqlInterpolation.new, call, method_with.call("if short?\nname = \"bob\"\n#{text}\nend")).should be_empty
+          reported.call(SqlInterpolation.new, call, method_with.call("name = \"bob\" if short?\n#{text}")).size.should eq 1
         end
 
         it "reports it after an overwrite with ||=" do

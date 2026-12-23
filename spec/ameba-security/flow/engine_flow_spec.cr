@@ -176,6 +176,17 @@ module Ameba::Security::Flow
         indirect_of("sink(ENV.fetch(params[\"x\"], \"a\"))").should be_nil
       end
 
+      it "reports an indirect origin for a block that hands request data to such a call" do
+        reach_of("sink(params[\"x\"].try { |x| helper(x) })").should eq({"params[\"x\"]", false})
+        reach_of("sink(params[\"x\"].try { |x| TABLE[x] })").should be_nil
+        reach_of("sink(params[\"x\"].try { |x| File.join(\"a\", x) })").should eq({"params[\"x\"]", true})
+      end
+
+      it "reports an indirect origin for the parameter of a block when such a call gets request data" do
+        reach_of("Pool.map(params[\"x\"]) { |x| sink(x) }").should eq({"params[\"x\"]", false})
+        reach_of("sink(Pool.map(params[\"x\"]) { |x| x })").should eq({"params[\"x\"]", false})
+      end
+
       it "keeps calls on a request value direct" do
         origin_of("sink(params[\"x\"].strip.downcase)").should eq "params[\"x\"]"
       end

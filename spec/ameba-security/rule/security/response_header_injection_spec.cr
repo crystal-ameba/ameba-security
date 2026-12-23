@@ -137,6 +137,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "ignores a check inside the write" do
+        expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
+          def show(env)
+            type = env.params.query["type"]
+            env.response.content_type = type.in?(ALLOWED_TYPES) ? type : "text/plain"
+                                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
       it "ignores a check that comes after the write" do
         expect_issue subject, <<-CRYSTAL, msg: high % "Content-Type"
           def show(env)

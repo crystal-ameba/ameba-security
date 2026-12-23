@@ -40,5 +40,19 @@ module Ameba::Security::Flow
       options.hint_matches?("a danger b").should be_true
       options.hint_matches?("safe").should be_false
     end
+
+    describe "with a regex that gives up on a text" do
+      exhausting = /\A(?:\w+\s?)+\z/
+      text = "danger " * 20 + "!"
+
+      it "takes the text for a match" do
+        HelperOptions.new(hint: exhausting).hint_matches?(text).should be_true
+      end
+
+      it "takes the file for a candidate" do
+        node_test = ->(node : Crystal::ASTNode) { node.is_a?(Crystal::StringLiteral) && node.value.matches?(exhausting) }
+        HelperOptions.new(node_test: node_test).candidate_in?(Crystal::StringLiteral.new(text)).should be_true
+      end
+    end
   end
 end

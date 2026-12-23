@@ -44,7 +44,7 @@ module Ameba::Rule::Security
     CONTROL_RANGES = {0x202A..0x202E, 0x2066..0x2069}
 
     protected def examine(source : Source) : Nil
-      source.lines.each_with_index do |line, index|
+      source.code.each_line.with_index do |line, index|
         next unless column = line.each_char.index { |char| control?(char) }
 
         report(source, {index + 1, column + 1}, MSG, Confidence::High)

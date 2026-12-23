@@ -1,8 +1,16 @@
 module Ameba::Security::Flow
-  record Assignment, value : Crystal::ASTNode, frame : Frame, unconditional : Bool = false do
-    def complete_before?(location : Crystal::Location) : Bool
-      finish = value.end_location
-      unconditional && !finish.nil? && Flow.position(finish) < Flow.position(location)
+  # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
+  record Assignment, value : Crystal::ASTNode, frame : Frame, statements : Crystal::Expressions? = nil do
+    def replaces?(node : Crystal::ASTNode) : Bool
+      list = statements
+      return false if list.nil?
+
+      later = list.expressions.skip_while { |statement| !holds?(statement, value) }.skip(1)
+      later.any? { |statement| holds?(statement, node) }
+    end
+
+    private def holds?(statement : Crystal::ASTNode, node : Crystal::ASTNode) : Bool
+      NodeFinder.found_in?(statement, &.same?(node))
     end
   end
 
@@ -27,12 +35,14 @@ module Ameba::Security::Flow
     end
 
     def overwritten_before?(node : Crystal::ASTNode) : Bool
-      location = node.location
-      !location.nil? && assignments.any?(&.complete_before?(location))
+      assignments.any?(&.replaces?(node))
     end
   end
 
   class Frame
+    # The last block parameter of these methods is a number, so it is declared without the call it comes from.
+    INDEX_METHODS = %w[each_with_index map_with_index map_with_index!]
+
     getter node : Crystal::ASTNode
     getter parent : Frame?
     getter helpers : HelperIndex
@@ -41,6 +51,16 @@ module Ameba::Security::Flow
     getter annotations : Array(Crystal::Annotation)
     @request_declarations : RequestDeclarations?
     @constants : ConstantTable?
+
+    def self.parameter_names(block : Crystal::Block) : Array(String)
+      unpacks = block.unpacks
+      names = Array(String).new
+      block.args.each_with_index do |arg, index|
+        names << arg.name unless unpacks.try(&.has_key?(index))
+      end
+      unpacks.try &.each_value(&.accept(UnpackNames.new(names)))
+      names
+    end
 
     def initialize(
       @node,
@@ -88,6 +108,15 @@ module Ameba::Security::Flow
       Frame.new(node, self)
     end
 
+    def child(block : Crystal::Block, owner : Crystal::Call) : Frame
+      frame = child(block)
+      index = index_name(block, owner)
+      Frame.parameter_names(block).each do |name|
+        frame.declare(name, Binding::Kind::BlockParameter, name == index ? nil : owner)
+      end
+      frame
+    end
+
     def ancestors : Array(Crystal::ASTNode)
       (parent.try(&.ancestors) || Array(Crystal::ASTNode).new) + enclosing
     end
@@ -119,10 +148,28 @@ module Ameba::Security::Flow
       bindings[name] ||= Binding.new(name, kind, self, owner)
     end
 
-    def assign(name : String, value : Crystal::ASTNode, unconditional : Bool = false) : Binding
+    def assign(name : String, value : Crystal::ASTNode, statements : Crystal::Expressions? = nil) : Binding
       binding = lookup(name) || declare(name)
-      binding.assignments << Assignment.new(value, self, unconditional)
+      binding.assignments << Assignment.new(value, self, statements)
       binding
+    end
+
+    private def index_name(block : Crystal::Block, owner : Crystal::Call) : String?
+      block.args.last.name if block.args.size > 1 && owner.name.in?(INDEX_METHODS)
+    end
+
+    private class UnpackNames < Crystal::Visitor
+      def initialize(@names : Array(String))
+      end
+
+      def visit(node : Crystal::Var)
+        @names << node.name
+        false
+      end
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
     end
   end
 end

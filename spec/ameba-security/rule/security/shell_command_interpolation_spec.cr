@@ -475,6 +475,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows a number read from JSON" do
+        expect_no_issues medium, <<-'CRYSTAL'
+          data = JSON.parse(params["data"])
+          system("sleep #{data["seconds"].as_i}")
+          CRYSTAL
+      end
+
       it "allows sizes and digests" do
         expect_no_issues medium, <<-'CRYSTAL'
           system("head -c #{data.size} #{path.hexdigest}")
@@ -554,10 +561,43 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "reports a string read from JSON in the request with high confidence" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          data = JSON.parse(params["data"])
+          system("cd #{data["dir"].as_s}")
+               # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "reports request data mixed with other values with high confidence" do
         expect_issue subject, <<-'CRYSTAL', msg: request_msg
           system("cd #{ENV["HOME"]} #{params["dir"]} #{other}")
                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports an element of request data with high confidence, but not its index" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          params["names"].split(",").each_with_index do |name, index|
+            system("mkdir out-#{index}")
+            system("convert #{name} out-#{index}.png")
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports request data put between quotes in a block with high confidence" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          names = params["names"].split(",")
+          system("rm #{names.map { |name| "'#{name}'" }.join(" ")}")
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not report request data wrapped in Process.quote in a block by default" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          names = params["names"].split(",")
+          system("rm #{names.map { |name| Process.quote(name) }.join(" ")}")
           CRYSTAL
       end
 

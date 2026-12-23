@@ -1,4 +1,6 @@
 module Ameba::Security::Support::RequestData
+  HEADER_LOOKUPS = %w[[] []? fetch get get?]
+
   @[YAML::Field(ignore: true)]
   protected getter request_source : Flow::RequestSource { Flow::RequestSource.new(Flow::CallPatternSet.from_config(extra_sources)) }
 

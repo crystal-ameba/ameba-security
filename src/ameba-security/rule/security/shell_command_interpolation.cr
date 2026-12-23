@@ -127,9 +127,9 @@ module Ameba::Rule::Security
     private def shell_script(call : Crystal::Call) : Crystal::ASTNode?
       words = command_words(call)
       shell = words.first?
-      return unless shell.is_a?(Crystal::StringLiteral) && File.basename(shell.value).in?(shells)
+      return unless shell.is_a?(Crystal::StringLiteral) && shell.value.rpartition('/').last.in?(shells)
 
-      option = words.index { |word| word.is_a?(Crystal::StringLiteral) && word.value.matches?(SCRIPT_OPTION) }
+      option = words.index { |word| word.is_a?(Crystal::StringLiteral) && word.value.scrub.matches?(SCRIPT_OPTION) }
       option.try { |index| words[index + 1]? }
     end
 

@@ -107,7 +107,7 @@ module Ameba::Security::Support::FileCalls
     return entry unless entry.moded
 
     mode = call.named_args.try(&.find { |argument| argument.name == MODE_ARGUMENT }).try(&.value) || call.args[MODE_POSITION]?
-    writing = mode.is_a?(Crystal::StringLiteral) && WRITE_MODE.matches?(mode.value)
+    writing = mode.is_a?(Crystal::StringLiteral) && WRITE_MODE.matches?(mode.value.scrub)
     writing ? entry.copy_with(kind: Kind::Write) : entry
   end
 end

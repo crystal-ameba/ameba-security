@@ -12,12 +12,13 @@ module Ameba::Rule::Security
   # `String.build` and `<<` chains are not.
   #
   # With default settings the rule reports request data only (the raw path,
-  # query and method, and request data that went through a method the rule
-  # cannot see into, are medium). Any other unescaped value is low, so
-  # `MinConfidence: Low` turns the rule into an audit of every string that
-  # builds HTML. `to_json` is not an HTML escape, so it has the level of the
-  # value it is called on, and a value escaped with `HTML.escape` inside a
-  # script block is reported one level lower.
+  # query and method and the `Host` and `User-Agent` headers of the visitor's
+  # own request, and request data that went through a method the rule cannot see
+  # into, are medium). Any other unescaped value is low, so `MinConfidence: Low`
+  # turns the rule into an audit of every string that builds HTML. `to_json` is
+  # not an HTML escape, so it has the level of the value it is called on, and a
+  # value escaped with `HTML.escape` inside a script block is reported one level
+  # lower.
   #
   # The names in `EscapeHelpers`, `Sanitizers`, `RouteHelperSuffixes` and
   # `SafeNames` are common naming conventions, not standard library methods:
@@ -76,7 +77,12 @@ module Ameba::Rule::Security
       sup svg table tbody td template textarea tfoot th thead time title tr track u ul var video wbr
     ]
 
-    private record Finding, piece : Crystal::ASTNode, confidence : Confidence, message : String
+    private record Finding, piece : Crystal::ASTNode, confidence : Confidence, message : String do
+      # At the same level, an unescaped value matters more than an escaped one in a script block.
+      def rank : {Confidence, Int32}
+        {confidence, message == MSG_SCRIPT ? 0 : 1}
+      end
+    end
 
     private record Tag, name : String, closing : Bool do
       def script? : Bool
@@ -95,7 +101,7 @@ module Ameba::Rule::Security
     private def check(source : Source, node : Crystal::ASTNode, frame : Flow::Frame) : Nil
       return if nested?(frame)
 
-      finding = findings(Flow.pieces(node), frame).max_by?(&.confidence)
+      finding = findings(Flow.pieces(node), frame).max_by?(&.rank)
       report(source, finding.piece, finding.message, finding.confidence) if finding
     end
 
@@ -139,7 +145,7 @@ module Ameba::Rule::Security
       return unless start
 
       tag = text[start..]
-      match = TAG_PATTERN.match(tag) || return
+      match = TAG_PATTERN.match(tag.scrub) || return
 
       name = match[1].downcase
       Tag.new(name, tag.starts_with?(CLOSING_TAG)) if name.in?(ELEMENTS) || name.includes?(CUSTOM_MARK)

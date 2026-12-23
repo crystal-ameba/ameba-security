@@ -73,6 +73,8 @@ module Ameba::Security::Support::HtmlSafety
   STDLIB_RAW_MEMBERS    = %w[path query resource uri method]
   FRAMEWORK_RAW_MEMBERS = %w[full_path]
   RAW_REQUEST_MEMBERS   = STDLIB_RAW_MEMBERS + FRAMEWORK_RAW_MEMBERS
+  HEADERS_MEMBER        = "headers"
+  VISITOR_HEADERS       = %w[host user-agent]
   VALUE_GETTERS         = %w[
     []? dig? get? first? last? min? max? min_by? max_by? minmax? minmax_by? minmax_of? min_of? max_of? reduce?
     first_key? first_value? last_key? last_value? key_for? byte_at? byte_slice? lchop? rchop? hexbytes? pop? shift?
@@ -87,6 +89,46 @@ module Ameba::Security::Support::HtmlSafety
 
   record RequestFinding, confidence : Confidence, direct : Bool, escaped : Bool
 
+  def self.raw_request_member?(origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    node = origin
+    while node.is_a?(Crystal::Call) && (receiver = node.obj)
+      return node.name.in?(RAW_REQUEST_MEMBERS) if Flow::Roots.request?(receiver, frame)
+
+      node = receiver
+    end
+    false
+  end
+
+  # Adds the request data that another site cannot choose for a visitor.
+  class VisitorDataSet < Flow::CallPatternSet
+    def initialize(@inner : Flow::CallPatternSet)
+      super()
+    end
+
+    def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      @inner.matches?(node, frame) || HtmlSafety.raw_request_member?(node, frame) || visitor_header?(node, frame)
+    end
+
+    private def visitor_header?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && node.name.in?(HEADER_LOOKUPS)
+      return false if node.block || node.block_arg
+
+      headers, arguments = node.obj, Flow.argument_values(node)
+      return false unless arguments.size == 1 && visitor_header_name?(arguments.first)
+
+      headers.is_a?(Crystal::Call) && headers.name == HEADERS_MEMBER && own_request?(headers.obj, frame)
+    end
+
+    private def visitor_header_name?(node : Crystal::ASTNode) : Bool
+      node.is_a?(Crystal::StringLiteral) && node.value.downcase.in?(VISITOR_HEADERS)
+    end
+
+    # A request in a variable can be one of a list, sent by somebody else.
+    private def own_request?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+      node.is_a?(Crystal::Call) && node.name == Flow::Roots::REQUEST_MEMBER && Flow::Roots.request?(node, frame)
+    end
+  end
+
   @[YAML::Field(ignore: true)]
   private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
 
@@ -94,12 +136,12 @@ module Ameba::Security::Support::HtmlSafety
   private getter escape_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(escape_helpers) }
 
   @[YAML::Field(ignore: true)]
-  private getter html_tracer : Flow::Tracer do
-    Flow::Tracer.new(
-      request_sources,
-      SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + sanitizers))
-    )
+  private getter html_stops : Flow::CallPatternSet do
+    SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + sanitizers))
   end
+
+  @[YAML::Field(ignore: true)]
+  private getter html_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, html_stops) }
 
   @[YAML::Field(ignore: true)]
   private getter script_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
@@ -110,7 +152,7 @@ module Ameba::Security::Support::HtmlSafety
     return if reach.route.through_call? && html_safe?(expression, frame, script)
 
     level = reach.direct ? Confidence::High : Confidence::Medium
-    level = level.lower || Confidence::Low if raw_request_member?(reach.origin, frame) || whole_parameters?(expression, reach.origin, frame)
+    level = level.lower || Confidence::Low if hard_to_exploit?(expression, reach.origin, frame, script)
     escaped = script && html_tracer.reach(expression, frame).nil?
     level = level.lower || Confidence::Low if escaped
     RequestFinding.new(level, reach.direct, escaped)
@@ -132,14 +174,14 @@ module Ameba::Security::Support::HtmlSafety
     end
   end
 
-  private def raw_request_member?(origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
-    node = origin
-    while node.is_a?(Crystal::Call) && (receiver = node.obj)
-      return node.name.in?(RAW_REQUEST_MEMBERS) if Flow::Roots.request?(receiver, frame)
-
-      node = receiver
+  private def hard_to_exploit?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+    # The tracer returns the first request data, so a raw path would hide a parameter printed after it.
+    printed = HtmlSafety.raw_request_member?(origin, frame) ? Flow.opened_pieces(expression, frame) : [{expression, frame}]
+    tracer = Flow::Tracer.new(request_sources, VisitorDataSet.new(script ? sanitizer_patterns : html_stops))
+    printed.all? do |piece, piece_frame|
+      reach = tracer.reach(piece, piece_frame)
+      reach.nil? || whole_parameters?(piece, reach.origin, piece_frame)
     end
-    false
   end
 
   private def whole_parameters?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame) : Bool

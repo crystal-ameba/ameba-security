@@ -31,9 +31,10 @@ module Ameba::Rule::Security
   # And has to be written as the following:
   #
   # ```
+  # root = File.expand_path(target).rchop('/')
   # reader.each_entry do |entry|
-  #   path = File.expand_path(entry.filename, target)
-  #   raise "invalid entry" unless path.starts_with?(target + File::SEPARATOR)
+  #   path = File.expand_path(entry.filename, root)
+  #   raise "invalid entry" unless path.starts_with?(root + File::SEPARATOR)
   #   File.write(path, entry.io.gets_to_end)
   # end
   # ```

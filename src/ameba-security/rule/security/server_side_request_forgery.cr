@@ -4,12 +4,14 @@ module Ameba::Rule::Security
   # A rule that disallows using request data as the address of an outbound HTTP request.
   #
   # The server then fetches whatever address the client names, including
-  # internal services. Class-level calls of `HTTP::Client`, `Crest` and
-  # `Halite` are checked with the verbs each documents, also the Halite
-  # chains that end in a verb (`Halite.headers(...).get(url)`) and a `URI`
-  # built from request data. Calls on a client object are not covered. An
-  # address whose scheme and host are fixed before the first dynamic part
-  # (for example a constant that holds them, followed by `/`) is not reported.
+  # internal services. Class-level calls of `HTTP::Client`, `Crest` and `Halite`
+  # are checked with the verbs each documents, also the Halite chains that end
+  # in a verb (`Halite.headers(...).get(url)`) and a `URI` built from request
+  # data. Calls on a client object are not covered. Request data after a fixed
+  # host is not reported. A host is fixed when it is a literal, a constant or a
+  # setting and is followed by `/`, `?` or `#`. The result of another method
+  # that gets no request data is trusted as a host, and so is an instance
+  # variable that another method sets.
   #
   # With default settings request data that is seen reaching the address is
   # reported. A value that went through a project method, or into a `gsub`
@@ -84,7 +86,8 @@ module Ameba::Rule::Security
 
     STRING_CONVERSION = "to_s"
 
-    CLOSED_HOST = /\A[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]+\//
+    # `//` or `:/` after an unknown start may still belong to the scheme.
+    CLOSED_HOST = /\A(?:[^\/?#]*\/\/[^\/?#]+|\0[^\/?#]*(?!\/\/)(?<!:))[\/?#]/
     MAX_DEPTH   = 8
 
     @[YAML::Field(ignore: true)]
@@ -96,6 +99,12 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer do
       Flow::Tracer.new(request_sources, sanitizer_patterns, argument_methods: Flow::Tracer::JOINING_METHODS)
+    end
+
+    # No method is neutral in a host: a number from the request still chooses the port or the machine.
+    @[YAML::Field(ignore: true)]
+    private getter host_tracer : Flow::Tracer do
+      Flow::Tracer.new(request_sources, sanitizer_patterns, neutral_methods: Array(String).new)
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
@@ -180,43 +189,37 @@ module Ameba::Rule::Security
 
     private def fixed_host?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
-      return closed_host?(node, frame, depth) if Flow.composed?(node)
-      return false unless node.is_a?(Crystal::Var)
+      return closed_host?(node, frame) if Flow.composed?(node)
+      return false if !node.is_a?(Crystal::Var) || incoming_request_data?(node, frame)
 
       assignments = frame.assignments(node.name)
       !assignments.empty? && assignments.all? { |assignment| fixed_host?(assignment.value, assignment.frame, depth + 1) }
     end
 
-    private def closed_host?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
-      prefix = String.build do |text|
-        Flow.pieces(node).each do |piece|
-          literal = literal_text(piece, frame, depth)
-          break unless literal
+    private def incoming_request_data?(variable : Crystal::Var, frame : Flow::Frame) : Bool
+      binding = frame.lookup(variable.name)
+      return false if binding.nil? || binding.kind.local? || binding.overwritten_before?(variable)
 
-          text << literal
-        end
-      end
-      CLOSED_HOST.matches?(prefix)
+      !tracer.reach(variable, frame).nil?
     end
 
-    private def literal_text(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : String?
-      return if depth > MAX_DEPTH
+    private def closed_host?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      prefix = Flow.opened_pieces(node, frame).take_while { |piece, piece_frame| !request_data?(piece, piece_frame) }
+      CLOSED_HOST.matches?(Flow.text(prefix.map(&.first)))
+    end
 
-      case node
-      when Crystal::StringLiteral then node.value
-      when Crystal::Path
-        value = frame.constants.resolve(node)
-        literal_text(value, frame, depth + 1) unless value.same?(node)
-      when Crystal::Var
-        assignments = frame.assignments(node.name)
-        assignment = assignments.first?
-        literal_text(assignment.value, assignment.frame, depth + 1) if assignment && assignments.size == 1
-      else
-        return unless Flow.composed?(node)
+    private def request_data?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      # The tracer does not follow what a method assigns to its own parameter.
+      ([{piece, frame}] + traced_nodes(piece, frame, 0)).any? do |node, node_frame|
+        !host_tracer.reach(node, node_frame).nil? || request_data_in_block?(node, node_frame)
+      end
+    end
 
-        pieces = Flow.pieces(node)
-        parts = pieces.compact_map { |piece| literal_text(piece, frame, depth + 1) }
-        parts.join if parts.size == pieces.size
+    private def request_data_in_block?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      Flow::NodeFinder.found_in?(piece) do |node|
+        next false unless node.is_a?(Crystal::Call) && (block = node.block)
+
+        Flow::NodeFinder.found_in?(block.body) { |part| !host_tracer.reach(part, frame).nil? }
       end
     end
 

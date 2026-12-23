@@ -374,6 +374,33 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a request parameter after the raw path" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          def show(request)
+            raw "#{request.path}?q=#{params["q"]}"
+                                   # ^^^^^^^^^^^ error: %{msg}
+            raw request.path + params["q"]
+                             # ^^^^^^^^^^^ error: %{msg}
+            link = "#{request.path}#{request.query_params["q"]}"
+            raw link
+              # ^^^^ error: %{msg}
+            page = "#{request.path}?#{request.query_params}&x=#{params["x"]}"
+            raw page
+              # ^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports the User-Agent header one level below other request data" do
+        expect_no_issues subject, <<-CRYSTAL
+          raw request.headers["User-Agent"]
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: request_msg
+          raw request.headers["User-Agent"]
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "reports request data that went through a method of the project one level lower" do
         expect_no_issues subject, <<-CRYSTAL
           def show(env)

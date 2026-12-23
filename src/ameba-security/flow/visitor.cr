@@ -137,7 +137,7 @@ module Ameba::Security::Flow
 
     private def enter(node : Crystal::Assign) : Bool
       node.value.accept(self)
-      record_assignment(node.target, node.value, method_statement?(node))
+      record_assignment(node.target, node.value, statement_list)
       false
     end
 
@@ -149,9 +149,11 @@ module Ameba::Security::Flow
 
     private def enter(node : Crystal::MultiAssign) : Bool
       node.values.each(&.accept(self))
+      paired = node.values.size == node.targets.size
       node.targets.each_with_index do |target, index|
-        values = node.values.size == node.targets.size ? [node.values[index]] : node.values
-        values.each { |value| record_assignment(target, value) }
+        next record_assignment(target, node.values[index], statement_list) if paired
+
+        node.values.each { |value| record_assignment(target, value) }
       end
       false
     end
@@ -172,22 +174,7 @@ module Ameba::Security::Flow
     end
 
     private def visit_block(block : Crystal::Block, owner : Crystal::Call) : Nil
-      within(@frame.child(block)) do
-        block_parameter_names(block).each do |name|
-          @frame.declare(name, Binding::Kind::BlockParameter, owner)
-        end
-        block.body.accept(self)
-      end
-    end
-
-    private def block_parameter_names(block : Crystal::Block) : Array(String)
-      unpacks = block.unpacks
-      names = Array(String).new
-      block.args.each_with_index do |arg, index|
-        names << arg.name unless unpacks.try(&.has_key?(index))
-      end
-      unpacks.try &.each_value(&.accept(UnpackNames.new(names)))
-      names
+      within(@frame.child(block, owner)) { block.body.accept(self) }
     end
 
     private def declare_parameters(args : Array(Crystal::Arg), kind : Binding::Kind) : Nil
@@ -196,17 +183,13 @@ module Ameba::Security::Flow
       end
     end
 
-    private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode, unconditional : Bool = false) : Nil
-      @frame.assign(target.name, value, unconditional) if target.is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
+    private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode, statements : Crystal::Expressions? = nil) : Nil
+      @frame.assign(target.name, value, statements) if target.is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
     end
 
-    private def method_statement?(node : Crystal::ASTNode) : Bool
-      definition = @frame.node
-      return false unless definition.is_a?(Crystal::Def)
-
-      body = definition.body
-      statements = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
-      statements.any?(&.same?(node))
+    # The last enclosing node is the visited one.
+    private def statement_list : Crystal::Expressions?
+      @frame.enclosing[-2]?.as?(Crystal::Expressions)
     end
 
     private def within(frame : Frame, &) : Nil
@@ -214,20 +197,6 @@ module Ameba::Security::Flow
       @frame = frame
       yield
       @frame = outer
-    end
-
-    private class UnpackNames < Crystal::Visitor
-      def initialize(@names : Array(String))
-      end
-
-      def visit(node : Crystal::Var)
-        @names << node.name
-        false
-      end
-
-      def visit(node : Crystal::ASTNode)
-        true
-      end
     end
   end
 end

@@ -158,6 +158,77 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a local that holds a request parameter after the raw path" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          link = "#{request.path}?q=#{params["q"]}"
+          a = "<a href='#{link}'>"
+                        # ^^^^ error: %{msg}
+          item = "#{request.path}#{request.query_params["q"]}"
+          b = "<a href='#{item}'>"
+                        # ^^^^ error: %{msg}
+          page = "#{request.path}?#{request.query_params}&x=#{params["x"]}"
+          c = "<a href='#{page}'>"
+                        # ^^^^ error: %{msg}
+          text = request.path + params["q"]
+          d = "<p>#{text}</p>"
+                  # ^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports a local that holds the raw path without a request parameter one level lower" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          link = "#{request.path}?#{request.query}"
+          a = "<a href='#{link}'>"
+          page = "#{request.path}?#{request.query_params}"
+          b = "<a href='#{page}'>"
+          item = "#{request.path}?q=#{HTML.escape(params["q"])}"
+          c = "<a href='#{item}'>"
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', msg: request_msg
+          page = "#{request.path}?#{request.query_params}"
+          a = "<a href='#{page}'>"
+                        # ^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports the Host and User-Agent headers one level below other request data" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          ua = env.request.headers["User-Agent"]? || "none"
+          x = "<p>#{ua}</p>"
+          HTTP::Server.new do |context|
+            context.response.print "<li>#{context.request.headers["Host"]}</li>"
+          end
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', msg: request_msg
+          ua = env.request.headers["User-Agent"]? || "none"
+          x = "<p>#{ua}</p>"
+                  # ^^ error: %{msg}
+          HTTP::Server.new do |context|
+            context.response.print "<li>#{context.request.headers["Host"]}</li>"
+                                        # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a header of a stored request, other headers and other request data next to a Host header" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          rows = requests.map { |request| "<li>#{request.headers["User-Agent"]}</li>" }
+                                               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          x = "<li>#{env.request.headers["Referer"]}</li>"
+                   # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          url = "https://#{request.headers["Host"]}/items/#{params["slug"]}"
+          y = "<a href='#{url}'>link</a>"
+                        # ^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports an unescaped header rather than an escaped value before it in a script block" do
+        expect_issue medium, <<-'CRYSTAL', msg: request_msg
+          x = "<script>track('#{HTML.escape(params["q"])}', '#{request.headers["User-Agent"]}')</script>"
+                                                             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "reports request data that went through a method of the project one level lower" do
         expect_no_issues subject, <<-'CRYSTAL'
           x = "<p>#{normalize(params["name"])}</p>"
