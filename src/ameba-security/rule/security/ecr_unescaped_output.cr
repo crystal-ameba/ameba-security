@@ -10,28 +10,26 @@ module Ameba::Rule::Security
   # For example, this is considered invalid:
   #
   # ```
-  # <h1><%= user.name %></h1>
+  # <p>Results for <%= params["q"] %></p>
   # <meta name="description" content="<%= user.bio %>">
   # ```
   #
   # And has to be written as the following:
   #
   # ```
-  # <h1><%= HTML.escape(user.name) %></h1>
+  # <p>Results for <%= HTML.escape(params["q"]) %></p>
   # <meta name="description" content="<%= HTML.escape(user.bio) %>">
   # ```
   #
-  # With default settings the rule reports request data (except the raw path,
-  # query and method, which are medium), common text fields inside an
-  # attribute or a script block, and a text field read from an object, such
-  # as `post.title`, in page text. A local or an instance variable named like
-  # a text field is medium in page text, because it is often a page title or a
-  # status text set by the code, and so is a text field of a constant, such as
-  # `Settings.name`. Other values inside an attribute or a script block are
-  # medium too. Any other value is low.
-  # Browsers percent-encode the raw path and query, and a link or a form on
-  # another site cannot set the request method freely, so these three are
-  # reported one level below other request data.
+  # With default settings the rule reports request data, and common text fields
+  # inside an attribute or a script block. A text field in page text, such as
+  # `post.title`, is medium, and so is any other value inside an attribute or a
+  # script block. Any other value in page text is low. A call without arguments
+  # on a constant, such as `Settings.name`, is not reported.
+  #
+  # The raw path, query and method are medium. Browsers percent-encode the raw
+  # path and query, and a link or a form on another site cannot set the request
+  # method freely.
   #
   # `to_json` is not an HTML escape: the result keeps `<`, `>` and `'`, so
   # it has the level of the value it is called on. `HTML.escape` is not
@@ -113,9 +111,9 @@ module Ameba::Rule::Security
 
       def context : Context
         case @state
-        in .double_quoted?, .single_quoted? then Context::Attribute
-        in .script?                         then Context::Script
-        in .text?, .tag?                    then Context::Text
+        in .tag?, .double_quoted?, .single_quoted? then Context::Attribute
+        in .script?                                then Context::Script
+        in .text?                                  then Context::Text
         end
       end
 
@@ -259,10 +257,8 @@ module Ameba::Rule::Security
     end
 
     private def unknown_confidence(expression : Crystal::ASTNode, context : Context) : Confidence
-      return text_field?(expression) ? Confidence::High : Confidence::Medium unless context.text?
-      return Confidence::High if member_text_field?(expression)
-
-      text_field?(expression) ? Confidence::Medium : Confidence::Low
+      confidence = text_field?(expression) ? Confidence::High : Confidence::Medium
+      context.text? ? confidence.lower || Confidence::Low : confidence
     end
   end
 end
