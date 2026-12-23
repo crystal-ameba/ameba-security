@@ -86,9 +86,8 @@ module Ameba::Rule::Security
 
     STRING_CONVERSION = "to_s"
 
-    # `//` or `:/` after an unknown start may still belong to the scheme. A `%` in
-    # the host stands for an argument of a format.
-    CLOSED_HOST = /\A(?:[^\/?#%]*\/\/[^\/?#%]+|\0[^\/?#%]*(?!\/\/)(?<!:))[\/?#]/
+    # `//` or `:/` after an unknown start may still belong to the scheme.
+    CLOSED_HOST = /\A(?:[^\/?#]*\/\/[^\/?#]+|\0[^\/?#]*(?!\/\/)(?<!:))[\/?#]/
     MAX_DEPTH   = 8
 
     @[YAML::Field(ignore: true)]

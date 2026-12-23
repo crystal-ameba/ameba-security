@@ -4,8 +4,12 @@ module Ameba::Security::Flow
   FORMAT_FUNCTION        = "sprintf"
   JOIN_METHOD            = "join"
 
-  UNKNOWN_PIECE     = "\0"
-  MAX_OPENING_DEPTH = 6
+  # Takes the next argument: "%s", "%05.2f".
+  FORMAT_FIELD = /%[-+ #\d.]*[a-zA-Z]/
+
+  UNKNOWN_PIECE = "\0"
+  # A name can be used several times in the value of the next one, so each level multiplies the pieces.
+  MAX_OPENING_DEPTH = 3
 
   def self.concatenation?(node : Crystal::ASTNode) : Bool
     node.is_a?(Crystal::Call) && node.name == CONCATENATION_OPERATOR && !node.obj.nil? && node.args.size == 1
@@ -44,11 +48,12 @@ module Ameba::Security::Flow
   end
 
   def self.opened_pieces(node : Crystal::ASTNode, frame : Frame, depth : Int32 = 0) : Array({Crystal::ASTNode, Frame})
-    return [{node, frame}] if depth > MAX_OPENING_DEPTH
-    return pieces(node).flat_map { |piece| opened_pieces(piece, frame, depth + 1) } if composed?(node)
+    return parts(node).flat_map { |part| opened_pieces(part, frame, depth) } if composed?(node)
 
     value, value_frame = held_value(node, frame)
-    value.same?(node) ? [{node, frame}] : opened_pieces(value, value_frame, depth + 1)
+    return [{node, frame}] if value.same?(node) || depth == MAX_OPENING_DEPTH
+
+    opened_pieces(value, value_frame, depth + 1)
   end
 
   # The parser splits literal text at escapes, line breaks and nested brackets
@@ -70,6 +75,33 @@ module Ameba::Security::Flow
 
     assignment = binding.assignments.first
     {assignment.value, assignment.frame}
+  end
+
+  private def self.parts(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
+    return node.expressions if node.is_a?(Crystal::StringInterpolation)
+
+    call = node.as(Crystal::Call)
+    case call.name
+    when CONCATENATION_OPERATOR then [call.obj.as(Crystal::ASTNode), call.args.first]
+    when FORMAT_OPERATOR        then format_parts(call.obj.as(Crystal::StringLiteral), call.args)
+    when FORMAT_FUNCTION        then format_parts(call.args.first.as(Crystal::StringLiteral), call.args.skip(1))
+    else                             call.obj.as(Crystal::ArrayLiteral).elements + call.args
+    end
+  end
+
+  private def self.format_parts(format : Crystal::StringLiteral, arguments : Array(Crystal::ASTNode)) : Array(Crystal::ASTNode)
+    text = format.value.scrub
+    texts, values = text.split(FORMAT_FIELD), arguments.flat_map { |argument| listed_values(argument) }
+    placed = texts.size == values.size + 1 && texts.none?(&.includes?(FORMAT_OPERATOR))
+    return texts.zip?(values).flat_map { |part, value| [Crystal::StringLiteral.new(part), value].compact } if placed
+
+    # The place of each argument is unknown, so all of them stand together at the first field.
+    start, field, rest = text.partition(FORMAT_OPERATOR)
+    [Crystal::StringLiteral.new(start), Crystal::TupleLiteral.new(arguments), Crystal::StringLiteral.new(field + rest)] of Crystal::ASTNode
+  end
+
+  private def self.listed_values(argument : Crystal::ASTNode) : Array(Crystal::ASTNode)
+    argument.is_a?(Crystal::TupleLiteral | Crystal::ArrayLiteral) ? argument.elements : [argument]
   end
 
   private def self.call_pieces(call : Crystal::Call) : Array(Crystal::ASTNode)

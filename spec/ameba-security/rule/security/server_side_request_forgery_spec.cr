@@ -353,9 +353,10 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "allows an empty port of a fixed host" do
+      it "allows an empty port and an escape in the user info of a fixed host" do
         expect_no_issues medium, <<-'CRYSTAL'
           HTTP::Client.get("https://api.example.com:/items/#{params["id"]}")
+          HTTP::Client.get("https://bot:p%40ss@api.example.com/items/#{params["id"]}")
           CRYSTAL
       end
 
@@ -707,9 +708,46 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a host among several arguments of a format" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          HTTP::Client.get("https://%s/items/%s" % [params["host"], params["id"]])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get(sprintf("https://%s/items/%s", params["host"], params["id"]))
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://%s%s/items" % [API_HOST, params["suffix"]])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://%05d.example.com/items" % params["n"])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a host in a format whose arguments have no known place" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          HTTP::Client.get("https://%{host}/items" % {host: params["host"]})
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://%<host>s/items" % {host: params["host"]})
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://%{host}/items/%{id}" % {id: "1", host: params["host"]})
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://%{app}.%{host}%{path}" % {app: APP, path: "/items", host: params["host"]})
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://%s/a%%20b" % params["host"])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get("https://%2$s/items/%1$s" % ["1", params["host"]])
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          parts = [params["host"], "x"]
+          HTTP::Client.get("https://%s/items/%s" % parts)
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "allows a format whose host is fixed" do
         expect_no_issues medium, <<-CRYSTAL
           HTTP::Client.get("https://api.example.com/items/%s" % params["id"])
+          HTTP::Client.get("https://api.example.com/items/%{id}" % {id: params["id"]})
+          HTTP::Client.get("https://%s/items/%s" % [API_HOST, params["id"]])
+          HTTP::Client.get("https://%s/items/%s" % [ENV["API_HOST"], params["id"]])
+          HTTP::Client.get(sprintf("https://%s/items/%s", API_HOST, params["id"]))
           CRYSTAL
       end
 

@@ -94,6 +94,40 @@ module Ameba::Security::Flow
     it "stops at a constant that holds itself" do
       opened_at_sink("BASE = \"\#{BASE}a\"\nsink(BASE)").last.should eq "\"a\""
     end
+
+    it "opens three names inside each other, whatever they hold" do
+      names = "a = \"1\"\nb = \"\#{a}2\"\nc = \"\#{b}3\"\nd = \"\#{c}4\"\n"
+      opened_at_sink("#{names}sink(c)").should eq ["\"1\"", "\"2\"", "\"3\""]
+      opened_at_sink("#{names}sink(d)").should eq ["a", "\"2\"", "\"3\"", "\"4\""]
+    end
+
+    it "does not count the parts of a long concatenation as names" do
+      opened_at_sink("x = \"a\"\nsink(x + b + c + d + e + f + g + h + i)").first.should eq "\"a\""
+    end
+
+    it "puts each argument of a format at its place" do
+      opened_at_sink("sink(\"a/%s/%05.2f.txt\" % [b, c])").should eq ["\"a/\"", "b", "\"/\"", "c", "\".txt\""]
+      opened_at_sink("sink(sprintf(\"a %s %-d.\", b, c + d))").should eq ["\"a \"", "b", "\" \"", "c", "d", "\".\""]
+    end
+
+    it "reads a format inside another text" do
+      opened_at_sink("sink(\"a\#{\"b%sc\" % d}\" + \"e%sf\" % g)").should eq ["\"a\"", "\"b\"", "d", "\"c\"", "\"e\"", "g", "\"f\""]
+      opened_at_sink("x = \"a%sb\" % \"\#{c}d\"\nsink(x)").should eq ["\"a\"", "c", "\"d\"", "\"b\""]
+    end
+
+    it "reads a format that is not valid UTF-8" do
+      opened_at_sink("sink(\"\\xE9%s\" % b)").should eq ["\"\uFFFD\"", "b", "\"\""]
+    end
+
+    it "keeps the arguments in one piece at the first field when their places are not known" do
+      opened_at_sink("sink(\"a %{b} c\" % {b: d})").should eq ["\"a \"", "{ {b: d} }", "\"%{b} c\""]
+      opened_at_sink("sink(\"a %<b>s c\" % {\"b\" => d})").should eq ["\"a \"", "{ {\"b\" => d} }", "\"%<b>s c\""]
+      opened_at_sink("sink(\"a %% %s c\" % b)").should eq ["\"a \"", "{b}", "\"%% %s c\""]
+      opened_at_sink("sink(\"a %*d c\" % [b, d])").should eq ["\"a \"", "{[b, d]}", "\"%*d c\""]
+      opened_at_sink("sink(\"a %2$s %1$s c\" % [b, d])").should eq ["\"a \"", "{[b, d]}", "\"%2$s %1$s c\""]
+      opened_at_sink("sink(\"a %s %s\" % b)").should eq ["\"a \"", "{b}", "\"%s %s\""]
+      opened_at_sink("sink(sprintf(\"a %s\", b, d))").should eq ["\"a \"", "{b, d}", "\"%s\""]
+    end
   end
 
   describe ".text" do
