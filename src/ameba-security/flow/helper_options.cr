@@ -11,14 +11,14 @@ module Ameba::Security::Flow
     def candidate_in?(ast : Crystal::ASTNode) : Bool
       test = node_test
       test.nil? || NodeFinder.found_in?(ast, &test)
-    rescue ArgumentError
+    rescue ArgumentError | Regex::Error
       true
     end
 
     def hint_matches?(text : String) : Bool
       pattern = hint
       pattern.nil? || pattern.matches?(text)
-    rescue ArgumentError
+    rescue ArgumentError | Regex::Error
       true
     end
   end

@@ -10,15 +10,18 @@ module Ameba::Rule::Security
   # directly and with medium confidence when it went through other calls. A
   # call is matched to one method by its receiver and name, up to three
   # methods deep; the project files are read from the project root that
-  # Ameba uses. A value of unknown origin is reported with medium
+  # Ameba uses. A parameter that is first passed to another method, such as
+  # `quoted(name)`, is not followed into the SQL, even when that method
+  # belongs to the project. A value of unknown origin is reported with medium
   # confidence, only between single quotes or as an element of a list that is
   # quoted one by one, because only there the code itself builds the literal.
   # With default settings only high confidence is reported; `MinConfidence:
   # Medium` shows the rest. In an insert, the text after a `FORMAT` clause is
   # data, not SQL, and is not reported. A string counts as SQL by its text, not by the
   # call that receives it, and only interpolated strings are examined:
-  # `String.build`, `+` and `%` are not followed. Doubling quotes with `gsub`
-  # lowers the level by one step, since backslashes may still need escaping.
+  # `String.build`, `+` and `%` are not followed. Text that starts with a tag
+  # is markup, not SQL. Doubling quotes with `gsub` lowers the level by one
+  # step, since backslashes may still need escaping.
   #
   # `Sanitizers` lists the helpers that escape a value (the defaults are the
   # ones of the PostgreSQL driver; add the helper of your own database layer).
@@ -121,7 +124,10 @@ module Ameba::Rule::Security
       FORMAT = "format"
 
       INSERT_STATEMENT = /\b#{INSERT}\s+#{INTO}\b/i
-      FORMAT_CLAUSE    = /\b#{FORMAT}\s+[A-Za-z]\w*/i
+
+      # A column can be called format too: at the end of a line or before one of these words.
+      AFTER_COLUMN  = %w[from as is in not like ilike between where and or on join left inner group order having limit union asc desc]
+      FORMAT_CLAUSE = /\b#{FORMAT}[ \t]+(?!(?:#{AFTER_COLUMN.join('|')})\b)[A-Za-z]\w*/i
 
       SQL_PATTERNS = [
         /\b#{SELECT}\b[^']+\b#{FROM}\b/im,
@@ -129,24 +135,27 @@ module Ameba::Rule::Security
         /\b#{UPDATE}\b[^']+\b#{SET}\b/im,
         /\b#{DELETE}\s+#{FROM}\b/i,
         /\b#{WHERE}\b.*[=<>]/im,
-        /\b#{IN}\s*\(/i,
+        /(?<!-)\b#{IN}\s*\(/i,
         /\b#{SHOW}\s+\w+\s+#{LIKE}\b/i,
         /\b#{VALUES}\s*\(\s*'/i,
       ]
 
-      BLANK      = "(?:\\s|\\\\[nrt]|\\\\\\n)"
+      ESCAPE     = "\\\\(?:u\\{[^}]*\\}|[A-Za-z0-9][0-9A-Fa-f]*)"
+      SEPARATOR  = "(?:[\\s\"\\\\]|#{ESCAPE})"
       WORD_START = "(?:(?<![A-Za-z_])|(?<=\\\\[abefnrtv])|(?<=\\\\x[0-9A-Fa-f]{2})|(?<=\\\\u[0-9A-Fa-f]{4}))"
       ANYWHERE   = "[\\s\\S]*?"
+      # A page may repeat "show" many times, so each search stops at the next one.
+      SHOWN_NAME = "(?:(?!#{SHOW})[\\w\\s\"\\\\{}#])+?"
       HINT_FORMS = [
         "#{SELECT}(?=#{ANYWHERE}#{FROM})",
-        "#{INSERT}#{BLANK}+#{INTO}",
+        "#{INSERT}#{SEPARATOR}+#{INTO}",
         "#{UPDATE}(?=#{ANYWHERE}#{SET})",
-        "#{DELETE}#{BLANK}+#{FROM}",
+        "#{DELETE}#{SEPARATOR}+#{FROM}",
         "#{WHERE}(?=#{ANYWHERE}[=<>])",
-        "#{WORD_START}#{IN}#{BLANK}*\\(",
-        "#{SHOW}#{BLANK}+\\w+#{BLANK}+#{LIKE}",
-        "#{VALUES}#{BLANK}*\\(#{BLANK}*'",
-        "#{LIKE}#{BLANK}+'",
+        "#{WORD_START}#{IN}#{SEPARATOR}*\\(",
+        "#{SHOW}#{SHOWN_NAME}#{LIKE}",
+        "#{VALUES}#{SEPARATOR}*\\(#{SEPARATOR}*'",
+        "#{LIKE}#{SEPARATOR}+'",
       ]
       HINT = Regex.new("\\A(?=#{ANYWHERE}\\#\\{)(?=#{ANYWHERE}(?:#{HINT_FORMS.join('|')}))", Regex::Options::IGNORE_CASE)
 
@@ -154,7 +163,7 @@ module Ameba::Rule::Security
       WILDCARD       = "%"
       LEADING_QUOTE  = /'%?\z/
       TRAILING_QUOTE = /\A%?'/
-      LITERAL_GAP    = "\0"
+      MARKUP         = /\A[\s\0]*<(?:[a-z][\w-]*(?::[\w-]+)?[\s\/>\0]|[!\/]|\?[a-z])/i
       LIKE_BEFORE    = /\b(?:where|and|or|on)\s+[\w."`]+\s+(?:not\s+)?i?like\s+'%?\z/i
       SELF           = "self"
       JOIN           = "join"
@@ -166,8 +175,8 @@ module Ameba::Rule::Security
       def self.statement?(node : Crystal::ASTNode) : Bool
         return false unless node.is_a?(Crystal::StringInterpolation)
 
-        text = node.expressions.compact_map(&.as?(Crystal::StringLiteral)).join(LITERAL_GAP, &.value)
-        SQL_PATTERNS.any?(&.matches?(text))
+        text = Flow.text(node.expressions)
+        !text.matches?(MARKUP) && SQL_PATTERNS.any?(&.matches?(text))
       end
 
       def initialize(@sanitizers : Flow::CallPatternSet, @ignored : Array(String))
@@ -230,12 +239,12 @@ module Ameba::Rule::Security
       end
 
       private def data_follows?(expressions : Array(Crystal::ASTNode), index : Int32) : Bool
-        text = expressions[0...index].compact_map(&.as?(Crystal::StringLiteral)).join(LITERAL_GAP, &.value)
+        text = Flow.text(expressions[0...index])
         text.matches?(INSERT_STATEMENT) && text.matches?(FORMAT_CLAUSE)
       end
 
       private def like_before?(expressions : Array(Crystal::ASTNode), index : Int32) : Bool
-        joined(literals_before(expressions, index)).matches?(LIKE_BEFORE)
+        Flow.text(literals_before(expressions, index)).matches?(LIKE_BEFORE)
       end
 
       private def literals_before(expressions : Array(Crystal::ASTNode), index : Int32) : Array(Crystal::ASTNode)
@@ -244,11 +253,7 @@ module Ameba::Rule::Security
 
       private def between_quotes?(expressions : Array(Crystal::ASTNode), index : Int32) : Bool
         after = expressions[(index + 1)..].take_while(&.is_a?(Crystal::StringLiteral))
-        joined(literals_before(expressions, index)).matches?(LEADING_QUOTE) && joined(after).matches?(TRAILING_QUOTE)
-      end
-
-      private def joined(literals : Array(Crystal::ASTNode)) : String
-        literals.join(&.as(Crystal::StringLiteral).value)
+        Flow.text(literals_before(expressions, index)).matches?(LEADING_QUOTE) && Flow.text(after).matches?(TRAILING_QUOTE)
       end
 
       private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
