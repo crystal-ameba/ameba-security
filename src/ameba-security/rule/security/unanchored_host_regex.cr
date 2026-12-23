@@ -70,7 +70,6 @@ module Ameba::Rule::Security
     MULTILINE_OPTION = "MULTILINE"
     HOST_ACCESSORS   = %w[host hostname]
     HOST_HEADERS     = %w[host origin referer]
-    HEADER_LOOKUPS   = %w[[] []? fetch get get?]
     INDEX_CALLS      = %w[[] []?]
     NON_HOST_MEMBERS = %w[path resource query query_params body method]
     PASS_THROUGH     = %w[downcase upcase strip chomp to_s not_nil!]
@@ -157,7 +156,7 @@ module Ameba::Rule::Security
                 when Crystal::RegexLiteral then regex.value
                 when Crystal::Call         then regex.args.first?
                 end
-      literal.value if literal.is_a?(Crystal::StringLiteral)
+      literal.value.scrub if literal.is_a?(Crystal::StringLiteral)
     end
 
     private def multi_line?(regex : Crystal::ASTNode) : Bool

@@ -12,10 +12,23 @@ module Ameba::Security::Flow
       hexdigest hexstring hash
     ]
 
+    # Not part of NEUTRAL_METHODS, which is the base list of the rules that follow numbers.
+    SCALAR_READS            = %w[as_i as_i? as_i64 as_i64? as_f as_f? as_f32 as_f32? as_bool as_bool?]
+    DEFAULT_NEUTRAL_METHODS = NEUTRAL_METHODS + SCALAR_READS
+
     JOINING_METHODS     = %w[+ % join sprintf]
     REPLACEMENT_METHODS = %w[sub gsub insert]
     ARGUMENT_METHODS    = JOINING_METHODS + REPLACEMENT_METHODS
     LOOKUP_METHODS      = ["[]", "[]?", "dig", "dig?", "fetch"]
+    BLOCK_VALUE_METHODS = %w[try map map! map_with_index map_with_index! compact_map flat_map join]
+    SELECTING_METHODS   = %w[find find! select reject any? all? none?]
+
+    # The tracer reads a block without the visitor, so it cannot follow a value through these nodes.
+    UNREADABLE_NODES = {
+      Crystal::Assign, Crystal::OpAssign, Crystal::MultiAssign, Crystal::TypeDeclaration, Crystal::UninitializedVar,
+      Crystal::Global, Crystal::ControlExpression, Crystal::Yield, Crystal::ProcLiteral,
+      Crystal::MacroExpression, Crystal::MacroIf, Crystal::MacroFor,
+    }
 
     STDLIB_TYPES = Set.new({{ run("./stdlib/lists", "types").stringify.lines }})
 
@@ -31,7 +44,7 @@ module Ameba::Security::Flow
       end
     end
 
-    private record State, visited : Set(Binding), depth : Int32, route : Route = Route::Direct do
+    private record State, visited : Set(Binding | Frame), depth : Int32, route : Route = Route::Direct do
       def deeper : State
         State.new(visited, depth + 1, route)
       end
@@ -52,18 +65,18 @@ module Ameba::Security::Flow
     def initialize(
       @sources : Array(TaintSource),
       @sanitizers : CallPatternSet = CallPatternSet.new,
-      @neutral_methods : Array(String) = NEUTRAL_METHODS,
+      @neutral_methods : Array(String) = DEFAULT_NEUTRAL_METHODS,
       @argument_methods : Array(String) = ARGUMENT_METHODS,
     )
     end
 
     def origin(node : Crystal::ASTNode, frame : Frame) : Crystal::ASTNode?
-      trace(node, frame, State.new(Set(Binding).new, 0))
+      trace(node, frame, State.new(Set(Binding | Frame).new, 0))
     end
 
     def reach(node : Crystal::ASTNode, frame : Frame) : Reach?
       Route.each do |route|
-        found = trace(node, frame, State.new(Set(Binding).new, 0, route))
+        found = trace(node, frame, State.new(Set(Binding | Frame).new, 0, route))
         return Reach.new(found, route) if found
       end
     end
@@ -76,8 +89,9 @@ module Ameba::Security::Flow
       state = state.deeper
       name = variable_name(node, frame)
       return trace_variable(node, name, frame, state) if name
+      return trace_call(node, frame, state) if node.is_a?(Crystal::Call)
 
-      first_origin(children(node, frame, state), frame, state)
+      first_origin(children(node), frame, state)
     end
 
     private def variable_name(node : Crystal::ASTNode, frame : Frame) : String?
@@ -95,7 +109,7 @@ module Ameba::Security::Flow
       in .local?
         trace_assignments(binding, state)
       in .block_parameter?
-        binding.owner.try { |owner| trace(owner, binding.frame.parent || binding.frame, state) }
+        trace_block_parameter(binding, state)
       in .parameter?
         trace_assignments(binding, state) if @sources.any?(&.follows_overwrite?(node, binding))
       end
@@ -108,8 +122,70 @@ module Ameba::Security::Flow
       end
     end
 
+    private def trace_block_parameter(binding : Binding, state : State) : Crystal::ASTNode?
+      owner = binding.owner
+      return if owner.nil? || state.visited.includes?(binding.frame)
+
+      frame = binding.frame.parent || binding.frame
+      return trace(owner, frame, state) if !owner.name.in?(BLOCK_VALUE_METHODS) || configured?(owner, frame)
+
+      trace_receiver(owner, frame, state) || trace_arguments(owner, frame, state)
+    end
+
+    private def configured?(call : Crystal::Call, frame : Frame) : Bool
+      @sanitizers.matches?(call, frame) || @sources.any?(&.matches?(call, frame))
+    end
+
+    private def trace_call(call : Crystal::Call, frame : Frame, state : State) : Crystal::ASTNode?
+      block = value_block(call)
+      origin = block ? trace_block(call, block, frame, state) : trace_receiver(call, frame, state)
+      origin || trace_arguments(call, frame, state)
+    end
+
+    # The parameters stand for the receiver, which is followed once, after the block.
+    private def trace_block(call : Crystal::Call, block : Crystal::Block, frame : Frame, state : State) : Crystal::ASTNode?
+      inner = frame.child(block, call)
+      state.visited << inner
+      origin = trace(block.body, inner, state)
+      return origin if origin
+
+      reached = inner.bindings.each_value.any? { |binding| binding.owner && state.visited.includes?(binding) }
+      trace_receiver(call, frame, state) if reached
+    end
+
+    private def trace_receiver(call : Crystal::Call, frame : Frame, state : State) : Crystal::ASTNode?
+      call.obj.try { |receiver| trace(receiver, frame, state) }
+    end
+
+    private def trace_arguments(call : Crystal::Call, frame : Frame, state : State) : Crystal::ASTNode?
+      first_origin(Flow.argument_values(call), frame, state) if carries_arguments?(call, frame, state)
+    end
+
+    private def value_block(call : Crystal::Call) : Crystal::Block?
+      block = call.block
+      block if block && call.name.in?(BLOCK_VALUE_METHODS) && readable?(block)
+    end
+
+    private def readable?(block : Crystal::Block) : Bool
+      names = Frame.parameter_names(block)
+      !NodeFinder.found_in?(block.body) do |node|
+        UNREADABLE_NODES.any? { |type| type === node } || used_in_other_block?(names, node)
+      end
+    end
+
+    # The tracer does not read the block of another method, so it would miss a parameter used there.
+    # A block that only selects from its receiver returns nothing of its own. A call with an argument
+    # may return that argument: `COLUMNS.find(name) { ... }`.
+    private def used_in_other_block?(names : Array(String), node : Crystal::ASTNode) : Bool
+      return false unless node.is_a?(Crystal::Call) && (block = node.block)
+      return false if node.name.in?(BLOCK_VALUE_METHODS)
+      return false if node.name.in?(SELECTING_METHODS) && Flow.argument_values(node).empty?
+
+      NodeFinder.found_in?(block.body) { |part| part.is_a?(Crystal::Var) && part.name.in?(names) }
+    end
+
     def self.neutral?(node : Crystal::ASTNode) : Bool
-      node.is_a?(Crystal::Call) && node.name.in?(NEUTRAL_METHODS)
+      node.is_a?(Crystal::Call) && node.name.in?(DEFAULT_NEUTRAL_METHODS)
     end
 
     private def neutral?(node : Crystal::ASTNode) : Bool
@@ -123,16 +199,16 @@ module Ameba::Security::Flow
       end
     end
 
-    private def children(node : Crystal::ASTNode, frame : Frame, state : State) : Array(Crystal::ASTNode)
+    private def children(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
       nodes = Array(Crystal::ASTNode).new
       case node
-      when Crystal::Call                       then call_children(node, nodes, frame, state)
       when Crystal::Assign                     then nodes << node.value
       when Crystal::OpAssign                   then nodes << node.target << node.value
       when Crystal::StringInterpolation        then nodes.concat(node.expressions)
       when Crystal::RegexLiteral               then nodes << node.value
       when Crystal::Or, Crystal::And           then nodes << node.left << node.right
       when Crystal::Cast, Crystal::NilableCast then nodes << node.obj
+      when Crystal::ReadInstanceVar            then nodes << node.obj
       when Crystal::Splat                      then nodes << node.exp
       else                                          branch_children(node, nodes)
       end
@@ -154,6 +230,7 @@ module Ameba::Security::Flow
       when Crystal::ArrayLiteral, Crystal::TupleLiteral then nodes.concat(node.elements)
       when Crystal::HashLiteral                         then hash_children(node, nodes)
       when Crystal::NamedTupleLiteral                   then node.entries.each { |entry| nodes << entry.value }
+      when Crystal::RangeLiteral                        then nodes << node.from << node.to
       end
     end
 
@@ -163,15 +240,6 @@ module Ameba::Security::Flow
       node.else.try { |branch| nodes << branch }
     end
 
-    private def call_children(call : Crystal::Call, nodes : Array(Crystal::ASTNode), frame : Frame, state : State) : Nil
-      obj = call.obj
-      nodes << obj if obj
-      return unless carries_arguments?(call, frame, state)
-
-      nodes.concat(call.args)
-      call.named_args.try &.each { |argument| nodes << argument.value }
-    end
-
     private def carries_arguments?(call : Crystal::Call, frame : Frame, state : State) : Bool
       return true if call.name.in?(@argument_methods) || stdlib_type?(call.obj, frame)
 
@@ -179,6 +247,7 @@ module Ameba::Security::Flow
     end
 
     private def stdlib_type?(obj : Crystal::ASTNode?, frame : Frame) : Bool
+      obj = obj.name if obj.is_a?(Crystal::Generic) && RequestTypes.text?(obj)
       return false unless obj.is_a?(Crystal::Path)
 
       names = frame.constants.canonical(obj) || obj.names

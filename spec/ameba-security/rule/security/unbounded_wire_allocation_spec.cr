@@ -540,6 +540,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a length read from a JSON line at low confidence" do
+        expect_issue low, <<-CRYSTAL, msg: maybe_msg
+          def parse(io)
+            length = JSON.parse(io.read_line)["length"].as_i
+            Bytes.new(length)
+          # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
       it "flags a filled buffer sized from a text line only at low confidence" do
         expect_no_issues medium, <<-CRYSTAL
           def parse(io)

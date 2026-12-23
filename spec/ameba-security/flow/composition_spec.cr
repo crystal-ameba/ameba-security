@@ -9,6 +9,16 @@ module Ameba::Security::Flow
     nodes.map(&.to_s)
   end
 
+  private def self.opened_at_sink(code : String) : Array(String)
+    result = Array(String).new
+    visit_flow(code) do |node, frame|
+      next unless node.is_a?(Crystal::Call) && node.name == "sink"
+
+      result = names(Flow.opened_pieces(node.args.first, frame).map(&.first))
+    end
+    result
+  end
+
   describe ".concatenation?" do
     it "accepts a plus call with a receiver and one argument" do
       Flow.concatenation?(parse("a + b")).should be_true
@@ -64,6 +74,42 @@ module Ameba::Security::Flow
 
     it "keeps a plus call that is not a concatenation as one piece" do
       names(Flow.pieces(parse("a.+(b, c)"))).should eq ["a.+(b, c)"]
+    end
+  end
+
+  describe ".opened_pieces" do
+    it "opens constants and locals with one value" do
+      opened_at_sink("BASE = \"a\"\nx = \"\#{BASE}b\"\nsink(\"\#{x}c\")").should eq ["\"a\"", "\"b\"", "\"c\""]
+    end
+
+    it "keeps a local with several values and an unknown name" do
+      opened_at_sink("x = \"a\"\nx = \"b\" if y\nsink(\"\#{x}\#{z}\")").should eq ["x", "z"]
+    end
+
+    it "opens a parameter only after it was overwritten" do
+      opened_at_sink("def run(x)\n  x = \"a\"\n  sink(\"\#{x}b\")\nend").should eq ["\"a\"", "\"b\""]
+      opened_at_sink("def run(x)\n  x = \"a\" if y\n  sink(\"\#{x}b\")\nend").should eq ["x", "\"b\""]
+    end
+
+    it "stops at a constant that holds itself" do
+      opened_at_sink("BASE = \"\#{BASE}a\"\nsink(BASE)").last.should eq "\"a\""
+    end
+  end
+
+  describe ".text" do
+    it "joins the literals and marks every other piece" do
+      Flow.text(Flow.pieces(parse("\"a\\n\#{b}c\""))).should eq "a\n\0c"
+    end
+
+    it "replaces bytes that are not valid UTF-8" do
+      Flow.text(Flow.pieces(parse("\"\\x89a\""))).should eq "\uFFFDa"
+    end
+  end
+
+  describe ".argument_values" do
+    it "returns the positional and the named arguments" do
+      names(Flow.argument_values(parse("foo(a, b: c)").as(Crystal::Call))).should eq ["a", "c"]
+      Flow.argument_values(parse("foo").as(Crystal::Call)).should be_empty
     end
   end
 end

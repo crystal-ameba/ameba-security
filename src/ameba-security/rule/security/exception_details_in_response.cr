@@ -156,7 +156,7 @@ module Ameba::Rule::Security
 
     private def sink_values(call : Crystal::Call, frame : Flow::Frame, kind : SinkKind) : Array(Crystal::ASTNode)
       case kind
-      in .response?   then call_values(call)
+      in .response?   then Flow.argument_values(call)
       in .serialised? then json_values(call, frame)
       in .argument?   then [backtrace_argument(call).as(Crystal::NamedArgument).value] of Crystal::ASTNode
       end
@@ -164,12 +164,6 @@ module Ameba::Rule::Security
 
     private def backtrace_argument(call : Crystal::Call) : Crystal::NamedArgument?
       call.named_args.try(&.find { |argument| argument.name == BACKTRACE_ARGUMENT })
-    end
-
-    private def call_values(call : Crystal::Call) : Array(Crystal::ASTNode)
-      values = call.args.dup.map(&.as(Crystal::ASTNode))
-      call.named_args.try(&.each { |argument| values << argument.value })
-      values
     end
 
     private def json_values(call : Crystal::Call, frame : Flow::Frame) : Array(Crystal::ASTNode)
@@ -301,7 +295,7 @@ module Ameba::Rule::Security
     private def children(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
       case node
       when Crystal::Call
-        values = call_values(node)
+        values = Flow.argument_values(node)
         node.obj.try { |receiver| values << receiver }
         values
       when Crystal::Or, Crystal::And           then [node.left, node.right] of Crystal::ASTNode

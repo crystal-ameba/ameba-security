@@ -1,6 +1,18 @@
 require "../../spec_helper"
 
 module Ameba::Security::Flow
+  class CountingSource < TaintSource
+    getter count = 0
+
+    def initialize(@text : String)
+    end
+
+    def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+      @count += 1 if node.to_s == @text
+      false
+    end
+  end
+
   describe Tracer do
     describe "sources" do
       it "returns the source node" do
@@ -78,12 +90,42 @@ module Ameba::Security::Flow
         origin_of("params[\"list\"].split(\",\").each { |part| sink(part) }").should eq "params[\"list\"]"
       end
 
+      it "derives from the receiver of a call that returns the value of its block" do
+        %w[try map map! map_with_index map_with_index! compact_map flat_map join].each do |name|
+          origin_of("params[\"ids\"].#{name} { |id| sink(id); \"?\" }").should eq "params[\"ids\"]"
+        end
+      end
+
+      it "derives from a configured source that is called like a method with a value block" do
+        sources = [RequestSource.new(CallPatternSet.new(%w[Uploads.map]))] of TaintSource
+        origin_of("Uploads.map(env) { |row| sink(row) }", sources).should_not(be_nil).should start_with "Uploads.map(env)"
+      end
+
+      it "stops at a sanitizer that is called like a method with a value block" do
+        origin_of("params[\"names\"].map { |row| sink(row) }", sanitizers: %w[#map]).should be_nil
+        origin_of("params[\"names\"].map { |row| sink(row) }", sanitizers: %w[Allowed.map]).should eq "params[\"names\"]"
+      end
+
       it "is unknown when the owner has no receiver" do
         origin_of("loop { |k| sink(k) }").should be_nil
       end
 
       it "is unknown for proc parameters" do
         origin_of("->(k : String) { sink(k) }").should be_nil
+      end
+
+      %w[each_with_index map_with_index map_with_index!].each do |name|
+        it "follows the elements of #{name}, not the index" do
+          origin_of("params[\"ids\"].#{name} { |id, index| sink(index) }").should be_nil
+          origin_of("params[\"ids\"].#{name} { |id, index| sink(id) }").should eq "params[\"ids\"]"
+        end
+      end
+
+      it "takes every other parameter next to an index for an element" do
+        origin_of("params.each_with_index { |(key, value), index| sink(value) }").should eq "params"
+        origin_of("params.each_with_index { |key, value, index| sink(value) }").should eq "params"
+        origin_of("params.each_with_index { |(key, value)| sink(value) }").should eq "params"
+        origin_of("params.each_with_index { |entry| sink(entry) }").should eq "params"
       end
     end
 
@@ -100,6 +142,14 @@ module Ameba::Security::Flow
         origin_of("sink(File.join(\"a\", params[\"b\"]))").should eq "params[\"b\"]"
         origin_of("sink(URI.parse(params[\"u\"]))").should eq "params[\"u\"]"
         origin_of("sink(Path.new(params[\"u\"]))").should eq "params[\"u\"]"
+      end
+
+      it "follows arguments of calls on generic types that can hold text" do
+        origin_of("sink(Array(String).from_json(params[\"b\"]))").should eq "params[\"b\"]"
+        origin_of("sink(Hash(String, Int32).from_json(params[\"b\"]))").should eq "params[\"b\"]"
+        origin_of("sink(Array(Array(String)).from_json(params[\"b\"]))").should eq "params[\"b\"]"
+        origin_of("sink(Array(Int64).from_json(params[\"b\"]))").should be_nil
+        origin_of("sink(Repository(String).lookup(params[\"b\"]))").should be_nil
       end
 
       it "follows arguments of propagating methods" do
@@ -127,10 +177,161 @@ module Ameba::Security::Flow
       end
     end
 
+    describe "the value of a block" do
+      it "ignores the receiver when the block returns something else" do
+        origin_of(%q(sink(params["ids"].map { "?" }.join(", ")))).should be_nil
+        origin_of(%q(sink(params["ids"].join(", ") { "?" }))).should be_nil
+        origin_of(%q(sink(params["ids"].map { |id| bindings << id; "?" }.join(", ")))).should be_nil
+        origin_of(%q(sink(params["ids"].map_with_index { |_, i| "$#{i + 1}" }.join(", ")))).should be_nil
+        origin_of(%q(sink(params["x"]?.try { |x| x.empty? ? "a" : "b" }))).should be_nil
+        origin_of(%q(sink(params["x"]?.try { }))).should be_nil
+      end
+
+      %w[try map map! map_with_index map_with_index! compact_map flat_map join].each do |name|
+        it "ignores the receiver of #{name} when the block returns a size" do
+          origin_of("sink(params[\"ids\"].#{name} { |id| [id.size] })").should be_nil
+        end
+      end
+
+      it "ignores the receiver when only the size of a parameter is used in a nested block" do
+        origin_of(%q(sink(params["ids"].map { |id| COLUMNS.map { |column| id.size }.first }))).should be_nil
+      end
+
+      %w[find find! select reject any? all? none?].each do |name|
+        it "ignores a parameter that #{name} compares with fixed values" do
+          origin_of("sink(params[\"sort\"]?.try { |sort| COLUMNS.#{name} { |column| column == sort } })").should be_nil
+          origin_of("sink(params[\"sort\"]?.try { |sort| COLUMNS.#{name} { |column| column == sort } ? \"a\" : \"b\" })").should be_nil
+        end
+      end
+
+      it "follows a parameter that is the fallback of a selection" do
+        origin_of(%q(sink(params["sort"]?.try { |sort| COLUMNS.find(sort) { |column| column == sort } }))).should eq %q(params["sort"]?)
+        origin_of(%q(sink(params["sort"]?.try { |sort| COLUMNS.find(if_none: sort) { |column| column == sort } }))).should eq %q(params["sort"]?)
+      end
+
+      it "follows a parameter that is used next to a selection" do
+        origin_of(%q(sink(params["sort"]?.try { |sort| COLUMNS.find { |column| column == sort } || sort }))).should eq %q(params["sort"]?)
+        origin_of(%q(sink(params["ids"].map { |id| id.split(",").select { |part| part != "" } }))).should eq %q(params["ids"])
+      end
+
+      it "stops at a number conversion in the block" do
+        origin_of(%q(sink(params["ids"].map(&.to_i64).join(",")))).should be_nil
+        origin_of(%q(sink(params["ids"].map { |id| id.to_i64 }))).should be_nil
+        origin_of(%q(limit = params["limit"]?.try(&.to_i) || 10; sink(limit))).should be_nil
+        origin_of(%q(sink(params["ids"]?.try { |ids| ids.split(",").reject(&.empty?).map(&.to_i) }))).should be_nil
+      end
+
+      it "stops at a sanitizer in the block" do
+        origin_of(%q(sink(params["q"]?.try { |q| HTML.escape(q) })), sanitizers: %w[HTML.escape]).should be_nil
+        origin_of(%q(sink(params["names"].map { |n| Process.quote(n) }.join(" "))), sanitizers: %w[Process.quote]).should be_nil
+      end
+
+      %w[try map map! map_with_index map_with_index! compact_map flat_map join].each do |name|
+        it "follows the receiver of #{name} when the block returns its parameter" do
+          origin_of("sink(params[\"ids\"].#{name} { |id| id })").should eq "params[\"ids\"]"
+          origin_of("sink(params[\"ids\"].#{name}(&.strip))").should eq "params[\"ids\"]"
+        end
+      end
+
+      it "follows a parameter that the block puts into another value" do
+        origin_of(%q(sink(params["ids"].map { |id| "'#{id}'" }.join(",")))).should eq %q(params["ids"])
+        origin_of(%q(sink(params["ids"].join(",") { |id| "'#{id}'" }))).should eq %q(params["ids"])
+        origin_of(%q(sink(params["ids"].flat_map { |id| [id, "x"] }))).should eq %q(params["ids"])
+        origin_of(%q(sink(params["ids"].map_with_index { |id, i| "#{i}#{id}" }))).should eq %q(params["ids"])
+        origin_of(%q(sink(params["ids"].compact_map { |id| id unless id.empty? }))).should eq %q(params["ids"])
+      end
+
+      it "follows a parameter in a range and in a generic type" do
+        origin_of(%q(sink(params["day"]?.try { |day| (day..day) }))).should eq %q(params["day"]?)
+        origin_of(%q(sink(params["day"]?.try { |day| (..day) }))).should eq %q(params["day"]?)
+        origin_of(%q(sink(params["ids"]?.try { |ids| Array(String).from_json(ids) }))).should eq %q(params["ids"]?)
+        origin_of(%q(sink(params["page"]?.try { |page| page.to_i.clamp(1..100) }))).should be_nil
+      end
+
+      it "follows every parameter of the block" do
+        origin_of(%q(sink(params.map { |key, value| "#{key}=#{value}" }))).should eq "params"
+        origin_of(%q(sink(params.map { |key, value| key }))).should eq "params"
+        origin_of(%q(sink(params.map { |key, value| value }))).should eq "params"
+        origin_of(%q(sink(params["pairs"].map { |(a, b)| b }))).should eq %q(params["pairs"])
+      end
+
+      it "follows a parameter used in a nested block" do
+        origin_of(%q(sink(params["ids"].map { |id| parts.map { |part| part + id } }))).should eq %q(params["ids"])
+        origin_of(%q(sink(params["a"]?.try { |x| b.try { |y| x } }))).should eq %q(params["a"]?)
+        origin_of(%q(sink(a.try { |x| params["b"]?.try { |y| x } }))).should be_nil
+      end
+
+      it "follows other data that the block returns" do
+        origin_of(%q(prefix = params["prefix"]; sink(list.map { prefix }))).should eq %q(params["prefix"])
+        origin_of(%q(sink(list.map(&.sub("x", params["y"]))))).should eq %q(params["y"])
+      end
+
+      it "follows the separator of a join with a block" do
+        origin_of(%q(sink(list.join(params["sep"]) { "?" }))).should eq %q(params["sep"])
+      end
+
+      it "follows the receiver of a method that does not return the value of its block" do
+        %w[select reject each tap sort_by].each do |name|
+          origin_of("sink(params[\"ids\"].#{name} { |id| ok?(id) }.join(\",\"))").should eq "params[\"ids\"]"
+        end
+      end
+
+      {
+        "assigns a variable"           => %q(x = id.strip; x),
+        "assigns with an operator"     => %q(@text += id; @text),
+        "assigns several variables"    => %q(x, y = id, 1; x),
+        "declares a variable"          => %q(x : String = id; x),
+        "fills a buffer"               => %q(x = uninitialized UInt8[16]; id.to_slice.copy_to(x.to_slice); String.new(x.to_slice)),
+        "assigns in a nested block"    => %q(parts.map { |part| x = part + id; x }),
+        "reads a match"                => %q($1 if id =~ /(.*)/),
+        "leaves with next"             => %q(next id if a; "?"),
+        "leaves with break"            => %q(break id if a; "?"),
+        "leaves with return"           => %q(return id if a; "?"),
+        "yields"                       => %q(yield id),
+        "calls a proc"                 => %q(->{ "'#{id}'" }.call),
+        "holds a macro expression"     => %q({{ "id".id }}),
+        "holds a macro condition"      => %q({% if flag?(:linux) %} id {% end %}),
+        "holds a macro loop"           => %q({% for _ in [1] %} id {% end %}),
+        "uses it in a block of a call" => %q(String.build { |io| io << id }),
+      }.each do |action, body|
+        it "follows the receiver when the block #{action}" do
+          origin_of("def run\n  sink(params[\"ids\"].map { |id| #{body} })\nend").should eq "params[\"ids\"]"
+        end
+      end
+
+      it "follows the receiver when there is no block to read" do
+        origin_of(%q(sink(params["ids"].map(&->clean(String))))).should eq %q(params["ids"])
+        origin_of(%q(sink(params["ids"].map(&block)))).should eq %q(params["ids"])
+      end
+
+      it "follows the receiver through a long chain of blocks" do
+        chain = ".map { |id| \"'\#{id.strip}'\" }" * (Tracer::MAX_DEPTH // 2)
+        origin_of("sink(params#{chain})").should eq "params"
+      end
+
+      it "follows the receiver once for all parameters of the block" do
+        source = CountingSource.new("list")
+        origin_of("sink(list#{".map { |a, b| {b, a} }" * 5})", [source] of TaintSource).should be_nil
+        source.count.should eq 1
+      end
+    end
+
     describe "neutral methods" do
       %w[to_i to_i64 to_u32 to_f size bytesize count empty? nil? hexdigest hexstring hash].each do |name|
         it "stops at #{name}" do
           origin_of("sink(params[\"a\"].#{name})").should be_nil
+        end
+      end
+
+      %w[as_i as_i? as_i64 as_i64? as_f as_f? as_f32 as_f32? as_bool as_bool?].each do |name|
+        it "stops at #{name}" do
+          origin_of("sink(JSON.parse(params[\"a\"])[\"b\"].#{name})").should be_nil
+        end
+      end
+
+      %w[as_s as_s? as_a as_h].each do |name|
+        it "does not stop at #{name}" do
+          origin_of("sink(JSON.parse(params[\"a\"])[\"b\"].#{name})").should eq "params[\"a\"]"
         end
       end
 
@@ -232,6 +433,17 @@ module Ameba::Security::Flow
       it "follows named tuple values" do
         origin_of("sink({a: \"x\", b: params[\"b\"]})").should eq "params[\"b\"]"
         origin_of("sink({a: \"x\"})").should be_nil
+      end
+
+      it "follows the ends of a range" do
+        origin_of("sink(params[\"a\"]..\"b\")").should eq "params[\"a\"]"
+        origin_of("sink(\"a\"..params[\"b\"])").should eq "params[\"b\"]"
+        origin_of("sink(1..2)").should be_nil
+      end
+
+      it "follows a value whose instance variable is read" do
+        origin_of("sink(params[\"a\"].@value)").should eq "params[\"a\"]"
+        origin_of("sink(params[\"a\"].try(&.@value))").should eq "params[\"a\"]"
       end
 
       it "follows splats" do

@@ -4,6 +4,17 @@ private def sink_binding(code : String, name : String) : Flow::Binding?
   frame_at_sink(code).lookup(name)
 end
 
+private def overwritten_at_sink?(code : String) : Bool?
+  result = nil
+  visit_flow(code) do |node, frame|
+    next unless node.is_a?(Crystal::Call) && node.name == "sink"
+
+    argument = node.args.first
+    result = frame.lookup(argument.to_s).try(&.overwritten_before?(argument))
+  end
+  result
+end
+
 private def annotation_names(code : String) : Array(String)
   frame_at_sink(code).root.annotations.map(&.path.to_s)
 end
@@ -59,6 +70,56 @@ module Ameba::Security::Flow
 
       it "declares rescue variables" do
         sink_binding("begin\nrescue ex\n  sink\nend", "ex").should_not be_nil
+      end
+    end
+
+    describe "a parameter that is overwritten" do
+      {
+        "a method"              => "def run(x)\n  x = 1\n  sink(x)\nend",
+        "a method with rescue"  => "def run(x)\n  x = 1\n  sink(x)\nrescue\n  0\nend",
+        "begin"                 => "def run(x)\n  begin\n    x = 1\n    sink(x)\n  end\nend",
+        "a branch"              => "def run(x)\n  if y\n    x = 1\n    sink(x)\n  end\nend",
+        "an else branch"        => "def run(x)\n  if y\n    0\n  else\n    x = 1\n    sink(x)\n  end\nend",
+        "a rescue branch"       => "def run(x)\n  y\nrescue\n  x = 1\n  sink(x)\nend",
+        "a loop"                => "def run(x)\n  while y\n    x = 1\n    sink(x)\n  end\nend",
+        "a block"               => "def run(x)\n  spawn do\n    x = 1\n    sink(x)\n  end\nend",
+        "the block that has it" => "items.each do |x|\n  x = 1\n  sink(x)\nend",
+      }.each do |place, code|
+        it "is replaced for the later statements of #{place}" do
+          overwritten_at_sink?(code).should be_true
+        end
+      end
+
+      it "is replaced inside the later statements of the list" do
+        overwritten_at_sink?("def run(x)\n  x = 1\n  y { z(sink(x)) if a }\nend").should be_true
+      end
+
+      it "is replaced by a multiple assignment with a value for each target" do
+        overwritten_at_sink?("def run(x)\n  x, y = 1, 2\n  sink(x)\nend").should be_true
+      end
+
+      it "is kept when the targets of a multiple assignment share one value" do
+        overwritten_at_sink?("def run(x)\n  x, y = z\n  sink(x)\nend").should be_false
+      end
+
+      {
+        "an if"               => "def run(x)\n  if y\n    z\n    x = 1\n  end\n  sink(x)\nend",
+        "a trailing if"       => "def run(x)\n  x = 1 if y\n  sink(x)\nend",
+        "a block"             => "def run(x)\n  y do\n    z\n    x = 1\n  end\n  sink(x)\nend",
+        "an inner assignment" => "def run(x)\n  y && (x = 1)\n  sink(x)\nend",
+      }.each do |place, code|
+        it "is kept after #{place}" do
+          overwritten_at_sink?(code).should be_false
+        end
+      end
+
+      it "is kept in the other branch" do
+        overwritten_at_sink?("def run(x)\n  if y\n    x = 1\n    z\n  else\n    sink(x)\n  end\nend").should be_false
+      end
+
+      it "is kept in the rescue and ensure of the same begin" do
+        overwritten_at_sink?("def run(x)\n  begin\n    x = 1\n    y\n  rescue\n    sink(x)\n  end\nend").should be_false
+        overwritten_at_sink?("def run(x)\n  x = 1\n  y\nensure\n  sink(x)\nend").should be_false
       end
     end
 
@@ -148,6 +209,14 @@ module Ameba::Security::Flow
         code = "pairs.each do |(key, value), index|\n  sink\nend"
         %w[key value index].each do |name|
           sink_binding(code, name).should_not(be_nil).kind.block_parameter?.should be_true
+        end
+      end
+
+      it "declares the index of a block without an owner call" do
+        %w[each_with_index map_with_index map_with_index!].each do |name|
+          code = "pairs.#{name} do |(key, value), index|\n  sink\nend"
+          sink_binding(code, "index").should_not(be_nil).owner.should be_nil
+          sink_binding(code, "value").should_not(be_nil).owner.should_not be_nil
         end
       end
 

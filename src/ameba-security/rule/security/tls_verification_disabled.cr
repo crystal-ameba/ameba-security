@@ -160,8 +160,7 @@ module Ameba::Rule::Security
     private def passes_none?(call : Crystal::Call, frame : Flow::Frame) : Bool
       return false if call.name == VERIFY_MODE_SETTER || call.name.in?(COMPARISONS)
 
-      values = call.args + (call.named_args || Array(Crystal::NamedArgument).new).map(&.value)
-      values.any? { |value| none_value?(value, frame) }
+      Flow.argument_values(call).any? { |value| none_value?(value, frame) }
     end
 
     private def none_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool

@@ -357,6 +357,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "keeps the request origin through a number read from JSON" do
+        expect_issue medium, <<-CRYSTAL, msg: medium_msg
+          delete "/items" do |env|
+            data = JSON.parse(env.request.body.not_nil!)
+            item = Item.find(data["id"].as_i64)
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
       it "does not flag find?" do
         expect_no_issues low, <<-CRYSTAL
           delete "/items/:id" do |env|

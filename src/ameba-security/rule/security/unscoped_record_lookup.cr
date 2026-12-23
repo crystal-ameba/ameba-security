@@ -131,7 +131,7 @@ module Ameba::Rule::Security
     end
 
     private def scoping?(call : Crystal::Call) : Bool
-      nodes = call.args + (call.named_args.try(&.map(&.value)) || Array(Crystal::ASTNode).new)
+      nodes = Flow.argument_values(call)
       call.block.try { |block| nodes << block.body }
       nodes.any? { |node| current_value?(node) }
     end
