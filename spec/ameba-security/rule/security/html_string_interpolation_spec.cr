@@ -191,6 +191,30 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows a whole parameter set of the context because it prints encoded" do
+        expect_no_issues low, <<-'CRYSTAL'
+          a = "<a href='/items?#{env.params.query}'>"
+          args = env.request.query_params.dup
+          args.delete_all("page")
+          b = "<a href='/items?#{args}'>"
+          c = "<p>#{args.to_s}</p>"
+          CRYSTAL
+      end
+
+      it "flags the names and values of a parameter set" do
+        expect_issue subject, <<-'CRYSTAL', msg: request_msg
+          args = env.params.query.dup
+          a = "<a href='#{args["next"]}'>"
+                        # ^^^^^^^^^^^^ error: %{msg}
+          b = args.map { |name, value| "<input name='#{name}'>" }
+                                                     # ^^^^ error: %{msg}
+          c = "<p>#{args.to_h}</p>"
+                  # ^^^^^^^^^ error: %{msg}
+          d = "<p>#{URI.decode_www_form(args.to_s)}</p>"
+                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "reports the Host and User-Agent headers one level below other request data" do
         expect_no_issues subject, <<-'CRYSTAL'
           ua = env.request.headers["User-Agent"]? || "none"

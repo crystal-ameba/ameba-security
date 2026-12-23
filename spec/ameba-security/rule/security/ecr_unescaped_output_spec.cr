@@ -209,15 +209,104 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "reports a whole parameter object one level lower because it prints encoded" do
-        expect_no_issues subject, <<-ECR, path: path
+      it "allows a whole parameter set of the context because it prints encoded" do
+        expect_no_issues low, <<-ECR, path: path
           <a href="/items?<%= env.params.query %>">
-          <a href="/items?<%= request.query_params %>">
+          <a href='/items?<%= env.request.query_params %>'>
+          <a href="/items?<%= env.request.form_params %>">
+          <p><%= env.params.query.to_s %></p>
+          <p><%= env.params.query.dup.not_nil! %></p>
+          <p><%= env.request.query_params.clone.to_s %></p>
           ECR
+      end
+
+      it "allows a local that holds a copy of a parameter set" do
+        expect_no_issues low, <<-ECR, path: path
+          <% args = env.params.query.dup %>
+          <% args.delete_all("page") %>
+          <form action="/items?<%= args %>">
+          ECR
+      end
+
+      it "flags the names and values of a copy of a parameter set" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% args = env.params.query.dup %>
+          <% args.each do |name, value| %>
+            <input name="<%= name %>">
+                           # ^^^^ error: %{msg}
+            <input value="<%= value %>">
+                            # ^^^^^ error: %{msg}
+          <% end %>
+          <a href="<%= args["next"] %>">
+                     # ^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "allows a local when every assignment is a parameter set" do
+        expect_no_issues low, <<-ECR, path: path
+          <% if env.request.method == "POST" %>
+            <% args = env.request.form_params %>
+          <% else %>
+            <% args = env.params.query %>
+          <% end %>
+          <% text = args.to_s %>
+          <a href="/items?<%= text %>">
+          ECR
+      end
+
+      it "flags a local with another assignment next to a parameter set" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% args = env.params.query.to_s %>
+          <% args = params["args"] if params["args"]? %>
+          <a href="/items?<%= args %>">
+                            # ^^^^ error: %{msg}
+          <% text = env.params.query.to_s %>
+          <% text += params["more"] %>
+          <a href="/items?<%= text %>">
+                            # ^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports a parameter set in a script block" do
         expect_issue medium, <<-ECR, path: path, msg: msg
-          <a href="/items?<%= env.params.query %>">
-                            # ^^^^^^^^^^^^^^^^ error: %{msg}
+          <script>var query = "<%= env.params.query %>";</script>
+                                 # ^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <% args = env.params.query.dup %>
+          <script>var query = "<%= args %>";</script>
+                                 # ^^^^ error: %{msg}
+          ECR
+      end
+
+      [
+        %(env.params.query["q"]), "env.params.query.to_h", "env.params.query.to_a", "env.params.query.inspect", "env.params.url",
+        "env.params.json", "env.params.files", "URI.decode_www_form(env.params.query.to_s)",
+      ].each do |value|
+        it "flags #{value}, which prints raw text" do
+          expect_issue subject, <<-ECR, path: path, msg: msg
+            <a href="/items?<%= #{value} %>">
+                              # #{"^" * value.size} error: %{msg}
+            <% text = #{value} %>
+            <a href="/items?<%= text %>">
+                              # ^^^^ error: %{msg}
+            ECR
+        end
+      end
+
+      [
+        "env.request.query", %(env.params.query.to_s.gsub("%3C", "<")), "env.params.query.to_json",
+        "request.query_params", "request.form_params", "params.query", "search.params.query",
+      ].each do |value|
+        it "reports #{value} at medium confidence" do
+          expect_no_issues subject, <<-ECR, path: path
+            <a href="/items?<%= #{value} %>">
+            ECR
+          expect_issue medium, <<-ECR, path: path, msg: msg
+            <a href="/items?<%= #{value} %>">
+                              # #{"^" * value.size} error: %{msg}
+            ECR
+        end
       end
 
       it "reports a parameter object after the raw path one level lower" do

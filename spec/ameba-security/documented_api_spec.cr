@@ -310,6 +310,7 @@ module DocumentedApi
     methods_of(Support::HtmlSafety::VALUE_GETTERS),
     methods_of(Support::HtmlSafety::PARAMETER_SETS, "HTTP::Request"),
     methods_of(Support::HtmlSafety::QUERY_MEMBER, "HTTP::Request"),
+    methods_of(Support::HtmlSafety::SET_COPIES, "HTTP::Params"),
     methods_of(Rules::OpenRedirect::STDLIB_PATH_MEMBERS, "HTTP::Request"),
     methods_of(Rules::OpenRedirect::CHECK_METHODS),
     methods_of(Rules::OpenRedirect::NEGATED_MATCH),
