@@ -682,5 +682,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "a member of the parameters that the project declares as a number" do
+      files = {"src/settings.cr" => "class Settings\n  property level : Int32\nend"}
+
+      it "is reported, because the type of the parameters is not known" do
+        expect_issue with_project(HtmlStringInterpolation.new, files), <<-'CRYSTAL', msg: request_msg
+          text = "<p>#{params.level}</p>"
+                     # ^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
   end
 end

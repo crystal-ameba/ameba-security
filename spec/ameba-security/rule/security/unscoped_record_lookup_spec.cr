@@ -625,5 +625,19 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "request data that the project declares as a number" do
+      it "flags a lookup by the member" do
+        rule = with_project(UnscopedRecordLookup.from_yaml("MinConfidence: Medium"), {"src/settings.cr" => "class Settings\n  property draft_id : Int64\nend"})
+        expect_issue rule, <<-CRYSTAL, msg: medium_msg
+          class Drafts::Delete < BrowserAction
+            delete "/drafts" do
+              DraftQuery.find(params.draft_id)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            end
+          end
+          CRYSTAL
+      end
+    end
   end
 end
