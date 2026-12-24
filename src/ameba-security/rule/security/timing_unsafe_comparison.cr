@@ -27,7 +27,8 @@ module Ameba::Rule::Security
   # side is not reported: it is not compared as text, and its `verify` method
   # is the right way to check a password. This covers a new object, a local
   # that only holds such objects, and a method of the project that returns one,
-  # called on its type (`Vault.stored(hash)`) or without a receiver. A member
+  # called on its type (`Vault.stored(hash)`) or without a receiver, when every
+  # method with that name returns one and no dependency has the name. A member
   # like `user.password_hash` is reported, because the type of `user` is not
   # known. Only `==` and `!=` are covered, not `===`, `eql?`, `case`/`when` or
   # `includes?`. With default settings the rule reports the high confidence

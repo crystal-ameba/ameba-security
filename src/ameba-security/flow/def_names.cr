@@ -6,9 +6,6 @@ module Ameba::Security::Flow::DefNames
   ACCESSORS     = /^[ \t]*(?:(?:private|protected)[ \t]+)*(?:(?:class_)?(?:getter|property)([?!])?|record)[ \t(]+([^\n]+(?:(?<=,)\n[^\n]+)*)/m
   ACCESSOR_NAME = /(?:\A|,)\s*[:"]?([A-Za-z_]\w*)/
 
-  # `column name : String`, in the text of a macro.
-  DECLARATION = /^[ \t]*(?:private[ \t]+)?\w+[ \t(]+([a-z_]\w*)[ \t]*:[ \t]/m
-
   def self.in(text : String) : Array(String)
     text.scan(PATTERN).map(&.[1])
   end
@@ -18,10 +15,6 @@ module Ameba::Security::Flow::DefNames
       names = match[2].scan(ACCESSOR_NAME).map(&.[1])
       match[1]? ? names + names.map { |name| "#{name}?" } : names
     end
-  end
-
-  def self.of_declarations(text : String) : Array(String)
-    text.scan(DECLARATION).map(&.[1])
   end
 
   def self.in_folder(folder : String, glob : String = SOURCE_GLOB, & : String -> Array(String)) : Array(String)

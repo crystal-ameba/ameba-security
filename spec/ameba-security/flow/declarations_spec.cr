@@ -13,12 +13,12 @@ private def types(files : Hash(String, String), name : String, code : String = "
   lookup(files, code)[0].member_types(name).map(&.to_s)
 end
 
-# The bodies of the methods found for the last `call_name` call in the code.
+# The bodies of the methods that count for the last `call_name` call in the code.
 private def bodies(files : Hash(String, String), code : String, call_name : String, path : String = "src/main.cr") : Array(String)
   declarations, ast = lookup(files, code, path)
   found = Array(String).new
   Flow::Visitor.new(ast, declarations: declarations) do |node, frame|
-    found = frame.declarations.methods(node, frame).map(&.body.to_s) if node.is_a?(Crystal::Call) && node.name == call_name
+    found = frame.declarations.methods(node, frame).map(&.definition.body.to_s) if node.is_a?(Crystal::Call) && node.name == call_name
   end
   found
 end
@@ -79,10 +79,14 @@ module Ameba::Security::Flow
         bodies({"src/a.cr" => ""}, other + "known_name?(2)", "known_name?").should be_empty
       end
 
-      it "finds nothing when an accessor has the name, unless the call has an argument" do
-        files = {"src/a.cr" => "def stored_name(x = 1)\n  1\nend", "src/b.cr" => "class Form < Page\n  property stored_name : String\nend"}
-        bodies(files, "stored_name", "stored_name").should be_empty
-        bodies(files, "stored_name(0)", "stored_name").should eq %w[1]
+      it "finds nothing when an accessor or an argument of a macro has the name" do
+        files = {"src/a.cr" => "def stored_name(x = 1)\n  1\nend"}
+        ["property stored_name : String", "text_reader stored_name", "text_reader :stored_name", "{% for name in %w[stored_name] %}\n    def {{ name.id }}(x)\n    end\n  {% end %}"].each do |member|
+          ["stored_name", "stored_name(0)"].each do |code|
+            bodies(files, code, "stored_name").should eq %w[1]
+            bodies(files.merge({"src/b.cr" => "class Form < Page\n  #{member}\nend"}), code, "stored_name").should be_empty
+          end
+        end
       end
 
       it "tells a method of the type from one of its objects" do
@@ -100,15 +104,16 @@ module Ameba::Security::Flow
         bodies(files, "known_name?(0)", "known_name?").sort!.should eq %w[1 2 3 4]
       end
 
-      it "leaves out methods that cannot take the arguments" do
+      it "needs a method that can take the arguments" do
         files = {
           "src/a.cr" => "def known_name?(x)\n  1\nend",
-          "src/b.cr" => "class User\n  def known_name?\n    2\n  end\n  def known_name?(x, y)\n    3\n  end\nend",
-          "src/c.cr" => "class List\n  def known_name?(x, y = 1)\n    4\n  end\n  def known_name?(*x)\n    5\n  end\n  abstract def known_name?(x)\nend",
+          "src/b.cr" => "class List\n  def known_name?(x, y = 1)\n    2\n  end\n  def known_name?(*x)\n    3\n  end\n  abstract def known_names?(x)\nend",
         }
-        bodies(files, "known_name?(0)", "known_name?").should eq %w[1 4 5]
-        bodies(files, "known_name?(*list)", "known_name?").should eq %w[1 2 3 4 5]
-        bodies(files, "class List\n  def run\n    known_name?(0, 1, z: 2)\n  end\nend", "known_name?").should eq %w[5]
+        bodies(files, "known_name?(0)", "known_name?").should eq %w[1 2 3]
+        bodies(files, "known_name?(*list)", "known_name?").should eq %w[1 2 3]
+        bodies(files, "known_name?(0, 1)", "known_name?").should be_empty
+        bodies(files, "class List\n  def run\n    known_name?(0, 1, z: 2)\n  end\nend", "known_name?").should eq %w[1 2 3]
+        bodies(files, "class List\n  def run\n    known_names?(0)\n  end\nend", "known_names?").should be_empty
       end
 
       it "takes the file under test from the source" do
@@ -121,7 +126,7 @@ module Ameba::Security::Flow
         files = {"src/main.cr" => "def known_name?(x)\n  1\nend\nknown_name?(2)"}
         declarations = on_disk(files, "src/main.cr")
         call = Crystal::Parser.parse("known_name?(2)").as(Crystal::Call)
-        declarations.methods(call, Frame.new(call)).map(&.body.to_s).should eq %w[1]
+        declarations.methods(call, Frame.new(call)).map(&.definition.body.to_s).should eq %w[1]
       end
 
       it "shares an answer between the files that are the same on disk" do
@@ -129,7 +134,7 @@ module Ameba::Security::Flow
         project = project_of(files)
         call = Crystal::Parser.parse("known_name?(0)").as(Crystal::Call)
         methods = files.map do |path, text|
-          Declarations.new(Crystal::Parser.parse(text), path, text) { project }.methods(call, Frame.new(call)).first
+          Declarations.new(Crystal::Parser.parse(text), path, text) { project }.methods(call, Frame.new(call)).first.definition
         end
         methods[0].should be(methods[1])
       end
@@ -148,7 +153,8 @@ module Ameba::Security::Flow
         own = "class A0\n  def known_name?(x)\n    0\n  end\n  def run\n    known_name?(0)\n  end\nend"
         bodies(files.reject("src/a1.cr"), own, "known_name?").size.should eq NameDeclarations::MAX_METHODS
         bodies(files, own, "known_name?").should be_empty
-        bodies(files, "A3.known_name?(0)", "known_name?").should eq %w[1]
+        bodies(files, "A3.known_name?(0)", "known_name?").should_not be_empty
+        bodies(files.merge({"src/a0.cr" => own}), "A3.known_name?(0)", "known_name?").should be_empty
       end
     end
 
@@ -158,24 +164,24 @@ module Ameba::Security::Flow
         "src/b.cr" => "module Other\n  extend self\n  def stored(x)\n    3\n  end\nend",
       }
 
-      it "finds the class method of that type" do
-        bodies(files, "Vault.stored(0)", "stored").should eq %w[1]
-        bodies(files, "App::Vault.stored(0)", "stored").should eq %w[1]
-        bodies(files, "Other.stored(0)", "stored").should eq %w[3]
-        bodies(files, "alias Saved = App::Vault\nSaved.stored(0)", "stored").should eq %w[1]
+      it "gives all methods with the name when that type has one" do
+        ["Vault.stored(0)", "App::Vault.stored(0)", "Other.stored(0)", "alias Saved = App::Vault\nSaved.stored(0)"].each do |code|
+          bodies(files, code, "stored").should eq %w[1 3]
+        end
       end
 
-      it "gives every definition of that type" do
-        again = files.merge({"src/c.cr" => "class App::Vault\n  def self.stored(x)\n    4\n  end\nend"})
-        bodies(again, "Vault.stored(0)", "stored").should eq %w[1 4]
+      it "gives the methods that do not belong to the type or cannot take the arguments as well" do
+        others = files.merge({"src/c.cr" => "class Page\n  def stored\n    4\n  end\nend\nenum Level\n  One\n  def self.stored(x)\n    5\n  end\nend"})
+        bodies(others, "Vault.stored(0)", "stored").should eq %w[1 3 4 5]
       end
 
       it "finds nothing for another type, an instance method or two types that match" do
         bodies(files, "Missing.stored(0)", "stored").should be_empty
         bodies(files, "Vault.loaded(0)", "loaded").should be_empty
+        bodies(files, "Vault.stored(0, 1)", "stored").should be_empty
         twice = files.merge({"src/c.cr" => "module Admin\n  class Vault\n    def self.stored(x)\n      4\n    end\n  end\nend"})
         bodies(twice, "Vault.stored(0)", "stored").should be_empty
-        bodies(twice, "Admin::Vault.stored(0)", "stored").should eq %w[4]
+        bodies(twice, "Admin::Vault.stored(0)", "stored").should eq %w[1 3 4]
       end
 
       it "finds nothing for a type of the standard library" do
@@ -311,6 +317,38 @@ module Ameba::Security::Flow
         types({"src/a.cr" => typed}, "pinned").should eq %w[Bool]
       end
 
+      it "gives nothing for a name that a call outside of a type may declare" do
+        typed = "class A\n  property pinned : Bool\nend\n"
+        [
+          "form \"query\", :pinned, String",
+          "form do\n  field :pinned, String?\nend",
+          "form do\n  field \"pinned\", String | Nil\nend",
+          "form do\n  field pinned, Array(String)\nend",
+          "form do\n  field :pinned, :string\nend",
+          "form do\n  string :pinned\nend",
+          "form do\n  string! :pinned\nend",
+          "form.field(\"pinned\", {String, Nil})",
+          "form.field(name: :pinned, type: String)",
+          "form.field(name: \"pinned\", type: :string)",
+          "form [{name: \"pinned\", type: String}]",
+          "FIELDS = [{\"pinned\", String}]",
+          "form do |f|\n  f.text \"pinned\"\nend",
+          "form do\n  text pinned\nend",
+          "form do\n  pinned String\nend",
+          "form do |f|\n  f.pinned(String?)\nend",
+          "Query = Form.define(pinned: String)",
+          "Query = Form.define(pinned: String?)",
+          "form \"query\", {page: Int32, pinned: String | Nil}",
+          "form \"query\", {pinned: {type: String, size: 10}}",
+          "form \"query\", {\"pinned\" => String}",
+          "FIELDS = {pinned: String}",
+          "class Query < Form(pinned: String)\nend",
+        ].each do |other|
+          types({"src/a.cr" => typed, "src/b.cr" => other}, "pinned").should be_empty
+          types({"src/a.cr" => typed, "lib/dep/src/dep.cr" => other}, "pinned").should be_empty
+        end
+      end
+
       it "does not take a value for the name of a member" do
         typed = "class A\n  property pinned : Bool\nend\n"
         [
@@ -320,6 +358,16 @@ module Ameba::Security::Flow
           "text_field pinned",
           "form [:page, :pinned]",
           "class B\n  NAMES = %w[page pinned]\nend",
+          "form do\n  pinned 1\nend",
+          "form do\n  number :pinned\nend",
+          "form(pinned: 1, page: Page.new)",
+          "ITEM = {pinned: true, page: page.pinned}",
+          "ITEM = {\"pinned\" => \"page\"}",
+          "ITEM = {name: \"pinned\", size: 1}",
+          "ITEM = {\"pinned\", 1}",
+          "form.field(name: :pinned, size: 1)",
+          "pinned Page",
+          "form(1 | 2, :pinned)",
         ].each do |other|
           types({"src/a.cr" => typed, "src/b.cr" => other}, "pinned").should eq %w[Bool]
         end
@@ -349,13 +397,11 @@ module Ameba::Security::Flow
       it "gives nothing for a name that a file without checks declares too" do
         typed = {"src/a.cr" => "class A\n  property pinned : Bool\nend"}
         text = "class B\n  property pinned : String\nend"
-        %w[app/samples/sample.cr shared/test/query.cr].each do |path|
+        %w[app/samples/sample.cr shared/test/query.cr src/query_spec.cr .gen/query.cr lib/query.cr].each do |path|
           types(typed.merge({path => text}), "pinned").should be_empty
           types(typed.merge({path => "class B\n  def run(pinned)\n  end\nend"}), "pinned").should eq %w[Bool]
         end
-        %w[spec/query.cr src/query_spec.cr].each do |path|
-          types(typed.merge({path => text}), "pinned").should eq %w[Bool]
-        end
+        types(typed.merge({"spec/query.cr" => text}), "pinned").should eq %w[Bool]
       end
 
       it "gives nothing for a name that a dependency has too" do
@@ -371,11 +417,15 @@ module Ameba::Security::Flow
           "record Page,\n    # The number.\n    port : Int32,\n    # The mark.\n    pinned : String",
           "macro included\n    getter pinned : String\n  end",
           "macro included\n    attribute pinned : String\n  end",
+          "macro included\n    getter page : Int32; getter pinned : String\n  end",
+          "macro included\n    field :pinned, String\n  end",
+          "{% begin %}include Page; getter pinned : String{% end %}",
+          "{% if flag?(:x) %} getter? pinned : String {% end %}",
           "property pinned : ",
         ].each do |member|
           types(typed.merge({"lib/dep/src/dep.cr" => "class Dep\n  #{member}\nend"}), "pinned").should be_empty
         end
-        ["attribute pinned_at : String", "def close(pinned : Bool)\n    pinned\n  end", "# pinned", "attribute port : "].each do |other|
+        ["attribute pinned_at : String", "def close(pinned : Bool)\n    pinned\n  end", "# pinned", "attribute port : ", "macro included\n    getter unpinned : String\n  end"].each do |other|
           types(typed.merge({"lib/dep/src/dep.cr" => "class Dep\n  #{other}\nend"}), "pinned").should eq %w[Bool]
         end
       end

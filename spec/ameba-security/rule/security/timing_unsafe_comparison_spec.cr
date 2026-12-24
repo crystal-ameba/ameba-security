@@ -701,6 +701,11 @@ module Ameba::Rule::Security
           password_hash, name = user.password_hash, user.name
           password_hash == params["password"]
           CRYSTAL
+        reported.call("High", <<-CRYSTAL, no_files).should eq [msg_high]
+          password_hash = Crypto::Bcrypt::Password.new(user.password_hash)
+          name, *password_hash = user.fields
+          password_hash == params["password"]
+          CRYSTAL
       end
 
       it "flags the text of such an object" do
@@ -736,6 +741,25 @@ module Ameba::Rule::Security
         ].each do |method|
           reported.call("High", "Vault.stored(hash) == params[\"password\"]", {"src/vault.cr" => "class Vault\n#{method}\nend"}).should eq [msg_high]
         end
+      end
+
+      it "flags the result when any other method with the name may return text" do
+        text = "def self.stored(hash)\n  hash\nend"
+        vault = "class Vault\n  def self.stored(hash : Bytes)\n    Crypto::Bcrypt::Password.new(String.new(hash))\n  end\nend"
+        {
+          "class Store\n#{text}\nend\nclass Vault < Store\nend",
+          "class Store\n#{text}\nend\nclass Vault < Store\nend\nalias Vault = Store",
+          "enum Vault\n  Open\n#{text}\nend",
+          "module Vault\n  def stored(hash : String)\n    hash\n  end\nend",
+          "module Texts\n  def stored(hash, cost)\n    hash\n  end\nend",
+          "abstract class Store\n  abstract def stored(hash)\nend",
+          "class Store\n  text_reader stored\nend",
+        }.each do |other|
+          [vault, vault.sub("class Vault", "class Admin::Vault")].each do |type|
+            reported.call("High", "Vault.stored(hash) == params[\"password\"]", {"src/vault.cr" => type, "src/store.cr" => other}).should eq [msg_high]
+          end
+        end
+        reported.call("Low", "Vault.stored(hash) == params[\"password\"]", {"src/vault.cr" => vault, "src/store.cr" => vault.sub("Vault", "Store")}).should be_empty
       end
 
       it "allows a method that the type itself or the top level defines" do

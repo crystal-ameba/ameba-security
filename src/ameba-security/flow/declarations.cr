@@ -19,12 +19,12 @@ module Ameba::Security::Flow
     def initialize(@ast : Crystal::ASTNode, @path : String = "", @text : String = "", &@find_project : -> Project?)
     end
 
-    # The methods of the project that the call can run. None for a call on a value, because the type of the value is not known.
-    def methods(call : Crystal::Call, frame : Frame) : Array(Crystal::Def)
+    # All methods with the name of the call, whatever type they belong to: one of them can be inherited or behind an alias.
+    # None when the call reaches no method of the project, or when it has a value as its receiver. A member with the name can
+    # come from a macro that writes a method, so it gives none too.
+    def methods(call : Crystal::Call, frame : Frame) : Array(DeclaredMethod)
       declared = named(call.name)
-      return Array(Crystal::Def).new if declared.member? && Flow.argument_values(call).empty?
-
-      candidates(call, declared, frame).map(&.definition)
+      !declared.member? && reached?(call, declared, frame) ? declared.methods : Array(DeclaredMethod).new
     end
 
     # The declared types of all members with this name.
@@ -34,29 +34,24 @@ module Ameba::Security::Flow
       named(name).member_types
     end
 
-    private def candidates(call : Crystal::Call, declared : NameDeclarations, frame : Frame) : Array(DeclaredMethod)
+    private def reached?(call : Crystal::Call, declared : NameDeclarations, frame : Frame) : Bool
       receiver = call.obj
       case
-      when receiver.nil? || MethodOwner.self_reference?(receiver) then methods_in_scope(call, declared, frame.root.node)
-      when receiver.is_a?(Crystal::Path)                          then class_methods(call, declared, frame.constants.canonical(receiver) || receiver.names)
-      else                                                             Array(DeclaredMethod).new
+      when receiver.nil? || MethodOwner.self_reference?(receiver) then in_scope?(call, declared, frame.root.node)
+      when receiver.is_a?(Crystal::Path)                          then class_method?(call, declared, frame.constants.canonical(receiver) || receiver.names)
+      else                                                             false
       end
     end
 
-    # The methods of other types count too, because one of them may be a subclass.
-    private def methods_in_scope(call : Crystal::Call, declared : NameDeclarations, scope : Crystal::ASTNode) : Array(DeclaredMethod)
+    private def in_scope?(call : Crystal::Call, declared : NameDeclarations, scope : Crystal::ASTNode) : Bool
       caller = own_file.methods(scope.name).find(&.definition.same?(scope)) if scope.is_a?(Crystal::Def)
-      methods = declared.methods.select(&.accepts?(call))
-      reachable = methods.any? { |method| method.top_level? || (caller && method.same_owner?(caller)) }
-      reachable ? methods : Array(DeclaredMethod).new
+      declared.methods.any? { |method| method.accepts?(call) && (method.top_level? || (caller && method.same_owner?(caller))) }
     end
 
-    private def class_methods(call : Crystal::Call, declared : NameDeclarations, names : Array(String)) : Array(DeclaredMethod)
-      none = Array(DeclaredMethod).new
-      return none if Tracer::STDLIB_TYPES.includes?(names.join(HelperMethod::TYPE_SEPARATOR))
+    private def class_method?(call : Crystal::Call, declared : NameDeclarations, names : Array(String)) : Bool
+      return false if Tracer::STDLIB_TYPES.includes?(names.join(HelperMethod::TYPE_SEPARATOR))
 
-      methods = declared.class_methods(names).select(&.accepts?(call))
-      methods.uniq(&.type_name).size == 1 ? methods : none
+      declared.class_methods(names).select(&.accepts?(call)).uniq!(&.type_name).size == 1
     end
 
     # The answer of the project counts for a file as it is on disk. Other text, like that of an editor, gets an answer of its own.

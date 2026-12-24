@@ -40,12 +40,13 @@ module Ameba::Security::Support
     end
 
     private def variable_named?(node : Crystal::ASTNode, name : String) : Bool
+      node = node.exp if node.is_a?(Crystal::Splat)
       node.is_a?(Crystal::Var) && node.name == name
     end
 
     private def returned?(call : Crystal::Call, frame : Flow::Frame) : Bool
       methods = frame.declarations.methods(call, frame)
-      methods.present? && methods.all? { |method| returns?(method) }
+      methods.present? && methods.all? { |method| returns?(method.definition) }
     end
 
     private def returns?(method : Crystal::Def) : Bool

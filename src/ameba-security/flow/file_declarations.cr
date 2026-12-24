@@ -25,7 +25,13 @@ module Ameba::Security::Flow
   class FileDeclarations < Crystal::Visitor
     CLASS_PREFIX = "class_"
     RECORD_MACRO = "record"
-    SCALAR_TYPE  = /\b(?:class|struct|module|enum|alias|record)[ \t(]+(?:\w+::)*(?:#{RequestTypes::SCALARS.join('|')})\b/
+    WORD         = /\w+/
+    UNION        = "|"
+
+    # Names of macros like `string :title`, and symbols like `field :title, :string`.
+    TEXT_TYPES = %w[string str text varchar char json jsonb xml blob binary bytes any]
+
+    SCALAR_TYPE = /\b(?:class|struct|module|enum|alias|record)[ \t(]+(?:\w+::)*(?:#{RequestTypes::SCALARS.join('|')})\b/
 
     getter path : String
 
@@ -34,11 +40,12 @@ module Ameba::Security::Flow
 
     @methods = Hash(String, Array(DeclaredMethod)).new
     @members = Hash(String, Array(Crystal::ASTNode?)).new
-    @macro_names = Set(String).new
+    @macro_words = Set(String).new
     @types = Array(Crystal::ASTNode).new
     @variable_types = Array(Hash(String, Crystal::ASTNode)).new
     @constants = Array(Crystal::ASTNode).new
     @macro_loop = false
+    @blocks = 0
 
     def initialize(ast : Crystal::ASTNode, @path : String)
       ast.accept(self)
@@ -58,8 +65,9 @@ module Ameba::Security::Flow
       @methods.has_key?(name) || @members.has_key?(name)
     end
 
+    # True when a macro has the name, or a word like it in its text.
     def in_macro?(name : String) : Bool
-      @macro_names.includes?(name)
+      @macro_words.includes?(name.sub(MethodNames::MARK_SUFFIX, ""))
     end
 
     def visit(node : Crystal::ClassDef | Crystal::ModuleDef) : Bool
@@ -91,13 +99,12 @@ module Ameba::Security::Flow
     end
 
     def visit(node : Crystal::Macro) : Bool
-      @macro_names << node.name
+      @macro_words << node.name.sub(MethodNames::MARK_SUFFIX, "")
       true
     end
 
     def visit(node : Crystal::MacroLiteral) : Bool
-      text = node.value
-      @macro_names.concat(DefNames.in(text)).concat(DefNames.of_accessors(text)).concat(DefNames.of_declarations(text))
+      node.value.scrub.scan(WORD) { |match| @macro_words << match[0] }
       false
     end
 
@@ -113,6 +120,37 @@ module Ameba::Security::Flow
       true
     end
 
+    def visit(node : Crystal::Block) : Bool
+      @blocks += 1
+      true
+    end
+
+    def end_visit(node : Crystal::Block) : Nil
+      @blocks -= 1
+    end
+
+    # `{title: String}` may be a list of members wherever it stands, like `define(title: String)`.
+    def visit(node : Crystal::NamedTupleLiteral) : Bool
+      node.entries.each { |entry| add_member(entry.key, nil) if type?(entry.value) }
+      add_names_beside_type(node.entries.map(&.value))
+      true
+    end
+
+    def visit(node : Crystal::TupleLiteral) : Bool
+      add_names_beside_type(node.elements)
+      true
+    end
+
+    def visit(node : Crystal::HashLiteral) : Bool
+      node.entries.each { |entry| add_name(entry.key) if type?(entry.value) }
+      true
+    end
+
+    def visit(node : Crystal::NamedArgument) : Bool
+      add_member(node.name, nil) if type?(node.value)
+      true
+    end
+
     def visit(node : Crystal::Call) : Bool
       macro_name = node.name.lchop(CLASS_PREFIX)
       arguments = node.args.flat_map { |argument| elements(argument) }
@@ -122,6 +160,8 @@ module Ameba::Security::Flow
       when macro_name == RECORD_MACRO                         then arguments.skip(1).each { |argument| add_field(argument) }
       else                                                         arguments.each { |argument| add_field(argument) if field?(argument, node) }
       end
+      add_member(node.name, nil) if @blocks > 0 && typed?(node)
+      add_names_beside_type(values(node))
       if declaring?(node)
         node.named_args.try(&.each { |argument| add_member(argument.name, nil) })
         arguments.each { |argument| add_name(argument) }
@@ -142,9 +182,30 @@ module Ameba::Security::Flow
       @own_types << name.names.last if name.is_a?(Crystal::Path)
     end
 
-    # Any macro may declare members in the body of a type. Elsewhere it is one of the same file or gets a type: `model User, name`.
+    # Any macro may declare members in the body of a type. Elsewhere it is one of the same file, gets a type or has the name
+    # of one: `model User, name`, `field :name, String`, `string :name`.
     private def declaring?(call : Crystal::Call) : Bool
-      @types.present? || in_macro?(call.name) || call.args.first?.is_a?(Crystal::Path)
+      @types.present? || in_macro?(call.name) || typed?(call) || TEXT_TYPES.includes?(call.name.sub(MethodNames::MARK_SUFFIX, ""))
+    end
+
+    private def typed?(call : Crystal::Call) : Bool
+      values(call).any? { |value| type?(value) }
+    end
+
+    private def values(call : Crystal::Call) : Array(Crystal::ASTNode)
+      call.args + (call.named_args.try(&.map(&.value)) || Array(Crystal::ASTNode).new)
+    end
+
+    # `String`, `Array(String)`, `String | Nil`, `{String, Nil}`, `:string` and `{type: String}`.
+    private def type?(node : Crystal::ASTNode) : Bool
+      case node
+      when Crystal::Path, Crystal::Generic then true
+      when Crystal::SymbolLiteral          then TEXT_TYPES.includes?(node.value)
+      when Crystal::NamedTupleLiteral      then node.entries.any? { |entry| type?(entry.value) }
+      when Crystal::TupleLiteral           then node.elements.any? { |element| type?(element) }
+      when Crystal::Call                   then node.name == UNION && typed?(node)
+      else                                      false
+      end
     end
 
     # The names in `text_fields [:name, :size]` and `mapping({"name" => String})`.
@@ -181,9 +242,14 @@ module Ameba::Security::Flow
     private def add_name(node : Crystal::ASTNode) : Nil
       case node
       when Crystal::SymbolLiteral     then add_member(node.value, nil)
-      when Crystal::StringLiteral     then node.value.scrub.scan(/\w+/) { |match| add_member(match[0], nil) }
+      when Crystal::StringLiteral     then node.value.scrub.scan(WORD) { |match| add_member(match[0], nil) }
       when Crystal::NamedTupleLiteral then node.entries.each { |entry| add_member(entry.key, nil) }
       end
+    end
+
+    # `{"title", String}` and `field(name: :title, type: String)`.
+    private def add_names_beside_type(values : Array(Crystal::ASTNode)) : Nil
+      values.each { |value| add_name(value) } if values.any? { |value| type?(value) }
     end
 
     private def add_names_in(list : Crystal::ASTNode) : Nil

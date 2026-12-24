@@ -1,23 +1,25 @@
 module Ameba::Security::Flow
   abstract class ProjectFiles
+    EXTENSION = ".cr"
+
+    # The source files of the project itself.
     abstract def paths : Array(String)
     abstract def read(path : String) : String?
     abstract def library_paths : Array(String)
 
-    # The files behind the links in the source folders.
-    def linked_paths : Array(String)
-      Array(String).new
-    end
+    # All source files that a build can use, except those for specs.
+    abstract def all_paths : Array(String)
   end
 
   class MemoryFiles < ProjectFiles
     LIBRARY_PREFIX = "lib/"
+    SPEC_PREFIX    = "spec/"
 
     def initialize(@files : Hash(String, String))
     end
 
     def paths : Array(String)
-      @files.keys
+      @files.keys.select(&.ends_with?(EXTENSION))
     end
 
     def read(path : String) : String?
@@ -25,13 +27,16 @@ module Ameba::Security::Flow
     end
 
     def library_paths : Array(String)
-      @files.keys.select(&.starts_with?(LIBRARY_PREFIX))
+      paths.select(&.starts_with?(LIBRARY_PREFIX))
+    end
+
+    def all_paths : Array(String)
+      paths.reject(&.starts_with?(SPEC_PREFIX))
     end
   end
 
   class DiskFiles < ProjectFiles
     LIBRARY_FOLDER = "lib"
-    EXTENSION      = ".cr"
 
     def initialize(@root : String)
     end
@@ -48,25 +53,22 @@ module Ameba::Security::Flow
 
     # A dependency with a `path:` is a link.
     def library_paths : Array(String)
-      Dir.children(File.join(@root, LIBRARY_FOLDER)).flat_map { |name| collect(Path[LIBRARY_FOLDER, name]) }
+      Dir.children(File.join(@root, LIBRARY_FOLDER)).flat_map { |name| library_files(File.join(LIBRARY_FOLDER, name)) }
     rescue File::Error
       Array(String).new
     end
 
-    def linked_paths : Array(String)
-      links = Array(Path).new
-      collect(Path.new, links: links)
-      links.flat_map { |link| files_behind(link) }.select(&.ends_with?(EXTENSION))
+    def all_paths : Array(String)
+      SourceTree.new(@root).paths
     end
 
-    private def files_behind(link : Path) : Array(String)
-      File.file?(File.join(@root, link.to_s)) ? [link.to_s] : collect(link)
-    rescue File::Error
-      Array(String).new
+    private def library_files(path : String) : Array(String)
+      return collect(Path[path]) unless File.file?(File.join(@root, path))
+
+      path.ends_with?(EXTENSION) ? [path] : Array(String).new
     end
 
-    # The links below the folder are not followed, they may lead back.
-    private def collect(folder : Path, found = Array(String).new, links = Array(Path).new) : Array(String)
+    private def collect(folder : Path, found = Array(String).new) : Array(String)
       Dir.each_child(File.join(@root, folder.to_s)) do |name|
         next if name.starts_with?('.')
 
@@ -74,10 +76,10 @@ module Ameba::Security::Flow
         info = File.info?(File.join(@root, relative.to_s), follow_symlinks: false)
         next unless info
 
-        case
-        when info.symlink?                            then links << relative
-        when info.directory?                          then collect(relative, found, links) unless relative.to_s == LIBRARY_FOLDER
-        when info.file? && name.ends_with?(EXTENSION) then found << relative.to_s
+        if info.directory?
+          collect(relative, found) unless relative.to_s == LIBRARY_FOLDER
+        elsif info.file? && name.ends_with?(EXTENSION)
+          found << relative.to_s
         end
       end
       found

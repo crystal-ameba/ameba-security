@@ -27,7 +27,9 @@ module Ameba::Rule::Security
   # script block. Any other value in page text is low. A call without arguments
   # on a constant, such as `Settings.name`, is not reported. Neither is
   # `params.page` when the project declares each member `page` as a number or a
-  # boolean, such as `property page : Int32`.
+  # boolean, such as `property page : Int32`. A dependency or a file in a test,
+  # example or sample folder with a member of the same name keeps the finding. A
+  # type that exists only in the `spec` folder is not read.
   #
   # The raw path, query and method and the `Host` and `User-Agent` headers of
   # the visitor's own request are medium. Browsers percent-encode the raw path

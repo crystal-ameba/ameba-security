@@ -48,7 +48,7 @@ def constant_arg?(code : String) : Bool?
 end
 
 def project_of(files : Hash(String, String)) : Flow::Project
-  Flow::Project.new(Dir.current, files)
+  Flow::Project.new(Dir.current, {"shard.yml" => "name: app"}.merge(files))
 end
 
 def without_files(rule : T) : T forall T

@@ -3,12 +3,39 @@ module Ameba::Security::Flow
     LIBRARY_FOLDER     = "lib"
     SOURCE_EXTENSION   = ".cr"
     SPEC_SUFFIX        = "_spec.cr"
-    SPEC_PREFIX        = "spec/"
+    SHARD_FILE         = "shard.yml"
+    METHOD_MISSING     = "method_missing"
     HIDDEN_PREFIX      = '.'
     DEFINITION_PATTERN = /\bdef\s+(?:[\w:]+\.)?([^\s(;]+)/
 
     # What one look into many files tells: the files of each word, the hash of each text and the files with a type like `Number`.
-    private record Sources, words = WordIndex.new, texts = Hash(String, UInt64).new, type_paths = Array(String).new
+    private class Sources
+      PARENT_FOLDER    = ".."
+      RELATIVE_REQUIRE = /^[^#"\n]*\brequire[ \t(]+"(\.[^"\n]*)"/m
+
+      getter words = WordIndex.new
+      getter texts = Hash(String, UInt64).new
+      getter type_paths = Array(String).new
+
+      # False when a file cannot be read or requires one outside of the root.
+      getter? complete = true
+
+      def add(path : String, code : String?) : Nil
+        return @complete = false unless code
+
+        words.add(path, code)
+        texts[path] = code.hash
+        code = code.scrub
+        type_paths << path if code.matches?(FileDeclarations::SCALAR_TYPE)
+        @complete = false if leaves_root?(path, code)
+      end
+
+      private def leaves_root?(path : String, code : String) : Bool
+        return false unless code.includes?(PARENT_FOLDER)
+
+        code.scan(RELATIVE_REQUIRE).any? { |match| Path[path].parent.join(match[1]).normalize.parts.first? == PARENT_FOLDER }
+      end
+    end
 
     getter root : String
     @paths : Array(String)?
@@ -20,8 +47,9 @@ module Ameba::Security::Flow
     @file_declarations = Hash(String, FileDeclarations?).new
     @dependency_names : Set(String)?
     private getter sources : Sources { look_into(paths) }
-    private getter other_sources : Sources { look_into(other_paths) }
+    private getter other_sources : Sources { look_into(@files.all_paths - paths) }
     private getter own_types : Set(String) { read_own_types }
+    private getter? complete : Bool { !@files.read(SHARD_FILE).nil? && sources.complete? && other_sources.complete? && !any_name? }
     @lock = Mutex.new(:reentrant)
 
     def self.new(root : String, files : Hash(String, String)) : Project
@@ -62,8 +90,9 @@ module Ameba::Security::Flow
       @lock.synchronize { sources.texts[path]? == text.hash }
     end
 
-    # What the project declares under the name. It is unknown when a file with the name does not parse, or when a dependency
-    # or another file that no rule checks declares the name too.
+    # What the project declares under the name. It is unknown when a file with the name does not parse, when a dependency or
+    # another file that no rule checks declares the name too, or when a file is not seen: it cannot be read or is outside of
+    # the root. Without a `shard.yml` the root is only a part of a project.
     def declarations(name : String) : NameDeclarations
       @lock.synchronize { @declarations.put_if_absent(name) { join(name, declarations_with(name)) } }
     end
@@ -129,21 +158,20 @@ module Ameba::Security::Flow
       nil
     end
 
-    # The files that no rule checks although a checked file may use their types. Nothing but a spec uses a spec.
-    private def other_paths : Array(String)
-      unchecked = (@files.paths - paths).reject { |path| path.starts_with?(SPEC_PREFIX) || path.ends_with?(SPEC_SUFFIX) }
-      @files.library_paths + @files.linked_paths + unchecked
+    private def look_into(paths : Array(String)) : Sources
+      Sources.new.tap { |sources| paths.each { |path| sources.add(path, @files.read(path)) } }
     end
 
-    private def look_into(paths : Array(String)) : Sources
-      sources = Sources.new
-      paths.each do |path|
-        code = @files.read(path) || next
-        sources.words.add(path, code)
-        sources.texts[path] = code.hash
-        sources.type_paths << path if code.scrub.matches?(FileDeclarations::SCALAR_TYPE)
+    private def any_name? : Bool
+      doubt?(sources.words.paths(METHOD_MISSING), &.in_macro?(METHOD_MISSING))
+    end
+
+    # A file that does not parse is a doubt too.
+    private def doubt?(paths : Array(String), & : FileDeclarations -> Bool) : Bool
+      paths.any? do |path|
+        file = declarations_in(path)
+        file.nil? || yield file
       end
-      sources
     end
 
     private def read_own_types : Set(String)
@@ -154,7 +182,9 @@ module Ameba::Security::Flow
     private def join(name : String, files : Array(FileDeclarations)?, types = Set(String).new) : NameDeclarations
       return NameDeclarations.unknown if files.nil? || files.none?(&.declares?(name)) || files.any?(&.in_macro?(name))
 
-      in_other_source?(name) ? NameDeclarations.unknown : NameDeclarations.new(name, files, own_types + types)
+      return NameDeclarations.unknown if !complete? || in_other_source?(name)
+
+      NameDeclarations.new(name, files, own_types + types)
     end
 
     # A file that does not parse may declare it.
