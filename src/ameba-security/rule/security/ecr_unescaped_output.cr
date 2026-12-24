@@ -21,15 +21,19 @@ module Ameba::Rule::Security
   # <meta name="description" content="<%= HTML.escape(user.bio) %>">
   # ```
   #
-  # With default settings the rule reports request data, and common text fields
-  # inside an attribute or a script block. A text field in page text, such as
-  # `post.title`, is medium, and so is any other value inside an attribute or a
-  # script block. Any other value in page text is low. A call without arguments
-  # on a constant, such as `Settings.name`, is not reported. Neither is
-  # `params.page` when the project declares each member `page` as a number or a
-  # boolean, such as `property page : Int32`. A dependency or a file in a test,
-  # example or sample folder with a member of the same name keeps the finding. A
-  # type that exists only in the `spec` folder is not read.
+  # With default settings the rule reports request data, common text fields
+  # inside an attribute or a script block, and a text field read from an object,
+  # such as `post.title`, in page text. A local, an instance variable or a call
+  # without a receiver that is named like a text field is medium in page text,
+  # because it is often a page title or a status text set by the code. So is a
+  # text field read through a constant, such as `App.settings.title`. Any other
+  # value is medium inside an attribute or a script block and low in page text.
+  # A call without arguments on a constant, such as `Settings.name`, is not
+  # reported. Neither is `params.page` when the project declares each member
+  # `page` as a number or a boolean, such as `property page : Int32`. A
+  # dependency or a file in a test, example or sample folder with a member of the
+  # same name keeps the finding. A type that exists only in the `spec` folder is
+  # not read.
   #
   # The raw path, query and method and the `Host` and `User-Agent` headers of
   # the visitor's own request are medium. Browsers percent-encode the raw path
@@ -290,8 +294,10 @@ module Ameba::Rule::Security
     end
 
     private def unknown_confidence(expression : Crystal::ASTNode, context : Context) : Confidence
-      confidence = text_field?(expression) ? Confidence::High : Confidence::Medium
-      context.text? ? confidence.lower || Confidence::Low : confidence
+      return text_field?(expression) ? Confidence::High : Confidence::Medium unless context.text?
+      return Confidence::High if member_text_field?(expression)
+
+      text_field?(expression) ? Confidence::Medium : Confidence::Low
     end
   end
 end
