@@ -162,6 +162,15 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a request value against a user name from the environment" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          get "/admin" do |env|
+            halt unless env.params.query["user"] == ENV["ADMIN_USERNAME"]
+                      # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
       it "flags a request value against an interpolated secret" do
         expect_issue subject, <<-'CRYSTAL', msg: msg_high
           get "/hook" do |context|
@@ -453,6 +462,25 @@ module Ameba::Rule::Security
           f = token.name == other
           g = token.nil? == other
           h = token.empty? == other
+          CRYSTAL
+      end
+
+      it "allows names ending in email, issuer or audience" do
+        expect_no_issues low, <<-CRYSTAL
+          a = guest_token_email == guest
+          b = token_issuer == expected
+          c = claims["token_audience"] == expected
+          CRYSTAL
+      end
+
+      it "flags a secret of an email address, an issuer or an audience" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          a = email_token == value
+            # ^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          b = issuer_signature == value
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          c = headers["audience-token"] == value
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 

@@ -38,7 +38,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   SecretNames: [secret, password, passwd, pwd, pass, token, api_key, apikey, private_key, secret_key, signing_key, encryption_key, access_key, master_key, credential, credentials, salt, key_base]
-  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count]
+  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count, email, issuer, audience]
   #   AllowedLiterals: []
   #   NonProductionFileNames: [development, dev, test, testing]
   #   EnvironmentPredicates: [development?, test?, production?]

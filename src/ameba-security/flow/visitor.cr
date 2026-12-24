@@ -29,6 +29,7 @@ module Ameba::Security::Flow
 
     getter frame : Frame
     @preceding_annotations = Array(Crystal::Annotation).new
+    @statement_lists = Hash(UInt64, StatementList).new
 
     def self.walk(ast : Crystal::ASTNode, listener : Listener, helpers : HelperIndex? = nil) : Nil
       new(ast, helpers) { |node, frame| listener.on_node(node, frame) }
@@ -183,13 +184,16 @@ module Ameba::Security::Flow
       end
     end
 
-    private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode, statements : Crystal::Expressions? = nil) : Nil
+    private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode, statements : StatementList? = nil) : Nil
       @frame.assign(target.name, value, statements) if target.is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
     end
 
     # The last enclosing node is the visited one.
-    private def statement_list : Crystal::Expressions?
-      @frame.enclosing[-2]?.as?(Crystal::Expressions)
+    private def statement_list : StatementList?
+      list = @frame.enclosing[-2]?
+      return unless list.is_a?(Crystal::Expressions)
+
+      @statement_lists[list.object_id] ||= StatementList.new(list)
     end
 
     private def within(frame : Frame, &) : Nil

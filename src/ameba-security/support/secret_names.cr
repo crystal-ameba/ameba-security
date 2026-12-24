@@ -7,6 +7,7 @@ module Ameba::Security::Support
 
     DEFAULT_QUALIFIER_WORDS = %w[
       ttl max limit prefix format url path file name header type kind id size length count
+      email issuer audience
     ]
 
     EXTENSION_PREFIX = '.'

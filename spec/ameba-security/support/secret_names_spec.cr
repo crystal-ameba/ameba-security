@@ -51,6 +51,18 @@ module Ameba::Security::Support
         end
       end
 
+      it "does not match a name that ends in email, issuer or audience" do
+        %w[guest_token_email PASSWORD_RESET_EMAIL tokenIssuer access_token_audience].each do |name|
+          matcher.secret?(name).should be_false
+        end
+      end
+
+      it "matches a secret of an email address, an issuer or an audience" do
+        %w[email_token EMAIL_PASSWORD issuerPrivateKey audience_token user_email_token].each do |name|
+          matcher.secret?(name).should be_true
+        end
+      end
+
       it "keeps a secret word that is not at the end" do
         matcher.secret?("path_to_token").should be_true
         matcher.secret?("app_name_secret").should be_true

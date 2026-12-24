@@ -590,6 +590,477 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "a check before the string" do
+      levels = {"High" => subject, "Medium" => medium, "Low" => low}
+
+      level_of = ->(code : String) do
+        levels.each_key.find do |level|
+          source = Ameba::Source.new(code, "src/sample.cr")
+          levels[level].test(source)
+          source.issues.present?
+        end
+      end
+
+      [
+        %q(return unless x.in?(ALLOWED)),
+        %q(return unless x.in?("name", "age")),
+        %q(return unless ALLOWED.includes?(x)),
+        %q(x = "id" unless ALLOWED.includes?(x)),
+        %q(return unless TABLE.has_key?(x)),
+        %q(return unless x.matches?(/\A\w+\z/)),
+        %q(return unless x =~ /\A\w+\z/),
+        %q(return if x !~ /\A\w+\z/),
+        %q(return unless x.match(/\A\w+\z/)),
+        %q(return unless /\A\w+\z/.matches?(x)),
+        %q(return unless /\A\w+\z/.match(x)),
+        %q(return unless kind == "a" && x.in?(ALLOWED)),
+        %q(return if !x.in?(ALLOWED)),
+        %q(return unless !(x !~ /\A\w+\z/)),
+        %q(known = x.in?(ALLOWED)),
+      ].each do |check|
+        it "lowers request data after `#{check}`" do
+          level_of.call(%(x = params["x"]\n#{check}\ndb.query("select id from t order by \#{x}"))).should eq "Medium"
+        end
+      end
+
+      [
+        %q(return if x == ""),
+        %q(return unless x == "asc"),
+        %q(return if x != other),
+        %q(return if x.empty?),
+        %q(return if x.nil?),
+        %q(return unless x.size < 10),
+        %q(return unless x.starts_with?("a")),
+        %q(return unless x.ends_with?("a")),
+        %q(return unless x.includes?("@")),
+        %q(return unless y.in?(ALLOWED)),
+        %q(return unless ALLOWED.includes?(y)),
+        %q(return if RESERVED.includes?(x)),
+        %q(return CACHE[x] if CACHE.has_key?(x)),
+        %q(return if x =~ /['";]/),
+        %q(return unless x !~ /['";]/),
+        %q(return unless !x.in?(RESERVED)),
+        %q(log("known") if x.in?(ALLOWED)),
+      ].each do |check|
+        it "does not lower request data after `#{check}`" do
+          level_of.call(%(x = params["x"]\n#{check}\ndb.query("select id from t order by \#{x}"))).should eq "High"
+        end
+      end
+
+      [
+        %q(return unless xs.all?(&.to_i?)),
+        %q(return unless xs.all?(&.to_i64?)),
+        %q(return if xs.any? { |x| x.to_s.to_i < 1 || x.to_s.to_i > 9 }),
+        %q(return if xs.any? { |x| x.as_i < 1 }),
+        %q(return if xs.any? { |x| !x.in?(ALLOWED) }),
+        %q(return unless xs.all? { |x| ALLOWED.includes?(x.to_s) }),
+        %q(return if xs.none? { |x| x =~ /\A\w+\z/ }),
+      ].each do |check|
+        it "lowers a list from the request after `#{check}`" do
+          level_of.call(%(xs = params["xs"].split(",")\n#{check}\ndb.query("select id from t where id in (\#{xs.join(",")})"))).should eq "Medium"
+        end
+      end
+
+      [
+        %q(return if xs.any?),
+        %q(return if xs.any?("a")),
+        %q(return if xs.any?(&.empty?)),
+        %q(return unless xs.all? { |x| x.includes?("@") }),
+        %q(return unless xs.all? { |x| kind.in?(ALLOWED) }),
+        %q(return unless xs.all?(&.to_i?(strict: false))),
+        %q(return unless ys.all?(&.to_i?)),
+        %q(return unless xs.all? { |x, _| ALLOWED.includes?(x) }),
+      ].each do |check|
+        it "does not lower a list from the request after `#{check}`" do
+          level_of.call(%(xs = params["xs"].split(",")\n#{check}\ndb.query("select id from t where id in (\#{xs.join(",")})"))).should eq "High"
+        end
+      end
+
+      it "lowers a list in the other branch of its check" do
+        expect_issue medium, <<-'CRYSTAL', request_msg: request_msg
+          post "/plans" do |env|
+            stops = env.params.json["stops"].as(Array)
+            if stops.any? { |stop| stop.to_s.to_i < 1 || stop.to_s.to_i > 126 }
+              halt env, 400
+            else
+              db.exec("insert into plans (stops) values ('{#{stops.join(",")}}')")
+                                                           # ^^^^^^^^^^^^^^^ error: %{request_msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "reads the check from a condition around the string" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          db.query("select id from t order by #{x}") if x.in?(ALLOWED)
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          db.query("select id from t order by #{x.in?(ALLOWED) ? x : "id"}")
+          CRYSTAL
+      end
+
+      it "does not read the check from a condition that refuses known values" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          db.query("select id from t order by #{x}") unless x.in?(RESERVED)
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          db.query("select id from t order by #{x.in?(RESERVED) ? "id" : x}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          if x !~ /\A\w+\z/
+            db.query("select id from t order by #{x}")
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          unless x.in?(RESERVED)
+            filter = "name = '#{x}'"
+          end
+          db.query("select id from t where #{filter}")
+          CRYSTAL
+      end
+
+      it "reads the check from the value of a variable" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          order = ALLOWED.includes?(x) ? x : "id"
+          db.query("select id from t order by #{order}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          x = ALLOWED.includes?(x) ? x : "id"
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          x = ALLOWED.includes?(x) ? x : params["y"]
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          order = params["x"]?.try { |x| ALLOWED.includes?(x) ? x : "id" }
+          db.query("select id from t order by #{order}")
+          CRYSTAL
+      end
+
+      it "lowers a longer expression over the checked value" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"].strip
+          return unless x.in?(ALLOWED)
+          x = x.upcase
+          db.query("select id from t order by #{x.rstrip}")
+          CRYSTAL
+      end
+
+      it "keeps the level of the part that has no check" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x, y = params["x"], params["y"]
+          return unless x.in?(ALLOWED)
+          db.query("select id from t where #{x + clean(y)}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x, y = clean(params["x"]), clean(params["y"])
+          return unless x.in?(ALLOWED)
+          db.query("select id from t where #{x + y}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x, y = clean(params["x"]), params["y"]
+          return unless x.in?(ALLOWED)
+          db.query("select id from t where #{x + y}")
+          CRYSTAL
+      end
+
+      it "lowers a value when its copy is checked" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          column = x
+          return unless column.in?(ALLOWED)
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          column = x
+          return unless x.in?(ALLOWED)
+          db.query("select id from t order by #{column}")
+          CRYSTAL
+      end
+
+      it "does not lower a value when its copy holds another value at the check" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          column = x
+          column = "name"
+          return unless column.in?(ALLOWED)
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+      end
+
+      it "does not lower a value that was read before its name got the checked one" do
+        ["params[\"y\"]", "env.get(\"user\").as(String)"].each do |new_value|
+          level_of.call(<<-CRYSTAL).should eq "High"
+            x = params["x"]
+            filter = "name = '\#{x}'"
+            x = #{new_value}
+            return unless x.in?(ALLOWED)
+            db.query("select id from t where \#{filter}")
+            CRYSTAL
+          level_of.call(<<-CRYSTAL).should eq "High"
+            x = params["x"]
+            column = x
+            x = #{new_value}
+            return unless x.in?(ALLOWED)
+            db.query("select id from t order by \#{column}")
+            CRYSTAL
+        end
+      end
+
+      it "lowers a value that is checked after it was read" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          filter = "name = '#{x}'"
+          return unless x.in?(ALLOWED)
+          db.query("select id from t where #{filter}")
+          CRYSTAL
+      end
+
+      it "does not lower a value when only its name or its copy gets a default" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          filter = "name = '#{x}'"
+          x = "id" unless x.in?(ALLOWED)
+          db.query("select id from t where #{filter}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          column = x
+          column = "id" unless column.in?(ALLOWED)
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+      end
+
+      it "lowers a checked value that gets a default" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]? || "name"
+          return unless x.in?(ALLOWED)
+          x = ALLOWED.first if x.empty?
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+      end
+
+      it "lowers request data that is checked without a variable" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          return unless ALLOWED.includes?(params["x"])
+          db.query("select id from t order by #{params["x"]}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          return unless ALLOWED.includes?(params["x"])
+          db.query("select id from t order by #{params["y"]}")
+          CRYSTAL
+      end
+
+      it "asks for a check of each part that is request data" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x, y = params["x"], params["y"]
+          return unless x.in?(ALLOWED)
+          clause = "a = '#{x}' and b = '#{y}'"
+          db.query("select id from t where #{clause}")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x, y = params["x"], params["y"]
+          return unless x.in?(ALLOWED) && y.matches?(/\A\w+\z/)
+          clause = "a = '#{x}' and b = '#{y}' and c = #{escape_literal(params["z"])}"
+          db.query("select id from t where #{clause}")
+          CRYSTAL
+      end
+
+      it "does not lower the other pieces of the string" do
+        expect_issue subject, <<-'CRYSTAL', request_msg: request_msg
+          x = params["x"]
+          return unless x.in?(ALLOWED)
+          db.query("select id from t where a = '#{x}' and b = '#{params["y"]}'")
+                                                               # ^^^^^^^^^^^ error: %{request_msg}
+          CRYSTAL
+      end
+
+      it "does not lower request data that is checked after the string" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          db.query("select id from t order by #{x}")
+          return unless x.in?(ALLOWED)
+          CRYSTAL
+      end
+
+      it "does not lower a new value from the request" do
+        ["x = params[\"y\"]", "x += params[\"y\"]", "x = \"\#{x} \#{params[\"y\"]}\""].each do |assignment|
+          level_of.call(%(x = params["x"]\nreturn unless x.in?(ALLOWED)\n#{assignment}\ndb.query("select id from t order by \#{x}"))).should eq "High"
+        end
+      end
+
+      it "does not count the old check for a new value that went through a project method" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          return unless x.in?(ALLOWED)
+          x = clean(params["y"])
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+      end
+
+      it "does not lower a new value that a block assigns" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          return unless x.in?(ALLOWED)
+          parts.each { x = params["y"] }
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+      end
+
+      it "does not read a check in a branch without the string" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          if sorted
+            return unless x.in?(ALLOWED)
+          else
+            db.query("select id from t order by #{x}")
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          case kind
+          when "a" then return unless x.in?(ALLOWED)
+          when "b" then db.query("select id from t order by #{x}")
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          x = params["x"]
+          case
+          when sorted         then db.query("select id from t order by #{x}")
+          when x.in?(ALLOWED) then db.query("select id from t")
+          end
+          CRYSTAL
+      end
+
+      it "reads the conditions before the branch with the string" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          case
+          when !x.in?(ALLOWED) then halt env, 400
+          when sorted          then db.query("select id from t order by #{x}")
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          if !x.in?(ALLOWED)
+            halt env, 400
+          elsif sorted
+            db.query("select id from t order by #{x}")
+          end
+          CRYSTAL
+      end
+
+      it "reads a check in a branch before the string" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          unless x.empty?
+            return unless x.in?(ALLOWED)
+          end
+          db.query("select id from t order by #{x}")
+          CRYSTAL
+      end
+
+      it "does not read a check in another handler or method" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          DB.open(url) do |db|
+            get "/names" do |env|
+              x = env.params.query["x"]
+              halt env, 400 unless x.in?(ALLOWED)
+            end
+            get "/ages" do |env|
+              x = env.params.query["x"]
+              db.query("select id from t order by #{x}")
+            end
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          def valid?
+            ALLOWED.includes?(params["x"])
+          end
+          db.query("select id from t order by #{params["x"]}")
+          CRYSTAL
+      end
+
+      it "reads a check around the block or in the proc that holds the string" do
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          def index(env)
+            x = env.params.query["x"]
+            return unless x.in?(ALLOWED)
+            db.transaction { |tx| tx.query("select id from t order by #{x}") }
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          x = params["x"]
+          return unless x.in?(ALLOWED)
+          db.transaction { |tx| tx.query("select id from t order by #{x}") }
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Medium"
+          get "/names", ->(env : HTTP::Server::Context) do
+            x = env.params.query["x"]
+            return unless x.in?(ALLOWED)
+            db.query("select id from t order by #{x}")
+          end
+          CRYSTAL
+      end
+
+      it "does not take another variable with the same name for the checked one" do
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          get "/names" do |env|
+            id = env.params.query["id"]
+            halt env, 400 unless id.matches?(/\A\d+\z/)
+            names = env.params.query["names"].split(",").map { |id| id.strip }
+            db.query("select id from t where name in (#{names.join(",")})")
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          get "/names" do |env|
+            id = env.params.query["id"]
+            halt env, 400 unless id.matches?(/\A\d+\z/)
+            env.params.query["ids"].split(",").each { |id| db.query("select id from t where id = #{id}") }
+          end
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "High"
+          get "/names" do |env|
+            id = env.params.query["id"]
+            names = env.params.query["names"].split(",").map { |id| id.strip }
+            halt env, 400 unless id.matches?(/\A\d+\z/)
+            db.query("select id from t where name in (#{names.join(",")})")
+          end
+          CRYSTAL
+      end
+
+      it "lowers a hand-quoted list" do
+        list = "db.query(\"select id from t where id in (\#{xs.map { |x| \"'\#{x}'\" }.join(\",\")})\")"
+        level_of.call("xs = params[\"xs\"].split(\",\")\n#{list}").should eq "High"
+        level_of.call("xs = params[\"xs\"].split(\",\")\nreturn unless xs.all?(&.in?(ALLOWED))\n#{list}").should eq "Medium"
+        level_of.call("xs = params[\"xs\"].split(\",\")\nreturn unless ys.all?(&.in?(ALLOWED))\n#{list}").should eq "High"
+      end
+
+      it "still reports a checked value that is lowered for other reasons" do
+        level_of.call(<<-'CRYSTAL').should eq "Low"
+          x = params["x"]
+          return unless x.in?(ALLOWED)
+          db.query("select id from t where a = '#{x.gsub("'", "''")}'")
+          CRYSTAL
+        level_of.call(<<-'CRYSTAL').should eq "Low"
+          x = clean(params["x"])
+          return unless x.in?(ALLOWED)
+          db.query("select id from t where a = '#{x.gsub("'", "''")}'")
+          CRYSTAL
+      end
+    end
+
     describe "IgnoredNames" do
       it "allows configured names" do
         expect_no_issues ignoring, <<-'CRYSTAL'
@@ -1090,6 +1561,14 @@ module Ameba::Rule::Security
           {"Request data may be passed to a method that builds it into SQL by text #{through}; bind it as a query parameter", 1},
         ]
         call_may_msg.should contain "may be passed"
+      end
+
+      it "reports request data that is checked before the call at medium confidence" do
+        checked = "name = params[\"name\"]\nreturn unless name.in?(NAMES)\nUsers.find_by_name(name)"
+        reported.call(SqlInterpolation.new, checked, {"src/users.cr" => users}).should be_empty
+        reported.call(medium_rule.call, checked, {"src/users.cr" => users}).map(&.[1]).should eq [3]
+        unchecked = "name = params[\"name\"]\nreturn unless other.in?(NAMES)\nUsers.find_by_name(name)"
+        reported.call(SqlInterpolation.new, unchecked, {"src/users.cr" => users}).map(&.[1]).should eq [3]
       end
 
       it "reports a value that was handed to the call in a local" do

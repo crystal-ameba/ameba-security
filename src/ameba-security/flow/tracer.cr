@@ -44,9 +44,63 @@ module Ameba::Security::Flow
       end
     end
 
-    private record State, visited : Set(Binding | Frame), depth : Int32, route : Route = Route::Direct do
+    # The assignments of one name that a trace has read. A new value that uses the old one, `name = name.strip`,
+    # asks for an earlier assignment while its own is read, so a long row of them needs no depth.
+    private class Reading
+      @first : Int32
+      @read : Int32
+      @unchecked : Int32
+      @clean = Array(Int32).new
+      @running = false
+
+      def initialize(@binding : Binding)
+        @first = @read = @unchecked = @binding.assignments.size
+      end
+
+      def all? : Bool
+        @first == 0
+      end
+
+      def each_from(first : Int32, & : Int32 ->) : Nil
+        @first = Math.min(first, @first)
+        return if @running
+
+        @running = true
+        while @first < @read
+          indexes = @first...@read
+          @read = @first
+          indexes.each { |index| yield index }
+        end
+        @running = false
+      end
+
+      # The last assignment that replaced the old value for `node` with one that the block calls clean.
+      def last_clean(node : Crystal::ASTNode, & : Assignment -> Bool) : Int32?
+        known = @clean.find { |index| @binding.assignments[index].replaces?(node) }
+        return known if known
+
+        while @unchecked > 0
+          @unchecked -= 1
+          assignment = @binding.assignments[@unchecked]
+          next unless yield assignment
+
+          @clean << @unchecked
+          return @unchecked if assignment.replaces?(node)
+        end
+      end
+    end
+
+    private record State,
+      route : Route,
+      depth : Int32 = 0,
+      visited : Set(Binding | Frame) = Set(Binding | Frame).new,
+      readings : Hash(Binding, Reading) = Hash(Binding, Reading).new do
       def deeper : State
-        State.new(visited, depth + 1, route)
+        State.new(route, depth + 1, visited, readings)
+      end
+
+      def reading(binding : Binding) : Reading
+        readings[binding] ||= Reading.new(binding)
       end
 
       def accepts_handed_in? : Bool
@@ -71,12 +125,12 @@ module Ameba::Security::Flow
     end
 
     def origin(node : Crystal::ASTNode, frame : Frame) : Crystal::ASTNode?
-      trace(node, frame, State.new(Set(Binding | Frame).new, 0))
+      trace(node, frame, State.new(Route::Direct))
     end
 
     def reach(node : Crystal::ASTNode, frame : Frame) : Reach?
       Route.each do |route|
-        found = trace(node, frame, State.new(Set(Binding | Frame).new, 0, route))
+        found = trace(node, frame, State.new(route))
         return Reach.new(found, route) if found
       end
     end
@@ -103,23 +157,55 @@ module Ameba::Security::Flow
 
     private def trace_variable(node : Crystal::ASTNode, name : String, frame : Frame, state : State) : Crystal::ASTNode?
       binding = frame.lookup(name)
-      return unless binding && state.visited.add?(binding)
+      return unless binding
 
       case binding.kind
       in .local?
-        trace_assignments(binding, state)
+        trace_assignments(node, binding, state)
       in .block_parameter?
-        trace_block_parameter(binding, state)
+        trace_block_parameter(binding, state) if state.visited.add?(binding)
       in .parameter?
-        trace_assignments(binding, state) if @sources.any?(&.follows_overwrite?(node, binding))
+        trace_parameter(node, binding, frame, state) if @sources.any?(&.follows_overwrite?(node, binding))
       end
     end
 
-    private def trace_assignments(binding : Binding, state : State) : Crystal::ASTNode?
-      binding.assignments.each do |assignment|
+    private def trace_parameter(node : Crystal::ASTNode, binding : Binding, frame : Frame, state : State) : Crystal::ASTNode?
+      origin = trace_assignments(node, binding, state)
+      return origin if origin || !state.through_call? || last_clean(node, binding, state)
+
+      node if @sources.any?(&.parameter?(binding, frame))
+    end
+
+    private def trace_assignments(node : Crystal::ASTNode, binding : Binding, state : State) : Crystal::ASTNode?
+      reading = state.reading(binding)
+      return if reading.all?
+
+      reading.each_from(first_readable(node, binding, state)) do |index|
+        assignment = binding.assignments[index]
         origin = trace(assignment.value, assignment.frame, state)
         return origin if origin
       end
+    end
+
+    # A new value may hold the old one in a way that the tracer cannot see, so here only a clean one replaces it.
+    private def first_readable(node : Crystal::ASTNode, binding : Binding, state : State) : Int32
+      return binding.first_readable(node) unless state.through_call?
+
+      clean = last_clean(node, binding, state)
+      clean ? binding.first_kept_by(clean) : 0
+    end
+
+    private def last_clean(node : Crystal::ASTNode, binding : Binding, state : State) : Int32?
+      state.reading(binding).last_clean(node) { |assignment| clean?(assignment.value, assignment.frame) }
+    end
+
+    # Nothing of an old value is left in it. A variable is not clean, it may hold a list that got the old value.
+    private def clean?(node : Crystal::ASTNode, frame : Frame) : Bool
+      return true if @sanitizers.matches?(node, frame) || neutral?(node)
+      return false if node.is_a?(Crystal::Var | Crystal::Call)
+
+      parts = children(node)
+      parts.empty? ? Flow.constant?(node, frame) : parts.all? { |part| clean?(part, frame) }
     end
 
     private def trace_block_parameter(binding : Binding, state : State) : Crystal::ASTNode?

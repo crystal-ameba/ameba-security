@@ -1,3 +1,4 @@
+require "../../support/checked_values"
 require "../../support/request_data"
 
 module Ameba::Rule::Security
@@ -22,6 +23,16 @@ module Ameba::Rule::Security
   # `String.build`, `+` and `%` are not followed. Text that starts with a tag
   # is markup, not SQL. Doubling quotes with `gsub` lowers the level by one
   # step, since backslashes may still need escaping.
+  #
+  # Request data that is checked before the string, in the same method or
+  # handler, is reported one level lower: a column name cannot be a query
+  # parameter, so an allow-list is the way to accept one. A check is a lookup
+  # in a list (`ALLOWED.includes?(sort)`) or a match with a pattern; for a
+  # list from the request it is one of them, or a conversion to a number, for
+  # each element in `all?`, `any?` or `none?`. Every part that is request data
+  # has to be checked. `==`, `empty?` and `starts_with?` do not count, and a
+  # condition has to let only the known values reach the string:
+  # `halt env, 400 if RESERVED.includes?(name)` lets all others through.
   #
   # `Sanitizers` lists the helpers that escape a value (the defaults are the
   # ones of the PostgreSQL driver; add the helper of your own database layer).
@@ -91,7 +102,7 @@ module Ameba::Rule::Security
     protected def examine(source : Source) : Nil
       return if migration?(source)
 
-      scan = Scan.new(shapes, request_tracer)
+      scan = Scan.new(shapes, request_tracer, Support::CheckedValues.new(request_sources, sanitizer_patterns))
       Flow::Visitor.walk(source.ast, scan, helper_index(source))
       scan.findings.each { |finding| report(source, finding.node, finding.message, finding.confidence) }
     end
@@ -316,7 +327,7 @@ module Ameba::Rule::Security
       @lists = [] of Crystal::Call
       @consumed = Set(UInt64).new
 
-      def initialize(@shapes : Shapes, @request_tracer : Flow::Tracer)
+      def initialize(@shapes : Shapes, @request_tracer : Flow::Tracer, @checked_values : Support::CheckedValues)
       end
 
       def on_node(node : Crystal::StringInterpolation, frame : Flow::Frame) : Nil
@@ -324,7 +335,7 @@ module Ameba::Rule::Security
           if found = piece.list
             list, list_frame = found
             @consumed << list.object_id
-            @findings << list_finding(piece.node, list, list_frame) if piece.statement
+            @findings << list_finding(piece.node, frame, list, list_frame) if piece.statement
           else
             check_piece(piece.node, frame, piece.quoted)
           end
@@ -348,7 +359,7 @@ module Ameba::Rule::Security
         return unless found
 
         message = found.direct ? MSG_CALL : MSG_CALL_MAY
-        @findings << Finding.new(reach.argument, message % reach.through, found.direct ? Confidence::High : Confidence::Medium)
+        @findings << Finding.new(reach.argument, message % reach.through, request_confidence(found, reach.argument, frame))
       end
 
       private def check_piece(piece : Crystal::ASTNode, frame : Flow::Frame, quoted : Bool) : Nil
@@ -358,13 +369,22 @@ module Ameba::Rule::Security
         return add_finding(piece, MSG_PIECE, unknown_confidence(piece, frame)) if reach.nil? && quoted
         return unless reach
 
-        direct = reach.direct
-        add_finding(piece, direct ? MSG_REQUEST : MSG_REQUEST_MAY, direct ? Confidence::High : Confidence::Medium)
+        add_finding(piece, reach.direct ? MSG_REQUEST : MSG_REQUEST_MAY, request_confidence(reach, piece, frame))
       end
 
       private def add_finding(piece : Crystal::ASTNode, message : String, confidence : Confidence?) : Nil
-        confidence = confidence.try(&.lower) if quote_escaped?(piece)
-        @findings << Finding.new(piece, message, confidence) if confidence
+        return unless confidence
+
+        @findings << Finding.new(piece, message, quote_escaped?(piece) ? lowered(confidence) : confidence)
+      end
+
+      private def request_confidence(reach : Flow::Tracer::Reach, value : Crystal::ASTNode, frame : Flow::Frame) : Confidence
+        confidence = reach.direct ? Confidence::High : Confidence::Medium
+        @checked_values.checked?(value, frame, value, frame, reach.direct) ? lowered(confidence) : confidence
+      end
+
+      private def lowered(confidence : Confidence) : Confidence
+        confidence.lower || confidence
       end
 
       private def unknown_confidence(piece : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
@@ -373,13 +393,11 @@ module Ameba::Rule::Security
         Confidence::Medium
       end
 
-      private def list_finding(piece : Crystal::ASTNode, list : Crystal::Call, frame : Flow::Frame) : Finding
-        elements = list_elements(list, frame)
-        if elements && @request_tracer.origin(elements, frame)
-          Finding.new(piece, MSG_LIST, Confidence::High)
-        else
-          Finding.new(piece, MSG_LIST_MAY, Confidence::Medium)
-        end
+      private def list_finding(piece : Crystal::ASTNode, frame : Flow::Frame, list : Crystal::Call, list_frame : Flow::Frame) : Finding
+        elements = list_elements(list, list_frame)
+        return Finding.new(piece, MSG_LIST_MAY, Confidence::Medium) unless elements && @request_tracer.origin(elements, list_frame)
+
+        Finding.new(piece, MSG_LIST, @checked_values.checked?(elements, list_frame, piece, frame, direct: true) ? Confidence::Medium : Confidence::High)
       end
 
       private def list_elements(join : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?

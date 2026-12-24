@@ -50,7 +50,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   SecretNames: [secret, password, passwd, pwd, pass, token, api_key, apikey, private_key, secret_key, signing_key, encryption_key, access_key, master_key, credential, credentials, salt, key_base, signature, hmac, csrf, digest, nonce]
-  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count, bytesize, line, method, host, scheme, version, origin, referer, accept, protocol]
+  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count, email, issuer, audience, bytesize, line, method, host, scheme, version, origin, referer, accept, protocol]
   #   ChecksumNames: [checksum, sum, etag, e_tag, hsh, md5, sha1, sha256, sha512, fingerprint]
   #   IgnoredPathPattern: lexer|parser|scanner|syntax
   #   ExtraSources: []

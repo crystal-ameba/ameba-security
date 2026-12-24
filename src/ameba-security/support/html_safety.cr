@@ -83,6 +83,7 @@ module Ameba::Security::Support::HtmlSafety
   PARAMETER_SETS    = %w[query_params form_params]
   PARAMETERS_MEMBER = "params"
   QUERY_MEMBER      = "query"
+  SET_COPIES        = %w[to_s dup clone not_nil!]
   PREDICATE_SUFFIX  = "?"
   INDEX_METHOD      = "[]"
   SUFFIX_MARK       = '_'
@@ -147,6 +148,8 @@ module Ameba::Security::Support::HtmlSafety
   private getter script_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
   protected def request_finding(expression : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : RequestFinding?
+    return if encoded_for_html?(expression, frame, script)
+
     reach = (script ? script_tracer : html_tracer).reach(expression, frame)
     return unless reach
     return if reach.route.through_call? && html_safe?(expression, frame, script)
@@ -159,6 +162,8 @@ module Ameba::Security::Support::HtmlSafety
   end
 
   protected def html_safe?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : Bool
+    return true if encoded_for_html?(node, frame, script)
+
     html_safe?(node, frame, script, Set(Flow::Binding).new)
   end
 
@@ -193,6 +198,40 @@ module Ameba::Security::Support::HtmlSafety
     return node.name.in?(PARAMETER_SETS) if Flow::Roots.request?(receiver, frame)
 
     node.name == QUERY_MEMBER && receiver.is_a?(Crystal::Call) && receiver.name == PARAMETERS_MEMBER
+  end
+
+  private def encoded_for_html?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+    !script && encoded_set?(node, frame, Set(Flow::Binding).new)
+  end
+
+  private def encoded_set?(node : Crystal::ASTNode, frame : Flow::Frame, visited : Set(Flow::Binding)) : Bool
+    case node
+    when Crystal::Call then context_parameters?(node, frame) || encoded_copy?(node, frame, visited)
+    when Crystal::Var
+      every_assignment?(node, frame, visited) { |assignment| encoded_set?(assignment.value, assignment.frame, visited) }
+    else
+      false
+    end
+  end
+
+  # Only the context surely holds the request of the standard library: Marten prints its `query_params` as raw text.
+  private def context_parameters?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    member = call.obj
+    return false unless call.args.empty? && member.is_a?(Crystal::Call)
+    return false unless (context = member.obj) && Flow::Roots.context?(context, frame)
+
+    case member.name
+    when PARAMETERS_MEMBER           then call.name == QUERY_MEMBER
+    when Flow::Roots::REQUEST_MEMBER then call.name.in?(PARAMETER_SETS)
+    else                                  false
+    end
+  end
+
+  private def encoded_copy?(call : Crystal::Call, frame : Flow::Frame, visited : Set(Flow::Binding)) : Bool
+    receiver = call.obj
+    return false unless receiver && call.args.empty? && call.name.in?(SET_COPIES)
+
+    encoded_set?(receiver, frame, visited)
   end
 
   private def strip_pass_through(node : Crystal::ASTNode) : Crystal::ASTNode
@@ -256,11 +295,14 @@ module Ameba::Security::Support::HtmlSafety
   end
 
   private def safe_variable?(var : Crystal::Var, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+    every_assignment?(var, frame, visited) { |assignment| html_safe?(assignment.value, assignment.frame, script, visited) }
+  end
+
+  private def every_assignment?(var : Crystal::Var, frame : Flow::Frame, visited : Set(Flow::Binding), & : Flow::Assignment -> Bool) : Bool
     binding = frame.lookup(var.name)
     return false unless binding && binding.kind.local? && visited.add?(binding)
-    return false if binding.assignments.empty?
 
-    binding.assignments.all? { |assignment| html_safe?(assignment.value, assignment.frame, script, visited) }
+    binding.assignments.present? && binding.assignments.all? { |assignment| yield assignment }
   end
 
   private def safe_name?(node : Crystal::ASTNode) : Bool
