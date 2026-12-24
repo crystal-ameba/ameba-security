@@ -406,6 +406,8 @@ module Ameba::Rule::Security
         expect_issue subject, <<-ECR, path: path, msg: msg
           <meta content="<%= profile.description %>">
                            # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          <meta content="<%= post.title %>">
+                           # ^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -445,22 +447,74 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "reports a text field in text at medium confidence" do
-        expect_no_issues subject, <<-ECR, path: path
-          <h1><%= user.name %></h1>
-          <h1><%= title %></h1>
-          ECR
-        expect_issue medium, <<-ECR, path: path, msg: msg
+      it "flags a text field of an object in text at high confidence" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <h1><%= post.title %></h1>
+                # ^^^^^^^^^^ error: %{msg}
           <h1><%= user.name %></h1>
                 # ^^^^^^^^^ error: %{msg}
+          <p><%= @post.description %></p>
+               # ^^^^^^^^^^^^^^^^^ error: %{msg}
+          <p><%= current_user.bio %></p>
+               # ^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags a text field of an object read by key" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
           <h1><%= photo["title"] %></h1>
                 # ^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags a text field of an object after a string transformation" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
           <h1><%= post.title.to_s.strip %></h1>
                 # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags a text field of a record that is looked up" do
+        expect_issue subject, <<-ECR, path: path, msg: msg
+          <h1><%= Post.find(id).title %></h1>
+                # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports a local named like a text field at medium confidence" do
+        expect_no_issues subject, <<-ECR, path: path
+          <h1><%= title %></h1>
+          <p><%= message.to_s %></p>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= title %></h1>
                 # ^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "reports an instance variable named like a text field at medium confidence" do
+        expect_no_issues subject, <<-ECR, path: path
+          <h1><%= @title %></h1>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= @title %></h1>
                 # ^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "allows a text field called on a constant" do
+        expect_no_issues low, <<-ECR, path: path
+          <h1><%= Settings.name %></h1>
+          ECR
+      end
+
+      it "reports a text field read through a constant at medium confidence" do
+        expect_no_issues subject, <<-ECR, path: path
+          <h1><%= Application.settings.title %></h1>
+          ECR
+        expect_issue medium, <<-ECR, path: path, msg: msg
+          <h1><%= Application.settings.title %></h1>
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
@@ -475,6 +529,14 @@ module Ameba::Rule::Security
         expect_issue low, <<-ECR, path: path, msg: low_msg
           <p><%= item.summary %></p>
                # ^^^^^^^^^^^^ error: %{msg}
+          <p><%= post.slug %></p>
+               # ^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "allows an id of an object in text" do
+        expect_no_issues low, <<-ECR, path: path
+          <p><%= post.id %></p>
           ECR
       end
 
@@ -779,11 +841,17 @@ module Ameba::Rule::Security
       end
 
       it "treats a fallback with a text field side as a text field" do
-        expect_issue medium, <<-ECR, path: path, msg: msg
+        expect_issue subject, <<-ECR, path: path, msg: msg
           <p><%= "none" || user.name %></p>
                # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           <p><%= user.name || user.login %></p>
                # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "keeps a fallback between locals named like text fields at medium confidence" do
+        expect_no_issues subject, <<-ECR, path: path
+          <p><%= title || name %></p>
           ECR
       end
     end
