@@ -42,6 +42,24 @@ module Ameba::Security::Flow
       new(names, collector.instance_types, ancestors.to_set, collector.accessors, collector.methods)
     end
 
+    def self.declared_name(argument : Crystal::ASTNode) : String?
+      case argument
+      when Crystal::TypeDeclaration then declared_name(argument.var)
+      when Crystal::Assign          then declared_name(argument.target)
+      when Crystal::Var             then argument.name
+      when Crystal::Call            then argument.name if argument.obj.nil? && argument.args.empty?
+      end
+    end
+
+    # `getter? on` defines `on?`, `getter! user` defines `user` and `user?`.
+    def self.reader_names(name : String, macro_name : String) : Array(String)
+      case macro_name
+      when .in?(PREDICATE_MACROS) then [name + PREDICATE_SUFFIX]
+      when .in?(BANG_MACROS)      then [name, name + PREDICATE_SUFFIX]
+      else                             [name]
+      end
+    end
+
     def initialize(
       @names : Set(String),
       @instance_types : Hash(String, Crystal::ASTNode) = Hash(String, Crystal::ASTNode).new,
@@ -95,8 +113,7 @@ module Ameba::Security::Flow
       getter methods = Hash(String, Crystal::ASTNode?).new
 
       def initialize(body : Crystal::ASTNode)
-        statements = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
-        statements.each { |statement| collect(statement) }
+        Flow.statements(body).each { |statement| collect(statement) }
       end
 
       private def collect(statement : Crystal::ASTNode) : Nil
@@ -132,21 +149,10 @@ module Ameba::Security::Flow
       private def collect_accessor(argument : Crystal::ASTNode, macro_name : String) : Nil
         return unless macro_name.in?(READER_MACROS)
 
-        name = accessor_name(argument)
+        name = RequestDeclarations.declared_name(argument)
         return unless name
 
-        variable = "@#{name}"
-        accessors[name + PREDICATE_SUFFIX] = variable if macro_name.in?(PREDICATE_MACROS | BANG_MACROS)
-        accessors[name] = variable unless macro_name.in?(PREDICATE_MACROS)
-      end
-
-      private def accessor_name(argument : Crystal::ASTNode) : String?
-        case argument
-        when Crystal::TypeDeclaration then accessor_name(argument.var)
-        when Crystal::Assign          then accessor_name(argument.target)
-        when Crystal::Var             then argument.name
-        when Crystal::Call            then argument.name if argument.obj.nil? && argument.args.empty?
-        end
+        RequestDeclarations.reader_names(name, macro_name).each { |reader| accessors[reader] = "@#{name}" }
       end
 
       private def collect_declaration(statement : Crystal::ASTNode, accessor : Bool = false) : Nil
@@ -170,8 +176,7 @@ module Ameba::Security::Flow
       end
 
       private def assigned_instance_variables(body : Crystal::ASTNode) : Set(String)
-        statements = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
-        statements.compact_map { |statement| assigned_variable(statement) }.to_set
+        Flow.statements(body).compact_map { |statement| assigned_variable(statement) }.to_set
       end
 
       private def assigned_variable(statement : Crystal::ASTNode) : String?

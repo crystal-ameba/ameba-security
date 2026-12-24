@@ -655,5 +655,142 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "bcrypt password objects" do
+      reported = ->(level : String, code : String, files : Hash(String, String)) do
+        source = Ameba::Source.new(code, "src/login.cr")
+        with_project(TimingUnsafeComparison.from_yaml("MinConfidence: #{level}"), files).test(source)
+        source.issues.map(&.message)
+      end
+      no_files = Hash(String, String).new
+
+      it "allows a new object on the left side" do
+        reported.call("Low", "Crypto::Bcrypt::Password.new(user.password_hash) == params[\"password\"]", no_files).should be_empty
+        reported.call("Low", "Crypto::Bcrypt::Password.create(secret) != params[\"password\"]", no_files).should be_empty
+      end
+
+      it "allows a local that only holds such objects" do
+        reported.call("Low", <<-CRYSTAL, no_files).should be_empty
+          password_hash = Crypto::Bcrypt::Password.new(user.password_hash)
+          password_hash = Crypto::Bcrypt::Password.create(secret) if password_hash.cost < 11
+          password_hash == params["password"]
+          CRYSTAL
+      end
+
+      it "flags a local or a parameter with another value" do
+        reported.call("High", <<-CRYSTAL, no_files).should eq [msg_high]
+          password_hash = user.password_hash
+          password_hash = Crypto::Bcrypt::Password.new(password_hash) if hashed
+          password_hash == params["password"]
+          CRYSTAL
+        reported.call("High", <<-CRYSTAL, no_files).should eq [msg_high]
+          def check(password_hash)
+            password_hash = Crypto::Bcrypt::Password.new(password_hash) if hashed
+            password_hash == params["password"]
+          end
+          CRYSTAL
+        reported.call("High", <<-CRYSTAL, no_files).should eq [msg_high]
+          password_hash = Crypto::Bcrypt::Password.new(user.password_hash)
+          users.each do |other|
+            password_hash == params["password"]
+            password_hash = other.password_hash
+          end
+          CRYSTAL
+        reported.call("High", <<-CRYSTAL, no_files).should eq [msg_high]
+          password_hash = Crypto::Bcrypt::Password.new(user.password_hash)
+          password_hash, name = user.password_hash, user.name
+          password_hash == params["password"]
+          CRYSTAL
+        reported.call("High", <<-CRYSTAL, no_files).should eq [msg_high]
+          password_hash = Crypto::Bcrypt::Password.new(user.password_hash)
+          name, *password_hash = user.fields
+          password_hash == params["password"]
+          CRYSTAL
+      end
+
+      it "flags the text of such an object" do
+        ["to_s", "digest", "salt"].each do |name|
+          reported.call("High", "password_hash = Crypto::Bcrypt::Password.new(hash)\npassword_hash.#{name} == params[\"password\"]", no_files).should eq [msg_high]
+        end
+      end
+
+      it "keeps the level when only the right side is such an object" do
+        reported.call("High", "params[\"password\"] == Crypto::Bcrypt::Password.new(user.password_hash)", no_files).should eq [msg_high]
+      end
+
+      it "allows the result of a project method that returns such an object" do
+        [
+          "def self.stored(hash) : Crypto::Bcrypt::Password\n  load(hash)\nend",
+          "def self.stored(hash) : Crypto::Bcrypt::Password?\n  load(hash)\nend",
+          "def self.stored(hash)\n  Crypto::Bcrypt::Password.new(hash)\nend",
+          "def self.stored(hash)\n  hash = hash.strip\n  Crypto::Bcrypt::Password.new(hash)\nend",
+        ].each do |method|
+          reported.call("Low", "Vault.stored(hash) == params[\"password\"]", {"src/vault.cr" => "class Vault\n#{method}\nend"}).should be_empty
+        end
+      end
+
+      it "flags the result of a project method that may return text" do
+        [
+          "def self.stored(hash)\n  hash\nend",
+          "def self.stored(hash) : String\n  hash\nend",
+          "def self.stored(hash) : Crypto::Bcrypt::Password | String\n  Crypto::Bcrypt::Password.new(hash)\nend",
+          "def self.stored(hash)\n  return hash if plain?(hash)\n  Crypto::Bcrypt::Password.new(hash)\nend",
+          "def self.stored(hash)\n  plain?(hash) ? hash : Crypto::Bcrypt::Password.new(hash)\nend",
+          "def self.stored(hash)\n  {% if flag?(:plain) %} return hash {% end %}\n  Crypto::Bcrypt::Password.new(hash)\nend",
+          "def self.stored(hash)\n  Crypto::Bcrypt::Password.new(hash)\nend\ndef self.stored(hash : Nil)\n  \"\"\nend",
+        ].each do |method|
+          reported.call("High", "Vault.stored(hash) == params[\"password\"]", {"src/vault.cr" => "class Vault\n#{method}\nend"}).should eq [msg_high]
+        end
+      end
+
+      it "flags the result when any other method with the name may return text" do
+        text = "def self.stored(hash)\n  hash\nend"
+        vault = "class Vault\n  def self.stored(hash : Bytes)\n    Crypto::Bcrypt::Password.new(String.new(hash))\n  end\nend"
+        {
+          "class Store\n#{text}\nend\nclass Vault < Store\nend",
+          "class Store\n#{text}\nend\nclass Vault < Store\nend\nalias Vault = Store",
+          "enum Vault\n  Open\n#{text}\nend",
+          "module Vault\n  def stored(hash : String)\n    hash\n  end\nend",
+          "module Texts\n  def stored(hash, cost)\n    hash\n  end\nend",
+          "abstract class Store\n  abstract def stored(hash)\nend",
+          "class Store\n  text_reader stored\nend",
+        }.each do |other|
+          [vault, vault.sub("class Vault", "class Admin::Vault")].each do |type|
+            reported.call("High", "Vault.stored(hash) == params[\"password\"]", {"src/vault.cr" => type, "src/store.cr" => other}).should eq [msg_high]
+          end
+        end
+        reported.call("Low", "Vault.stored(hash) == params[\"password\"]", {"src/vault.cr" => vault, "src/store.cr" => vault.sub("Vault", "Store")}).should be_empty
+      end
+
+      it "allows a method that the type itself or the top level defines" do
+        method = "def stored_password : Crypto::Bcrypt::Password\n  load\nend\n"
+        ["", "self."].each do |receiver|
+          check = "def check(env)\n  #{receiver}stored_password == env.params.query[\"password\"]\nend\n"
+          reported.call("Low", "class Vault\n#{method}#{check}end", no_files).should be_empty
+          reported.call("Low", "class Vault\n#{check}end", {"src/vault.cr" => "class Vault\n#{method}end"}).should be_empty
+          reported.call("Low", "class Show\n#{check}end", {"src/vault.cr" => method}).should be_empty
+        end
+      end
+
+      it "flags such a method of another type" do
+        method = "def stored_password : Crypto::Bcrypt::Password\n  load\nend\n"
+        check = "def check(env)\n  stored_password == env.params.query[\"password\"]\nend\n"
+        reported.call("High", "class Show < Page\n#{check}end", {"src/vault.cr" => "class Vault\n#{method}end"}).should eq [msg_high]
+        reported.call("High", "class Vault\n#{method}end\nclass Show < Page\n#{check}end", no_files).should eq [msg_high]
+      end
+
+      it "flags a member or a method of an object, because its type is not known" do
+        [
+          "property password_hash : Crypto::Bcrypt::Password",
+          "def password_hash : Crypto::Bcrypt::Password\n  load\nend",
+          "def password_hash\n  Crypto::Bcrypt::Password.new(hash)\nend",
+        ].each do |member|
+          files = {"src/user.cr" => "class User\n#{member}\nend"}
+          ["user", "env.session", "User.find(1)"].each do |receiver|
+            reported.call("High", "#{receiver}.password_hash == params[\"password\"]", files).should eq [msg_high]
+          end
+        end
+      end
+    end
   end
 end

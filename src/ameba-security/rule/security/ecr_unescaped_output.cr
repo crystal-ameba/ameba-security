@@ -25,7 +25,11 @@ module Ameba::Rule::Security
   # inside an attribute or a script block. A text field in page text, such as
   # `post.title`, is medium, and so is any other value inside an attribute or a
   # script block. Any other value in page text is low. A call without arguments
-  # on a constant, such as `Settings.name`, is not reported.
+  # on a constant, such as `Settings.name`, is not reported. Neither is
+  # `params.page` when the project declares each member `page` as a number or a
+  # boolean, such as `property page : Int32`. A dependency or a file in a test,
+  # example or sample folder with a member of the same name keeps the finding. A
+  # type that exists only in the `spec` folder is not read.
   #
   # The raw path, query and method and the `Host` and `User-Agent` headers of
   # the visitor's own request are medium. Browsers percent-encode the raw path
@@ -84,6 +88,9 @@ module Ameba::Rule::Security
     TAG_START      = '<'
     TAG_END        = '>'
     CLOSING_SLASH  = '/'
+
+    # A number, a boolean or a time stays one behind these calls, or becomes its own text.
+    PLAIN_METHODS = %w[to_s inspect to_json not_nil! abs round floor ceil to_utc to_local to_unix to_rfc3339]
 
     enum Context
       Text
@@ -223,7 +230,7 @@ module Ameba::Rule::Security
       return unless source.ecr?
 
       collector = Collector.new { |expression, frame, context| confidence_for(expression, frame, context) }
-      Flow::Visitor.walk(source.ast, collector)
+      Flow::Visitor.walk(source.ast, collector, declarations: declarations(source))
       return unless html_template?(source.path, collector.markup?)
 
       collector.outputs.each do |output|
@@ -239,6 +246,8 @@ module Ameba::Rule::Security
     end
 
     private def confidence_for(expression : Crystal::ASTNode, frame : Flow::Frame, context : Context) : {Confidence, String}?
+      return if declared_number?(expression, frame)
+
       script = context.script?
       if request = request_finding(expression, frame, script)
         return {request.confidence, request_message(request)}
@@ -249,6 +258,29 @@ module Ameba::Rule::Security
       return {confidence, confidence.low? ? MSG_LOW : MSG} unless script && escaped_for_script?(expression, frame)
 
       {confidence.lower || Confidence::Low, MSG_SCRIPT}
+    end
+
+    # Only for the printed value itself: a template prints any type, so nothing shows that this member is another one.
+    private def declared_number?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && (receiver = node.obj) && plain_call?(node)
+      return node.name.in?(PLAIN_METHODS) && declared_number?(receiver, frame) unless request_parameters?(receiver, frame)
+
+      types = frame.declarations.member_types(node.name)
+      types.present? && types.all? { |type| Flow::RequestTypes.plain_scalar?(type) }
+    end
+
+    # `params` or `env.params`. A variable with this name can hold any object.
+    private def request_parameters?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && plain_call?(node)
+
+      receiver = node.obj
+      return node.name == PARAMETERS_MEMBER && Flow::Roots.context?(receiver, frame) if receiver
+
+      Flow::Roots.name_kind(node.name) == Flow::Roots::Kind::Parameters
+    end
+
+    private def plain_call?(call : Crystal::Call) : Bool
+      Flow.argument_values(call).empty? && call.block.nil? && call.block_arg.nil?
     end
 
     private def request_message(finding : RequestFinding) : String

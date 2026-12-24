@@ -992,5 +992,18 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "a member of the parameters that the project declares as a number" do
+      files = {"src/settings.cr" => "class Settings\n  property node : Int32\nend"}
+
+      it "is reported, because the type of the parameters is not known" do
+        expect_issue with_project(ServerSideRequestForgery.new, files), <<-'CRYSTAL', msg: msg
+          HTTP::Client.get("http://10.0.0.#{params.node}/")
+                         # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          HTTP::Client.get(params.node)
+                         # ^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
   end
 end

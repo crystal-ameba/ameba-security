@@ -1,40 +1,48 @@
 module Ameba::Security::Flow
   abstract class ProjectFiles
+    EXTENSION = ".cr"
+
+    # The source files of the project itself.
     abstract def paths : Array(String)
     abstract def read(path : String) : String?
-    abstract def each_library_text(& : String ->) : Nil
+    abstract def library_paths : Array(String)
+
+    # All source files that a build can use, except those for specs.
+    abstract def all_paths : Array(String)
   end
 
   class MemoryFiles < ProjectFiles
     LIBRARY_PREFIX = "lib/"
+    SPEC_PREFIX    = "spec/"
 
     def initialize(@files : Hash(String, String))
     end
 
     def paths : Array(String)
-      @files.keys
+      @files.keys.select(&.ends_with?(EXTENSION))
     end
 
     def read(path : String) : String?
       @files[path]?
     end
 
-    def each_library_text(& : String ->) : Nil
-      @files.each { |path, text| yield text if path.starts_with?(LIBRARY_PREFIX) }
+    def library_paths : Array(String)
+      paths.select(&.starts_with?(LIBRARY_PREFIX))
+    end
+
+    def all_paths : Array(String)
+      paths.reject(&.starts_with?(SPEC_PREFIX))
     end
   end
 
   class DiskFiles < ProjectFiles
     LIBRARY_FOLDER = "lib"
-    EXTENSION      = ".cr"
 
     def initialize(@root : String)
     end
 
     def paths : Array(String)
-      found = Array(String).new
-      collect(Path.new, found)
-      found
+      collect(Path.new)
     end
 
     def read(path : String) : String?
@@ -43,18 +51,24 @@ module Ameba::Security::Flow
       nil
     end
 
-    def each_library_text(& : String ->) : Nil
-      Dir.glob(File.join(@root, LIBRARY_FOLDER, "**", "*#{EXTENSION}")) do |path|
-        text = begin
-          File.read(path)
-        rescue File::Error
-          next
-        end
-        yield text
-      end
+    # A dependency with a `path:` is a link.
+    def library_paths : Array(String)
+      Dir.children(File.join(@root, LIBRARY_FOLDER)).flat_map { |name| library_files(File.join(LIBRARY_FOLDER, name)) }
+    rescue File::Error
+      Array(String).new
     end
 
-    private def collect(folder : Path, found : Array(String)) : Nil
+    def all_paths : Array(String)
+      SourceTree.new(@root).paths
+    end
+
+    private def library_files(path : String) : Array(String)
+      return collect(Path[path]) unless File.file?(File.join(@root, path))
+
+      path.ends_with?(EXTENSION) ? [path] : Array(String).new
+    end
+
+    private def collect(folder : Path, found = Array(String).new) : Array(String)
       Dir.each_child(File.join(@root, folder.to_s)) do |name|
         next if name.starts_with?('.')
 
@@ -68,8 +82,9 @@ module Ameba::Security::Flow
           found << relative.to_s
         end
       end
+      found
     rescue File::Error
-      nil
+      found
     end
   end
 end

@@ -1,3 +1,4 @@
+require "../../support/bcrypt_password"
 require "../../support/request_data"
 require "../../support/secret_names"
 
@@ -22,9 +23,16 @@ module Ameba::Rule::Security
   # comparison of two values with the same name (`item.token == token`),
   # which is a lookup far more often than a secret check. A
   # `Crypto::Subtle.constant_time_compare` call exempts only the comparison
-  # of the same two values. Only `==` and `!=` are covered, not `===`,
-  # `eql?`, `case`/`when` or `includes?`. With default settings the rule reports
-  # the high confidence shapes.
+  # of the same two values. A `Crypto::Bcrypt::Password` object on the left
+  # side is not reported: it is not compared as text, and its `verify` method
+  # is the right way to check a password. This covers a new object, a local
+  # that only holds such objects, and a method of the project that returns one,
+  # called on its type (`Vault.stored(hash)`) or without a receiver, when every
+  # method with that name returns one and no dependency has the name. A member
+  # like `user.password_hash` is reported, because the type of `user` is not
+  # known. Only `==` and `!=` are covered, not `===`, `eql?`, `case`/`when` or
+  # `includes?`. With default settings the rule reports the high confidence
+  # shapes.
   #
   # For example, this is considered invalid:
   #
@@ -113,7 +121,7 @@ module Ameba::Rule::Security
       return if safely_compared?(left, right, frame)
 
       confidence = confidence_for(source, left, right, frame)
-      return unless confidence
+      return if confidence.nil? || confidence < min_confidence || Support::BcryptPassword.value?(left, frame)
 
       report(source, node, confidence.high? ? MSG_HIGH : MSG, confidence)
     end

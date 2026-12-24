@@ -93,6 +93,7 @@ module Ameba::Security::Flow
     getter annotations : Array(Crystal::Annotation)
     @request_declarations : RequestDeclarations?
     @constants : ConstantTable?
+    @declarations : Declarations?
 
     def self.parameter_names(block : Crystal::Block) : Array(String)
       unpacks = block.unpacks
@@ -111,6 +112,7 @@ module Ameba::Security::Flow
       @annotations = Array(Crystal::Annotation).new,
       @request_declarations = nil,
       @constants = nil,
+      @declarations = nil,
     )
       @helpers = helpers || parent.try(&.helpers) || HelperIndex.empty
     end
@@ -137,6 +139,10 @@ module Ameba::Security::Flow
 
     def constants : ConstantTable
       @constants || parent.try(&.constants) || ConstantTable.empty
+    end
+
+    def declarations : Declarations
+      @declarations || parent.try(&.declarations) || Declarations.empty
     end
 
     def with_request_declarations(declarations : RequestDeclarations, &) : Nil

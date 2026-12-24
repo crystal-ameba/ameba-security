@@ -862,5 +862,84 @@ module Ameba::Rule::Security
           ECR
       end
     end
+
+    describe "a member of the parameters that the project declares as a number or a boolean" do
+      pinned = "class Settings\n  property pinned : Bool\n  property page : Int32?\n  property started_at : Time\nend"
+      reported = ->(template : String, files : Hash(String, String)) do
+        source = Ameba::Source.new("<p>#{template}</p>", path)
+        with_project(EcrUnescapedOutput.from_yaml("MinConfidence: Medium"), files).test(source)
+        source.issues.map(&.message)
+      end
+
+      it "allows the value" do
+        rule = with_project(EcrUnescapedOutput.from_yaml("MinConfidence: Low"), {"src/board.cr" => pinned})
+        expect_no_issues rule, <<-ECR, path: path
+          <table data-pinned="<%= params.pinned %>"><%= params.page %> <%= query_params.page %></table>
+          <script>start(<%= env.params.pinned %>)</script>
+          <p><%= params.pinned.to_s %> <%= params.page.not_nil!.abs %> <%= params.started_at.to_utc.to_rfc3339 %></p>
+          ECR
+      end
+
+      it "flags a member of another object" do
+        {
+          "<%= Item.from_json(params[\"a\"]).page %>"                       => may_msg,
+          "<%= JSON.parse(params[\"a\"]).page %>"                           => msg,
+          "<%= StringScanner.new(params[\"a\"]).page %>"                    => msg,
+          "<%= params[\"a\"].page %>"                                       => msg,
+          "<%= params.item.page %>"                                         => msg,
+          "<%= env.params.query.page %>"                                    => msg,
+          "<%= params.as(Item).page %>"                                     => msg,
+          "<% item = params %><%= item.page %>"                             => msg,
+          "<% params = Item.new(env.request.body) %><%= params.page %>"     => may_msg,
+          "<% params[\"a\"].each do |params| %><%= params.page %><% end %>" => msg,
+        }.each do |template, message|
+          reported.call(template, {"src/board.cr" => pinned}).should eq [message]
+        end
+      end
+
+      it "flags a member of the parameters of an unknown object" do
+        rule = with_project(EcrUnescapedOutput.from_yaml("MinConfidence: Low"), {"src/board.cr" => pinned})
+        expect_issue rule, <<-ECR, path: path, msg: low_msg
+          <p><%= item.params.page %></p>
+               # ^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "flags a value that more code has to be read for" do
+        [
+          "<%= params.page.first %>",
+          "<%= params.page.as(String) %>",
+          "<%= params.page.try(&.strip) %>",
+          "<%= \"a\" + params.page %>",
+          "<%= \"a \#{params.page}\" %>",
+          "<%= params.page || 1 %>",
+          "<% page = params.page %><%= page %>",
+        ].each do |template|
+          reported.call(template, {"src/board.cr" => pinned}).should eq [msg]
+        end
+      end
+
+      it "flags a member that has another type somewhere in the project" do
+        ["String", "String?", "Int32 | String", "Mode", "Attribute(Int32)", "Array(Int32)"].each do |type|
+          reported.call("<%= params.page %>", {"src/board.cr" => "class Settings\n  property page : #{type}\nend"}).should eq [msg]
+        end
+        ["property page : String", "property page = 1", "get \"/boards/:page\" do\n  end"].each do |line|
+          reported.call("<%= params.page %>", {"src/board.cr" => pinned, "src/form.cr" => "class Form\n  #{line}\nend"}).should eq [msg]
+        end
+      end
+
+      it "flags another name, a call with an argument or a block, and a name of the standard library" do
+        files = {"src/board.cr" => pinned.sub("page", "row")}
+        ["params.page_url", "params[\"page\"]", "params.pinned(\"a\")", "params.pinned { \"a\" }", "params.row"].each do |value|
+          reported.call("<%= #{value} %>", files).should eq [msg]
+        end
+      end
+
+      it "flags a member that only a spec file or a dependency declares" do
+        ["spec/board_spec.cr", "lib/board/src/board.cr"].each do |file|
+          reported.call("<%= params.page %>", {file => pinned}).should eq [msg]
+        end
+      end
+    end
   end
 end

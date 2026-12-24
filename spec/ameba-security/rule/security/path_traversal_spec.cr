@@ -1179,5 +1179,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "a member of the parameters that the project declares as a number" do
+      files = {"src/settings.cr" => "class Settings\n  property level : Int32\nend"}
+
+      it "is reported, because a path is text" do
+        expect_issue with_project(PathTraversal.new, files), <<-CRYSTAL, msg: msg
+          text = File.read(params.level)
+               # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
   end
 end

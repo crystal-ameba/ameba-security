@@ -279,5 +279,16 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "a member of the parameters that the project declares as a number" do
+      files = {"src/task.cr" => "class Settings\n  property weight : Int32\nend"}
+
+      it "is reported, because the type of the parameters is not known" do
+        expect_issue with_project(RegexInterpolation.from_yaml("MinConfidence: Medium"), files), <<-'CRYSTAL', msg: request_msg
+          x = /^weight-#{params.weight}$/
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
   end
 end

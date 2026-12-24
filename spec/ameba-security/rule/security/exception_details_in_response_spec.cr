@@ -536,5 +536,20 @@ module Ameba::Rule::Security
           CRYSTAL
       end
     end
+
+    describe "conditions on a member that the project declares as a boolean" do
+      it "keeps the level, because the visitor sets it" do
+        rule = with_project(ExceptionDetailsInResponse.new, {"src/settings.cr" => "class Settings\n  property debug : Bool\nend"})
+        expect_issue rule, <<-CRYSTAL, msg: high
+          def handle(env)
+            debug = params.debug
+            work
+          rescue ex
+            env.response.print(ex.backtrace.join) if debug
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
   end
 end
