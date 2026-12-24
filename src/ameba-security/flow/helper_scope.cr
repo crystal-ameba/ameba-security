@@ -1,7 +1,5 @@
 module Ameba::Security::Flow
   class HelperScope
-    SELF = "self"
-
     @local_counts : Hash(String, Int32)?
 
     def initialize(
@@ -19,7 +17,7 @@ module Ameba::Security::Flow
 
     private def candidates(call : Crystal::Call, from : String) : Array(HelperMethod)
       receiver = call.obj
-      return in_scope(call.name, from) if receiver.nil? || self_reference?(receiver)
+      return in_scope(call.name, from) if receiver.nil? || MethodOwner.self_reference?(receiver)
       return Array(HelperMethod).new unless @project
 
       receiver.is_a?(Crystal::Path) ? class_methods(call.name, receiver) : unique_method(call.name)
@@ -60,10 +58,6 @@ module Ameba::Security::Flow
     private def shared_named(name : String) : Array(HelperMethod)
       methods = @shared.try(&.named(name)) || Array(HelperMethod).new
       @local_path ? methods.reject(&.path.== @local_path) : methods
-    end
-
-    private def self_reference?(receiver : Crystal::ASTNode) : Bool
-      receiver.is_a?(Crystal::Var) && receiver.name == SELF
     end
   end
 end

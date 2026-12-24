@@ -17,6 +17,23 @@ module Ameba::Security::Flow
     it "keeps the trailing mark of a name" do
       KnownNames.stdlib?("size?").should be_false
     end
+
+    it "knows the members of the values that a request holds" do
+      %w[body headers resource query_params filename content_type path name expires size to_s host strip].each do |name|
+        KnownNames.request_value_member?(name).should be_true
+      end
+    end
+
+    it "knows the members of a CSV row and an XML node" do
+      %w[row to_h children content text attributes inner_text root].each do |name|
+        KnownNames.request_value_member?(name).should be_true
+      end
+    end
+
+    it "does not count the members of a server or a socket" do
+      KnownNames.stdlib?("listen").should be_true
+      KnownNames.request_value_member?("listen").should be_false
+    end
   end
 
   describe DefNames do
@@ -36,6 +53,21 @@ module Ameba::Security::Flow
 
     it "skips operators" do
       DefNames.in("def ==(other)\nend").should be_empty
+    end
+
+    it "reads the names of accessors and record fields" do
+      text = <<-CRYSTAL
+        getter one : String, two = 1
+        private class_property :three
+        getter! four : Int32
+          property("five")
+        getter six : Int32,
+          seven : String
+        record Pair, eight : Int32, nine = 1
+        setter ten : String
+        # getter commented : String
+        CRYSTAL
+      DefNames.of_accessors(text).should eq %w[one two three four four? five six seven Pair eight nine]
     end
   end
 end

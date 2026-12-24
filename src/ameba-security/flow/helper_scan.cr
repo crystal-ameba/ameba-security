@@ -1,7 +1,5 @@
 module Ameba::Security::Flow
   class HelperScan
-    SELF = "self"
-
     def initialize(@ast : Crystal::ASTNode, @path : String, sanitizers : CallPatternSet, @options : HelperOptions = HelperOptions.new, @detect : Bool = true, &@sink : HelperIndex::Sink)
       @flow = ParameterFlow.new(sanitizers)
     end
@@ -46,8 +44,8 @@ module Ameba::Security::Flow
     end
 
     private def method_of(definition : Crystal::Def, frame : Frame) : HelperMethod
-      type = type_name(frame)
-      HelperMethod.new(definition.name, type, @path, class_method?(definition, type, frame), parameters_of(definition), definition.splat_index)
+      owner = MethodOwner.new(frame.ancestors)
+      HelperMethod.new(definition.name, owner.type_name, @path, owner.class_method?(definition), parameters_of(definition), definition.splat_index)
     end
 
     private def parameters_of(definition : Crystal::Def) : Array(HelperParameter)
@@ -56,35 +54,6 @@ module Ameba::Security::Flow
         parameters << HelperParameter.new(arg.name, arg.external_name.to_s, index) if @options.trackable?(arg)
       end
       parameters
-    end
-
-    private def class_method?(definition : Crystal::Def, type : String?, frame : Frame) : Bool
-      receiver = definition.receiver
-      case receiver
-      when nil           then extends_self?(frame)
-      when Crystal::Var  then receiver.name == SELF
-      when Crystal::Path then HelperMethod.type_ends_with?(type, receiver.names)
-      else                    false
-      end
-    end
-
-    private def extends_self?(frame : Frame) : Bool
-      type = frame.ancestors.reverse.find { |node| node.is_a?(Crystal::ClassDef) || node.is_a?(Crystal::ModuleDef) }
-      return false unless type.is_a?(Crystal::ClassDef) || type.is_a?(Crystal::ModuleDef)
-
-      body = type.body
-      statements = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
-      statements.any? { |statement| statement.is_a?(Crystal::Extend) && statement.name.is_a?(Crystal::Self) }
-    end
-
-    private def type_name(frame : Frame) : String?
-      names = frame.ancestors.flat_map do |node|
-        case node
-        when Crystal::ClassDef, Crystal::ModuleDef then node.name.names
-        else                                            Array(String).new
-        end
-      end
-      names.empty? ? nil : names.join(HelperMethod::TYPE_SEPARATOR)
     end
   end
 end

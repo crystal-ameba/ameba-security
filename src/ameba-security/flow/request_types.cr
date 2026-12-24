@@ -22,6 +22,11 @@ module Ameba::Security::Flow
       end
     end
 
+    # A type around a scalar can hold text too: `Attribute(Int32)` keeps the text that it was read from.
+    def self.plain_scalar?(type : Crystal::ASTNode) : Bool
+      scalar?(type) && !NodeFinder.found_in?(type, &.is_a?(Crystal::Generic))
+    end
+
     def self.sequence?(type : Crystal::ASTNode?) : Bool
       type.is_a?(Crystal::Path) && type.names.size == 1 && type.names.first.in?(SEQUENCES)
     end

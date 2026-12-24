@@ -41,5 +41,19 @@ module Ameba::Security::Flow
         RequestTypes.scalar?(nil).should be_false
       end
     end
+
+    describe ".plain_scalar?" do
+      ["Int32", "Bool", "Int32?", "Int32 | Bool"].each do |type|
+        it "accepts #{type}" do
+          RequestTypes.plain_scalar?(type_of(type)).should be_true
+        end
+      end
+
+      ["String", "Array(Int32)", "Attribute(Int32)", "Attribute(Int32)?"].each do |type|
+        it "rejects #{type}" do
+          RequestTypes.plain_scalar?(type_of(type)).should be_false
+        end
+      end
+    end
   end
 end
