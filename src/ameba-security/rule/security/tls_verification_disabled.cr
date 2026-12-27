@@ -50,6 +50,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows turning off TLS certificate verification"
+      min_confidence :high, as: Confidence
       opt_in_name_pattern "insecure|unsafe|unverified|(no|skip)_?verif"
     end
 

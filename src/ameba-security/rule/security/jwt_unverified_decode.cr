@@ -43,6 +43,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows decoding tokens without a pinned algorithm or with verification off"
+      min_confidence :high, as: Confidence
       receivers ["JWT"] of String, as: Array(String)
     end
 

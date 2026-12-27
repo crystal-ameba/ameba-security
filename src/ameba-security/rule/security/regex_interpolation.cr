@@ -44,11 +44,10 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows building a regular expression from an unescaped value"
+      min_confidence :medium, as: Confidence
       enabled false
       extra_sources [] of String, as: Array(String)
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_REQUEST = "Request data is used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"
     MSG_MAY     = "Request data may be used as a regular expression; wrap it in `Regex.escape` or limit what the pattern can be"

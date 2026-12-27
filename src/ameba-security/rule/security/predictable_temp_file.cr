@@ -46,11 +46,10 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows creating files at a guessable path in a shared temporary folder"
+      min_confidence :low, as: Confidence
       enabled false
       allowed_paths [] of String, as: Array(String)
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Low
 
     MSG_TEMPNAME = "Name from `File.tempname` is not reserved before the file is created; use `File.tempfile`"
     MSG_LITERAL  = "Fixed path in a shared temp folder can be taken over by another local user; use `File.tempfile` or a private folder"

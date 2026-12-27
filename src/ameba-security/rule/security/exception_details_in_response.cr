@@ -62,6 +62,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows sending exception details to the client"
+      min_confidence :high, as: Confidence
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
       logger_names %w[logger log], as: Array(String)

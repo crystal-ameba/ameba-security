@@ -39,10 +39,9 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows an HTTP client that can wait forever"
+      min_confidence :low, as: Confidence
       enabled false
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Low
 
     MSG_ONE_SHOT = "Class-level HTTP request cannot set timeouts; use `HTTP::Client.new` and set `connect_timeout` and `read_timeout`"
     MSG_MISSING  = "HTTP client has no %s; set %s"

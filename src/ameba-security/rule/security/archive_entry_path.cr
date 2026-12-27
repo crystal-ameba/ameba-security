@@ -53,6 +53,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows writing files under names taken from archive entries"
+      min_confidence :high, as: Confidence
       sanitizers Support::PathChecks::DEFAULT_SANITIZERS.dup, as: Array(String)
     end
 

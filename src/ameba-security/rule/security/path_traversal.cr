@@ -57,6 +57,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows building file paths from request data"
+      min_confidence :high, as: Confidence
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
       sanitizers Support::PathChecks::DEFAULT_SANITIZERS.dup, as: Array(String)

@@ -43,12 +43,11 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows creating files that may hold a secret with default permissions"
+      min_confidence :low, as: Confidence
       enabled false
       secret_names Support::SecretNames::DEFAULT_SECRET_WORDS + %w[kubeconfig id_rsa .pem .key], as: Array(String)
       not_secret_names %w[dir directory folder .pub public_key], as: Array(String)
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Low
 
     MSG = "File that may hold a secret is created with default permissions; pass a mode without group and other bits, such as `0o600`"
 

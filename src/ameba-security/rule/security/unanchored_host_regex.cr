@@ -53,12 +53,11 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows host checks with a pattern that is not anchored"
+      min_confidence :medium, as: Confidence
       enabled false
       host_names %w[host hostname domain origin url uri referer referrer redirect_url redirect_uri return_to callback], as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_HOST = "Host check is not anchored, so a longer host can pass; anchor the pattern with `\\A` and `\\z`"
     MSG_MAY  = "Host pattern may match inside a longer value; anchor it with `\\A` and `\\z`"

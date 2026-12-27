@@ -56,6 +56,7 @@ module Ameba::Rule::Security
     html_safety_properties do
       since_version "0.1.0"
       description "Disallows interpolating unescaped values into HTML strings"
+      min_confidence :high, as: Confidence
     end
 
     MSG         = "Value is interpolated into HTML and may not be escaped; wrap it in `HTML.escape`"

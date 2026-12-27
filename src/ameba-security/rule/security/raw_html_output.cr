@@ -61,6 +61,7 @@ module Ameba::Rule::Security
     text_field_properties do
       since_version "0.1.0"
       description "Disallows writing unescaped values into the page with a raw output helper"
+      min_confidence :high, as: Confidence
       raw_helpers ["raw"] of String, as: Array(String)
     end
 

@@ -53,13 +53,12 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows allocating memory with an unbounded size read from the input"
+      min_confidence :medium, as: Confidence
       enabled false
       read_methods %w[read_u32 read_i32 read_u64 read_i64 read_uint32 read_int32 read_varint read_length read_size], as: Array(String)
       bound_names %w[max_], as: Array(String)
       extra_sinks [] of String, as: Array(String)
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG     = "Allocation size comes from the input without an upper bound; check it against a maximum first"
     MSG_MAY = "Allocation size may come from the input; check it against a maximum first"

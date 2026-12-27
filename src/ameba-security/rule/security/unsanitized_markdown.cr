@@ -58,6 +58,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows rendering Markdown to HTML without sanitising it"
+      min_confidence :high, as: Confidence
       renderers %w[Markd.to_html], as: Array(String)
       sanitizers %w[HTML.escape], as: Array(String)
       extra_sources [] of String, as: Array(String)

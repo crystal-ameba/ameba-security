@@ -64,6 +64,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows loading a record by an id from the request through an unscoped lookup"
+      min_confidence :medium, as: Confidence
       enabled false
       lookup_methods %w[find find! find_by find_by!], as: Array(String)
       key_names %w[id], as: Array(String)
@@ -71,8 +72,6 @@ module Ameba::Rule::Security
       authorization_names %w[policy authorize authorized authorise authorised authorization can allowed permit permitted permission owner ability], as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_MEDIUM = "Record is loaded by an id from the request and changed with no ownership check; scope the query to the current user or check the record first"
     MSG_LOW    = "Record is loaded by an id from the request; check that the client may access it"

@@ -43,11 +43,10 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows cookies that are created without secure or http_only"
+      min_confidence :medium, as: Confidence
       enabled false
       sensitive_names %w[session sid token auth remember jwt], as: Array(String)
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_SENSITIVE = "Session cookie is created without %s; pass `secure: true` and `http_only: true`"
     MSG_OTHER     = "Cookie is created without %s; set `secure` and `http_only` unless a script must read the cookie"
