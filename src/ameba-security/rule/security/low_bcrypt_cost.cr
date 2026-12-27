@@ -36,6 +36,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows a bcrypt cost that is too low for password hashing"
+      min_confidence :high, as: Confidence
       min_cost 10
     end
 

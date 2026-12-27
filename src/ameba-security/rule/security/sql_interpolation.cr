@@ -74,6 +74,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows building SQL from interpolated values"
+      min_confidence :high, as: Confidence
       sanitizers ["escape_literal", "escape_identifier"] of String, as: Array(String)
       ignored_names ["table_name", "table", "tables", "columns", "column"] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)

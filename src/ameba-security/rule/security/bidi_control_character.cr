@@ -37,6 +37,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows bidirectional control characters in source text"
+      min_confidence :high, as: Confidence
     end
 
     MSG = "Bidirectional control character hides the real order of the code; remove it or write it as an escape such as `\\u{202E}`"

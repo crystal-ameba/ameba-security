@@ -50,6 +50,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows writing request data into response headers that decide how the response is handled"
+      min_confidence :high, as: Confidence
       headers %w[Content-Type Content-Disposition Refresh X-Accel-Redirect X-Sendfile Set-Cookie], as: Array(String)
       sanitizers %w[URI.encode_path_segment URI.encode_www_form URI.encode_path HTTP::Params.encode], as: Array(String)
       extra_sources [] of String, as: Array(String)

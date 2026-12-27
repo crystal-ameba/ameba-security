@@ -71,6 +71,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows comparing secrets with == or !="
+      min_confidence :high, as: Confidence
       secret_names Support::SecretNames::DEFAULT_SECRET_WORDS + %w[signature hmac csrf digest nonce], as: Array(String)
       not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS + %w[
         bytesize line method host scheme version origin referer accept protocol

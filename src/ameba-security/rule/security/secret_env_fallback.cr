@@ -49,6 +49,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows literal fallbacks for secrets read from the environment"
+      min_confidence :high, as: Confidence
       secret_names Support::SecretNames::DEFAULT_SECRET_WORDS, as: Array(String)
       not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS, as: Array(String)
       allowed_literals [] of String, as: Array(String)

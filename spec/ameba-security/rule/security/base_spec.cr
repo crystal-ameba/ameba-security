@@ -6,6 +6,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Reports calls named by confidence"
+      min_confidence :high, as: Confidence
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
@@ -20,6 +21,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Reports a fixed position at medium confidence"
+      min_confidence :high, as: Confidence
     end
 
     protected def examine(source : Source) : Nil
@@ -33,6 +35,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Reports request data passed to sink"
+      min_confidence :high, as: Confidence
     end
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)

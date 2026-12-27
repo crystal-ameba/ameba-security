@@ -53,6 +53,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows interpolating values into shell commands"
+      min_confidence :high, as: Confidence
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
       sanitizers %w[Process.quote Process.quote_posix], as: Array(String)

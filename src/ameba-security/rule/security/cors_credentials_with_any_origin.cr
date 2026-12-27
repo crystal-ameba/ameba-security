@@ -50,6 +50,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows CORS responses that allow credentials for any origin"
+      min_confidence :high, as: Confidence
       extra_sources [] of String, as: Array(String)
     end
 

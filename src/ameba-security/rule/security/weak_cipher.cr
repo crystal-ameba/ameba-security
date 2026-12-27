@@ -38,6 +38,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows ciphers that are weak by design"
+      min_confidence :high, as: Confidence
       extra_weak_ciphers [] of String, as: Array(String)
       allowed_ciphers [] of String, as: Array(String)
     end

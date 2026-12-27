@@ -38,10 +38,9 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows static file handlers that list directory contents"
+      min_confidence :medium, as: Confidence
       enabled false
     end
-
-    DEFAULT_MIN_CONFIDENCE = Confidence::Medium
 
     MSG_DEFAULT  = "Static file handler lists directory contents by default; pass `directory_listing: false`"
     MSG_EXPLICIT = "Static file handler is set to list directory contents; make sure the folder holds nothing private"

@@ -72,6 +72,7 @@ module Ameba::Rule::Security
     text_field_properties do
       since_version "0.1.0"
       description "Disallows printing unescaped values in HTML templates"
+      min_confidence :high, as: Confidence
     end
 
     MSG        = "Unescaped template output; wrap the value in `HTML.escape`"
