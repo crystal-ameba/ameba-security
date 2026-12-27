@@ -109,7 +109,7 @@ module Ameba::Security::Flow
       frame = Frame.new(
         node,
         annotations: annotations,
-        request_declarations: @frame.request_declarations,
+        type_definition: @frame.type_definition,
         constants: @frame.constants,
       )
       within(frame) do
@@ -123,13 +123,12 @@ module Ameba::Security::Flow
     private def enter(node : Crystal::ClassDef) : Bool
       annotations = @preceding_annotations
       @preceding_annotations = Array(Crystal::Annotation).new
-      declarations = RequestDeclarations.of(node, annotations, @frame.constants)
-      @frame.with_request_declarations(declarations) { node.body.accept(self) }
+      @frame.with_type_definition(TypeDefinition.new(node, annotations)) { node.body.accept(self) }
       false
     end
 
     private def enter(node : Crystal::ModuleDef) : Bool
-      @frame.with_request_declarations(RequestDeclarations.of_module(node)) { node.body.accept(self) }
+      @frame.with_type_definition(TypeDefinition.new(node)) { node.body.accept(self) }
       false
     end
 
