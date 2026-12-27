@@ -8,7 +8,8 @@ module Ameba::Security::Flow
   end
 
   private class Constant
-    LITERALS = {
+    MAX_DEPTH = 32
+    LITERALS  = {
       Crystal::StringLiteral, Crystal::NumberLiteral, Crystal::CharLiteral,
       Crystal::BoolLiteral, Crystal::NilLiteral, Crystal::SymbolLiteral,
       Crystal::Path, Crystal::Nop,
@@ -17,7 +18,7 @@ module Ameba::Security::Flow
     @visited = Set(Binding).new
 
     def check(node : Crystal::ASTNode, frame : Frame, depth : Int32) : Bool
-      return false if depth > Tracer::MAX_DEPTH
+      return false if depth > MAX_DEPTH
 
       case node
       when Crystal::Var then variable(node, frame, depth)

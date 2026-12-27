@@ -81,6 +81,15 @@ module Ameba::Security::Flow
     end
   end
 
+  # The class or module around a frame, with the annotations before it.
+  class TypeDefinition
+    getter node : Crystal::ClassDef | Crystal::ModuleDef
+    getter annotations : Array(Crystal::Annotation)
+
+    def initialize(@node, @annotations = Array(Crystal::Annotation).new)
+    end
+  end
+
   class Frame
     # The last block parameter of these methods is a number, so it is declared without the call it comes from.
     INDEX_METHODS = %w[each_with_index map_with_index map_with_index!]
@@ -90,7 +99,7 @@ module Ameba::Security::Flow
     getter bindings = Hash(String, Binding).new
     getter enclosing = Array(Crystal::ASTNode).new
     getter annotations : Array(Crystal::Annotation)
-    @request_declarations : RequestDeclarations?
+    @type_definition : TypeDefinition?
     @constants : ConstantTable?
 
     def self.parameter_names(block : Crystal::Block) : Array(String)
@@ -107,40 +116,24 @@ module Ameba::Security::Flow
       @node,
       @parent = nil,
       @annotations = Array(Crystal::Annotation).new,
-      @request_declarations = nil,
+      @type_definition = nil,
       @constants = nil,
     )
     end
 
-    def request_declarations : RequestDeclarations
-      @request_declarations || parent.try(&.request_declarations) || RequestDeclarations.empty
-    end
-
-    def accessor_variable(call : Crystal::Call) : String?
-      request_declarations.accessor_variable(call.name) if own_call?(call)
-    end
-
-    def own_method?(call : Crystal::Call) : Bool
-      own_call?(call) && request_declarations.method?(call.name)
-    end
-
-    def own_member?(call : Crystal::Call) : Bool
-      !accessor_variable(call).nil? || own_method?(call)
-    end
-
-    private def own_call?(call : Crystal::Call) : Bool
-      call.obj.nil? && call.args.empty? && call.block.nil? && call.block_arg.nil? && !call.named_args.try(&.present?) && lookup(call.name).nil?
+    def type_definition : TypeDefinition?
+      @type_definition || parent.try(&.type_definition)
     end
 
     def constants : ConstantTable
       @constants || parent.try(&.constants) || ConstantTable.empty
     end
 
-    def with_request_declarations(declarations : RequestDeclarations, &) : Nil
-      outer = @request_declarations
-      @request_declarations = declarations
+    def with_type_definition(definition : TypeDefinition, &) : Nil
+      outer = @type_definition
+      @type_definition = definition
       yield
-      @request_declarations = outer
+      @type_definition = outer
     end
 
     def child(node : Crystal::ASTNode) : Frame
