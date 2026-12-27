@@ -81,8 +81,15 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      command = command_argument(node, frame) || frame.helpers.dangerous_argument(node)
+    protected def examine(source : Source) : Nil
+      helpers = helper_index(source)
+      Flow::Visitor.new(source.ast) do |node, frame|
+        check(source, node, frame, helpers) if node.is_a?(Crystal::Call)
+      end
+    end
+
+    private def check(source : Source, node : Crystal::Call, frame : Flow::Frame, helpers : Flow::HelperIndex) : Nil
+      command = command_argument(node, frame) || helpers.dangerous_argument(node)
       return unless command
 
       command_strings(command, frame).each do |string, string_frame|

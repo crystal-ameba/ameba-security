@@ -233,8 +233,9 @@ module Ameba::Rule::Security
     protected def examine(source : Source) : Nil
       return unless source.ecr?
 
-      collector = Collector.new { |expression, frame, context| confidence_for(expression, frame, context) }
-      Flow::Visitor.walk(source.ast, collector, declarations: declarations(source))
+      declarations = declarations(source)
+      collector = Collector.new { |expression, frame, context| confidence_for(expression, frame, context, declarations) }
+      Flow::Visitor.walk(source.ast, collector)
       return unless html_template?(source.path, collector.markup?)
 
       collector.outputs.each do |output|
@@ -249,8 +250,8 @@ module Ameba::Rule::Security
       !stem.includes?('.') && markup
     end
 
-    private def confidence_for(expression : Crystal::ASTNode, frame : Flow::Frame, context : Context) : {Confidence, String}?
-      return if declared_number?(expression, frame)
+    private def confidence_for(expression : Crystal::ASTNode, frame : Flow::Frame, context : Context, declarations : Flow::Declarations) : {Confidence, String}?
+      return if declared_number?(expression, frame, declarations)
 
       script = context.script?
       if request = request_finding(expression, frame, script)
@@ -265,11 +266,11 @@ module Ameba::Rule::Security
     end
 
     # Only for the printed value itself: a template prints any type, so nothing shows that this member is another one.
-    private def declared_number?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def declared_number?(node : Crystal::ASTNode, frame : Flow::Frame, declarations : Flow::Declarations) : Bool
       return false unless node.is_a?(Crystal::Call) && (receiver = node.obj) && plain_call?(node)
-      return node.name.in?(PLAIN_METHODS) && declared_number?(receiver, frame) unless request_parameters?(receiver, frame)
+      return node.name.in?(PLAIN_METHODS) && declared_number?(receiver, frame, declarations) unless request_parameters?(receiver, frame)
 
-      types = frame.declarations.member_types(node.name)
+      types = declarations.member_types(node.name)
       types.present? && types.all? { |type| Flow::RequestTypes.plain_scalar?(type) }
     end
 

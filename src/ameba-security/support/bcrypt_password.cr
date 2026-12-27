@@ -11,28 +11,28 @@ module Ameba::Security::Support
 
     extend self
 
-    def value?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Bool
+    def value?(node : Crystal::ASTNode, frame : Flow::Frame, declarations : Flow::Declarations, depth : Int32 = 0) : Bool
       return false if depth > MAX_DEPTH
 
       case node
-      when Crystal::Var  then variable?(node, frame, depth)
-      when Crystal::Call then CONSTRUCTORS.matches?(node, frame) || returned?(node, frame)
+      when Crystal::Var  then variable?(node, frame, declarations, depth)
+      when Crystal::Call then CONSTRUCTORS.matches?(node, frame) || returned?(node, frame, declarations)
       else                    false
       end
     end
 
-    private def variable?(node : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
+    private def variable?(node : Crystal::Var, frame : Flow::Frame, declarations : Flow::Declarations, depth : Int32) : Bool
       binding = frame.lookup(node.name)
       return false unless binding && binding.kind.local? && binding.assignments.present?
 
-      !Flow::NodeFinder.found_in?(binding.frame.node) { |part| other_value?(part, binding, depth) }
+      !Flow::NodeFinder.found_in?(binding.frame.node) { |part| other_value?(part, binding, declarations, depth) }
     end
 
     # Asked for the whole scope, because a loop brings a later value back to an earlier line.
-    private def other_value?(node : Crystal::ASTNode, binding : Flow::Binding, depth : Int32) : Bool
+    private def other_value?(node : Crystal::ASTNode, binding : Flow::Binding, declarations : Flow::Declarations, depth : Int32) : Bool
       case node
       when Crystal::Assign, Crystal::OpAssign
-        variable_named?(node.target, binding.name) && !value?(node.value, binding.frame, depth + 1)
+        variable_named?(node.target, binding.name) && !value?(node.value, binding.frame, declarations, depth + 1)
       when Crystal::MultiAssign     then node.targets.any? { |target| variable_named?(target, binding.name) }
       when Crystal::TypeDeclaration then variable_named?(node.var, binding.name)
       else                               false
@@ -44,8 +44,8 @@ module Ameba::Security::Support
       node.is_a?(Crystal::Var) && node.name == name
     end
 
-    private def returned?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      methods = frame.declarations.methods(call, frame)
+    private def returned?(call : Crystal::Call, frame : Flow::Frame, declarations : Flow::Declarations) : Bool
+      methods = declarations.methods(call, frame)
       methods.present? && methods.all? { |method| returns?(method.definition) }
     end
 

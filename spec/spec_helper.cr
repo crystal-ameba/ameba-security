@@ -4,8 +4,8 @@ require "../src/ameba-security"
 
 alias Flow = Ameba::Security::Flow
 
-def visit_flow(code : String, helpers : Flow::HelperIndex? = nil, &block : Flow::Visitor::Callback)
-  Flow::Visitor.new(Crystal::Parser.parse(code), helpers, &block)
+def visit_flow(code : String, &block : Flow::Visitor::Callback)
+  Flow::Visitor.new(Crystal::Parser.parse(code), &block)
 end
 
 def at_sink(code : String, &block : Flow::Frame -> T) : T? forall T

@@ -17,8 +17,8 @@ end
 private def bodies(files : Hash(String, String), code : String, call_name : String, path : String = "src/main.cr") : Array(String)
   declarations, ast = lookup(files, code, path)
   found = Array(String).new
-  Flow::Visitor.new(ast, declarations: declarations) do |node, frame|
-    found = frame.declarations.methods(node, frame).map(&.definition.body.to_s) if node.is_a?(Crystal::Call) && node.name == call_name
+  Flow::Visitor.new(ast) do |node, frame|
+    found = declarations.methods(node, frame).map(&.definition.body.to_s) if node.is_a?(Crystal::Call) && node.name == call_name
   end
   found
 end
@@ -30,7 +30,6 @@ module Ameba::Security::Flow
       call = Crystal::Parser.parse("known_name?(1)").as(Crystal::Call)
       empty.member_types("pinned").should be_empty
       empty.methods(call, Frame.new(call)).should be_empty
-      frame_at_sink("sink(1)").declarations.member_types("pinned").should be_empty
     end
 
     it "does not ask for the project before the first question" do

@@ -102,8 +102,8 @@ module Ameba::Rule::Security
     protected def examine(source : Source) : Nil
       return if migration?(source)
 
-      scan = Scan.new(shapes, request_tracer, Support::CheckedValues.new(request_sources, sanitizer_patterns))
-      Flow::Visitor.walk(source.ast, scan, helper_index(source))
+      scan = Scan.new(shapes, request_tracer, Support::CheckedValues.new(request_sources, sanitizer_patterns), helper_index(source))
+      Flow::Visitor.walk(source.ast, scan)
       scan.findings.each { |finding| report(source, finding.node, finding.message, finding.confidence) }
     end
 
@@ -327,7 +327,7 @@ module Ameba::Rule::Security
       @lists = [] of Crystal::Call
       @consumed = Set(UInt64).new
 
-      def initialize(@shapes : Shapes, @request_tracer : Flow::Tracer, @checked_values : Support::CheckedValues)
+      def initialize(@shapes : Shapes, @request_tracer : Flow::Tracer, @checked_values : Support::CheckedValues, @helpers : Flow::HelperIndex)
       end
 
       def on_node(node : Crystal::StringInterpolation, frame : Flow::Frame) : Nil
@@ -346,7 +346,7 @@ module Ameba::Rule::Security
         @lists << node if node.name == JOIN && @shapes.quoted_join?(node, frame)
         return if node.args.empty? && !node.named_args.try(&.present?)
 
-        frame.helpers.reaches(node).each { |reach| check_call(reach, frame) }
+        @helpers.reaches(node).each { |reach| check_call(reach, frame) }
       end
 
       def findings : Array(Finding)
