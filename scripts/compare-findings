@@ -1,0 +1,32 @@
+#!/bin/sh
+# Usage: scripts/compare-findings BEFORE_BIN AFTER_BIN DIR...
+# Exits with 1 when the two builds report different findings.
+
+set -eu
+
+[ $# -ge 3 ] || { sed -n '2,3s/^# //p' "$0" >&2; exit 2; }
+
+before=$(realpath "$1")
+after=$(realpath "$2")
+shift 2
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+findings() {
+  for level in High Medium Low; do
+    "$1" --rules --no-color | grep -o 'Security/[A-Za-z0-9]*' |
+      sed "s/\$/: {Enabled: true, MinConfidence: $level}/" > "$work/config.yml"
+    (cd "$2" && "$1" --config "$work/config.yml" --only Security --format flycheck --no-color 2>&1 || true) |
+      LC_ALL=C sort | sed "s/^/$level: /"
+  done
+}
+
+status=0
+for dir; do
+  findings "$before" "$dir" > "$work/before"
+  findings "$after" "$dir" > "$work/after"
+  echo "$dir: $(grep -c '^Low: ' "$work/before" || true) findings"
+  diff "$work/before" "$work/after" || status=1
+done
+exit "$status"
