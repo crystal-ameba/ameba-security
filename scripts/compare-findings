@@ -1,0 +1,90 @@
+#!/bin/sh
+#
+# Compares what two builds of this shard report on real projects. Run it for
+# a change that must not alter the findings, such as a refactoring of the
+# flow engine.
+#
+#   scripts/compare-findings BEFORE AFTER DIR...
+#
+# BEFORE and AFTER are `ameba` binaries built from the two revisions, for
+# example with `shards build` on `main` and on the branch. Each DIR is the
+# root of a project to check.
+#
+# Every rule of the Security group runs, also the ones that are off by
+# default, once for each value of `MinConfidence`. So the comparison covers
+# all that the rules can report, and a finding that moved to another
+# confidence level counts as changed. The `.ameba.yml` of a project is not
+# read.
+#
+# Exits with 1 when a finding was added, removed or changed.
+
+set -eu
+
+if [ $# -lt 3 ]; then
+  sed -n '3,19s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+fi
+
+absolute() {
+  case $1 in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s\n' "$PWD/$1" ;;
+  esac
+}
+
+before=$(absolute "$1")
+after=$(absolute "$2")
+shift 2
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+rules() {
+  "$1" --rules --no-color | grep -o 'Security/[A-Za-z0-9]*'
+}
+
+{ rules "$before"; rules "$after"; } | LC_ALL=C sort -u > "$work/rules.txt"
+
+for level in High Medium Low; do
+  while read -r rule; do
+    printf '%s:\n  Enabled: true\n  MinConfidence: %s\n' "$rule" "$level"
+  done < "$work/rules.txt" > "$work/$level.yml"
+done
+
+# Prints the sorted findings of the binary $1 in the project $2 for each
+# confidence level, and the exit code of a run that crashed or was aborted.
+findings() {
+  for level in High Medium Low; do
+    code=0
+    (cd "$2" && "$1" --config "$work/$level.yml" --only Security --format flycheck --no-color) \
+      > "$work/run.txt" 2>&1 || code=$?
+    LC_ALL=C sort "$work/run.txt" | sed "s/^/$level: /"
+    [ "$code" -le 1 ] || printf '%s: ameba exited with %s\n' "$level" "$code"
+  done
+}
+
+: > "$work/all.txt"
+status=0
+
+for dir; do
+  findings "$before" "$dir" > "$work/before.txt"
+  findings "$after" "$dir" > "$work/after.txt"
+  cat "$work/before.txt" >> "$work/all.txt"
+
+  printf '%s: %s before, %s after\n' "$dir" \
+    "$(grep -c '^Low: ' "$work/before.txt" || true)" "$(grep -c '^Low: ' "$work/after.txt" || true)"
+  diff "$work/before.txt" "$work/after.txt" || status=1
+done
+
+echo
+echo "Findings before, by rule:"
+grep '^Low: ' "$work/all.txt" | grep -o 'Security/[A-Za-z0-9]*' | LC_ALL=C sort | uniq -c
+
+echo
+if [ "$status" -eq 0 ]; then
+  echo "The findings are the same."
+else
+  echo "The findings differ: lines with < are only in BEFORE, lines with > are only in AFTER."
+fi
+
+exit "$status"

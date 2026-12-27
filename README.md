@@ -156,6 +156,14 @@ If they point to a problem in someone else's project, report it privately to its
 
 Issues and pull requests are welcome. A false positive with a small code sample is the most useful report.
 
+A change that should not alter the findings, such as a refactoring of the flow engine, can be checked on real projects. Build `bin/ameba` on `main` and on your branch, then compare what the two builds report:
+
+```sh
+scripts/compare-findings path/to/main/bin/ameba bin/ameba path/to/kemal path/to/invidious
+```
+
+It runs every rule at each confidence level and exits with 1 when a finding was added, removed or changed.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
