@@ -48,7 +48,7 @@ module Ameba::Rule::Security
     end
 
     protected def examine(source : Source) : Nil
-      Flow::Visitor.new(source.ast, helper_index(source), declarations(source)) do |node, frame|
+      Flow::Visitor.new(source.ast) do |node, frame|
         test(source, node, frame)
       end
     end
@@ -71,10 +71,6 @@ module Ameba::Rule::Security
       return default_project_root.to_s unless project_path_usable?(source)
 
       relative_path(source).parts.reduce(source.fullpath) { |path, _| path.parent }.to_s
-    end
-
-    protected def helper_index(source : Source) : Flow::HelperIndex
-      Flow::HelperIndex.empty
     end
 
     protected def declarations(source : Source) : Flow::Declarations

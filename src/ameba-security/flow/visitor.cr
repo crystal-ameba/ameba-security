@@ -31,12 +31,12 @@ module Ameba::Security::Flow
     @preceding_annotations = Array(Crystal::Annotation).new
     @statement_lists = Hash(UInt64, StatementList).new
 
-    def self.walk(ast : Crystal::ASTNode, listener : Listener, helpers : HelperIndex? = nil, declarations : Declarations? = nil) : Nil
-      new(ast, helpers, declarations) { |node, frame| listener.on_node(node, frame) }
+    def self.walk(ast : Crystal::ASTNode, listener : Listener) : Nil
+      new(ast) { |node, frame| listener.on_node(node, frame) }
     end
 
-    def initialize(@ast : Crystal::ASTNode, helpers : HelperIndex? = nil, declarations : Declarations? = nil, &@callback : Callback)
-      @frame = Frame.new(@ast, helpers: helpers, constants: ConstantTable.deferred(@ast), declarations: declarations)
+    def initialize(@ast : Crystal::ASTNode, &@callback : Callback)
+      @frame = Frame.new(@ast, constants: ConstantTable.deferred(@ast))
       @ast.accept(self)
     end
 
@@ -108,11 +108,9 @@ module Ameba::Security::Flow
       @preceding_annotations = Array(Crystal::Annotation).new
       frame = Frame.new(
         node,
-        helpers: @frame.helpers,
         annotations: annotations,
         request_declarations: @frame.request_declarations,
         constants: @frame.constants,
-        declarations: @frame.declarations,
       )
       within(frame) do
         declare_parameters(node.args, Binding::Kind::Parameter)

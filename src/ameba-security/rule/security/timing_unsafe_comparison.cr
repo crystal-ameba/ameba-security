@@ -121,7 +121,7 @@ module Ameba::Rule::Security
       return if safely_compared?(left, right, frame)
 
       confidence = confidence_for(source, left, right, frame)
-      return if confidence.nil? || confidence < min_confidence || Support::BcryptPassword.value?(left, frame)
+      return if confidence.nil? || confidence < min_confidence || Support::BcryptPassword.value?(left, frame, declarations(source))
 
       report(source, node, confidence.high? ? MSG_HIGH : MSG, confidence)
     end
