@@ -19,8 +19,10 @@ module Ameba::Rule::Security
   #
   # `File.basename` only keeps the last segment: it can still return `..`, so
   # it is accepted for calls on a single file and not for calls on a folder or
-  # a whole tree. The `tempfile` of an upload is a file that the server made,
-  # so its path is not reported. Helper names such as `sanitize_filename` are a
+  # a whole tree. The `tempfile` and the `io` of an upload are a file that the
+  # server made, so its path is not reported. A value that follows other text
+  # in the same path component (`"#{UUID.random}_#{name}"`) is reported one
+  # level lower: the component cannot be `..`. Helper names such as `sanitize_filename` are a
   # project convention: add yours to `Sanitizers`.
   #
   # For example, this is considered invalid:
@@ -48,7 +50,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: [File.extname, extension, UUID.new, UUID.parse?, tempfile, File.basename, basename, stem]
+  #   Sanitizers: [File.extname, extension, UUID.new, UUID.parse?, tempfile, io, File.basename, basename, stem]
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
@@ -122,6 +124,7 @@ module Ameba::Rule::Security
       return unless reach
 
       seen = reach.direct ? level : level.lower
+      seen = seen.try(&.lower) if Support::PathChecks.prefixed?(tracer, argument, frame)
       return unless seen
 
       case Support::PathChecks.guard(tracer, argument, call, frame)

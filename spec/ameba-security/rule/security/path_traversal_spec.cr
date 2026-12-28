@@ -298,6 +298,34 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows the io of an upload" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          upload = env.params.files["data"]
+          File.open(upload.io.path) { |io| io.gets_to_end }
+          CRYSTAL
+      end
+
+      it "reports a file name after other text at medium confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          upload = env.params.files["data"]
+          name = "#{UUID.random}_#{upload.filename.to_s}"
+          File.write(File.join("uploads", name), "x")
+          CRYSTAL
+        expect_issue medium_subject, <<-'CRYSTAL', msg: may_msg
+          upload = env.params.files["data"]
+          x = File.write("uploads/#{Time.utc.to_unix}-#{upload.filename.to_s}", "x")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "keeps the level for a file name at the start of a component" do
+        expect_issue subject, <<-'CRYSTAL', msg: msg
+          upload = env.params.files["data"]
+          x = File.write("uploads/#{upload.filename.to_s}_#{UUID.random}", "x")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
       it "ignores a file name on another value" do
         expect_no_issues subject, <<-'CRYSTAL'
           file = Dir.new("data")

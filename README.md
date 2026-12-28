@@ -110,13 +110,13 @@ Measured on 5,545 open-source Crystal projects with a commit since 2025: 422 fin
 | `OpenRedirect` | 8 of 11 | 8 of 11 |
 | `TimingUnsafeComparison` | 29 of 49 | 29 of 43 |
 | `SecretEnvFallback` | 16 of 43 | 16 of 22 |
-| `PathTraversal` | 6 of 21 | 6 of 18 |
+| `PathTraversal` | 6 of 21 | 6 of 16 |
 | `HtmlStringInterpolation` | 1 of 5 | 1 of 4 |
 | `JwtUnverifiedDecode` | 1 of 10 | 1 of 2 |
 | `ArchiveEntryPath` | 3 of 13 | off |
 | `WeakCipher` | 0 of 12 | off |
 | Rules with fewer than 5 findings | 5 of 17 | 5 of 17 |
-| All | 155 of 422 (37%) | 119 of 180 (66%) |
+| All | 155 of 422 (37%) | 119 of 178 (67%) |
 
 - "After the fixes" counts the same findings again with the rules as they are now. It is not a new measurement.
 - A finding is worth acting on when someone other than the operator can reach the weakness. A value that only an admin can write does not count.
