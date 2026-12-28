@@ -15,10 +15,27 @@ module Ameba::Rule::Security
     extra_sources = ResponseHeaderInjection.from_yaml("ExtraSources: [current_params]")
 
     describe "request data in a sensitive header" do
-      it "flags Content-Disposition built from a parameter" do
-        expect_issue subject, <<-'CRYSTAL', msg: high % "Content-Disposition"
+      it "reports Content-Disposition built from a parameter at medium confidence" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          env.response.headers["Content-Disposition"] = "attachment; filename=\"#{env.params.query["name"]}\""
+          CRYSTAL
+        expect_issue medium, <<-'CRYSTAL', msg: high % "Content-Disposition"
           env.response.headers["Content-Disposition"] = "attachment; filename=\"#{env.params.query["name"]}\""
                                                       # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a cookie header built from a parameter" do
+        expect_issue subject, <<-'CRYSTAL', msg: high % "Set-Cookie"
+          env.response.headers["Set-Cookie"] = "theme=#{env.params.query["theme"]}; Path=/"
+                                             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "allows a cookie header that a cookie object writes" do
+        expect_no_issues low, <<-CRYSTAL
+          cookie = HTTP::Cookie.new("theme", env.params.query["theme"])
+          env.response.headers["Set-Cookie"] = cookie.to_set_cookie_header
           CRYSTAL
       end
 
@@ -62,7 +79,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a routed parameter" do
-        expect_issue subject, <<-'CRYSTAL', msg: high % "Content-Disposition"
+        expect_issue medium, <<-'CRYSTAL', msg: high % "Content-Disposition"
           @[ARTA::Get("/download")]
           def download(name : String)
             response.headers["Content-Disposition"] = "attachment; filename=#{name}"
@@ -428,7 +445,7 @@ module Ameba::Rule::Security
       files = {"src/task.cr" => "class Settings\n  property weight : Int32\nend"}
 
       it "is reported, because the type of the parameters is not known" do
-        expect_issue with_project(ResponseHeaderInjection.new, files), <<-'CRYSTAL', msg: high % "Content-Disposition"
+        expect_issue with_project(ResponseHeaderInjection.from_yaml("MinConfidence: Medium"), files), <<-'CRYSTAL', msg: high % "Content-Disposition"
           env.response.headers["Content-Disposition"] = "attachment; filename=#{params.weight}.csv"
                                                       # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
