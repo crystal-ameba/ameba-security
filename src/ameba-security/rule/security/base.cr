@@ -48,7 +48,7 @@ module Ameba::Rule::Security
     end
 
     protected def non_production?(source : Source) : Bool
-      source.spec? || (ProductionPath.mentions_non_production?(source.fullpath.to_s) && !ProductionPath.production?(folder_names(source)))
+      ProductionPath.test_file?(source.path.basename) || (ProductionPath.mentions_non_production?(source.fullpath.to_s) && !ProductionPath.production?(folder_names(source)))
     end
 
     protected def folder_names(source : Source) : Array(String)

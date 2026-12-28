@@ -140,7 +140,7 @@ Request data comes from the usual request objects, such as `params`, `cookies`, 
 
 A clean run does not prove that the code is safe. The rules skip:
 
-- Spec files, and test, example, sample and benchmark folders.
+- Spec and `_test.cr` files, and test, example, sample, demo, script and benchmark folders.
 - Code inside macros. Only `BidiControlCharacter` looks there.
 - Values passed from one method or file to another. Only `SqlInterpolation` follows an argument into other methods of the project, and `ShellCommandInterpolation` into methods of the same file.
 - Migration folders (`SqlInterpolation`) and files named after a development or test environment, such as `development.cr` (`SecretEnvFallback`).
