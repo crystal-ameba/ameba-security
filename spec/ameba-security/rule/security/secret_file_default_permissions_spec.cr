@@ -342,6 +342,70 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "a file restricted with File.chmod" do
+      it "allows a file that the same method restricts with File.chmod" do
+        expect_no_issues low, <<-CRYSTAL
+          def save(key)
+            File.write(token_path, key)
+            File.chmod(token_path, 0o600)
+          end
+
+          def store(creds)
+            File.chmod(TOKEN_FILE, File::Permissions.new(0o400))
+            File.open(TOKEN_FILE, "w") { |file| file.puts creds }
+          end
+          CRYSTAL
+      end
+
+      it "flags a file when File.chmod leaves it readable or is for another file" do
+        expect_issue low, <<-CRYSTAL, msg: msg
+          def save(key)
+            File.write(token_path, key)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            File.chmod(token_path, 0o644)
+          end
+
+          def store(key)
+            File.write(token_path, key)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            File.chmod(other_path, 0o600)
+          end
+
+          def keep(key)
+            File.write(secret_path, key)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+
+          def restrict
+            File.chmod(secret_path, 0o600)
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "a value that makes a file name unique" do
+      it "does not read a value after other text in a file name as a secret word" do
+        expect_no_issues low, <<-'CRYSTAL'
+          token = Random::Secure.hex(6)
+          File.write(File.join(Dir.tempdir, "upload-#{token}.png"), bytes)
+          path = parent / ".backup-#{token}-owned"
+          Dir.mkdir path
+          File.write("#{dir}/#{name}#{token}", bytes)
+          CRYSTAL
+      end
+
+      it "flags a value that starts a part of an interpolated path" do
+        expect_issue low, <<-'CRYSTAL', msg: msg
+          File.write("#{token_file}.tmp", token)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          File.write("#{dir}/#{token_name}", token)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          File.write("#{dir}/token-#{id}.json", token)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
+
     describe "skipped code" do
       it "skips spec files" do
         expect_no_issues low, <<-CRYSTAL, path: "src/thing_spec.cr"
