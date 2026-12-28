@@ -7,7 +7,7 @@ Security rules for the [Ameba](https://github.com/crystal-ameba/ameba) linter.
 
 The rules were chosen from an audit of 121 open-source Crystal projects and 58 past security fixes ([summary](https://github.com/crystal-ameba/ameba/pull/875#issuecomment-7445215651)).
 
-On web apps the rules had never seen, 6 of 10 findings shown by default were worth acting on ([how this was measured](#accuracy)).
+On open-source web apps, 8 of 10 findings shown by default were worth acting on ([how this was measured](#accuracy)).
 
 ## Installation
 
@@ -55,26 +55,26 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `BidiControlCharacter` | Bidirectional control characters in source text | on |
 | `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` | off |
 | `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on |
-| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on |
+| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | off |
 | `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on |
-| `HtmlStringInterpolation` | Unescaped values put into HTML strings | on |
+| `HtmlStringInterpolation` | Unescaped values put into HTML strings | off |
 | `HttpClientWithoutTimeouts` | HTTP clients that can wait forever | off |
-| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on |
+| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | off |
 | `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on |
 | `OpenRedirect` | Redirects to a target that comes from request data | on |
 | `PathTraversal` | File paths built from request data | on |
 | `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off |
 | `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on |
 | `RegexInterpolation` | Regular expressions built from an unescaped value | off |
-| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on |
-| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on |
+| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off |
+| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | off |
 | `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on |
 | `ShellCommandInterpolation` | Values interpolated into shell commands | on |
 | `SqlInterpolation` | Values interpolated into SQL strings | on |
 | `StaticFileHandlerListing` | Static file handlers that list directory contents | off |
 | `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on |
-| `TlsVerificationDisabled` | TLS certificate verification turned off | on |
+| `TlsVerificationDisabled` | TLS certificate verification turned off | off |
 | `UnanchoredHostRegex` | Host checks with a pattern that is not anchored | off |
 | `UnboundedRequestBodyRead` | Request body read without a size limit | off |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off |
@@ -82,7 +82,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | on |
 
-The ten rules marked `off` are for audits: their findings have medium or low confidence and need more review. Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Ten rules are off because they are for audits: their findings have medium or low confidence and need more review. Six are off because fewer than two in three of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: an unsafe example, the safe replacement, its options and a CWE reference.
 
@@ -100,17 +100,37 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-Measured on 298 open-source Crystal web apps that were not used while the rules were written.
+Measured at `8bcf4bd` on 1,058 open-source Crystal web apps from a GitHub search, with default settings.
 
-| Findings shown by default | Worth acting on |
-|---|---|
-| All rules: 217 | 129 (59%) |
-| `EcrUnescapedOutput`: 142 | 80 (56%) |
-| All other rules: 75 | 49 (65%) |
+| Rule | Findings reviewed | Worth acting on | Default |
+|---|---|---|---|
+| `ShellCommandInterpolation` | 11 | 11 (100%) | on |
+| `TimingUnsafeComparison` | 41 | 38 (93%) | on |
+| `ServerSideRequestForgery` | 5 | 4 (80%) | on |
+| `SqlInterpolation` | 20 | 15 (75%) | on |
+| `OpenRedirect` | 16 | 12 (75%) | on |
+| `PathTraversal` | 43 | 29 (67%) | on |
+| `SecretEnvFallback` | 33 | 17 (52%) | off |
+| `EcrUnescapedOutput` | 116 | 56 (48%) | off |
+| `HtmlStringInterpolation` | 7 | 3 (43%) | off |
+| `TlsVerificationDisabled` | 8 | 2 (25%) | off |
+| `ResponseHeaderInjection` | 5 | 1 (20%) | off |
+| `JwtUnverifiedDecode` | 5 | 0 (0%) | off |
+| `ArchiveEntryPath` | 3 | 2 | on |
+| `CorsCredentialsWithAnyOrigin` | 2 | 1 | on |
+| `BidiControlCharacter` | 1 | 1 | on |
+| `ExceptionDetailsInResponse` | 1 | 1 | on |
+| `LowBcryptCost` | 1 | 1 | on |
+| `RawHtmlOutput`, `UnsanitizedMarkdown`, `WeakCipher` | 0 | | on |
+| All rules on by default | 144 | 115 (80%) | |
 
-Two independent AI reviewers read each finding in its code, without seeing each other's answer. A finding counts only when both said it is worth acting on.
-
-Earlier samples gave lower shares: 40 of 83 (48%) on 150 web apps, and 27 of 65 (42%) on 312 projects that are mostly not web apps.
+- A rule is on by default while two in three of its reviewed findings are worth acting on. A rule with fewer than 5 findings is not judged.
+- One AI reviewer read each finding in its code. No person checked the verdicts.
+- 318 of 665 findings were reviewed: a copied line counts once, at most 5 per rule come from one app, and the two rules with the most findings were partly sampled at random.
+- A web app is a project with a build target and a web framework among its dependencies. Copies of Invidious and one app that is vulnerable on purpose were left out.
+- Some of the apps may have been used while the rules were written.
+- The audit rules were not measured.
+- An earlier check with two AI reviewers on 298 web apps gave 129 of 217 (59%) for the 20 rules that were on then.
 
 These numbers say how often a finding is right. How many weaknesses the rules miss was not measured.
 

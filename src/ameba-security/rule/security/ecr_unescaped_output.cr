@@ -7,6 +7,8 @@ module Ameba::Rule::Security
   # `to_s`), so a value that holds markup or a quote breaks out of the page
   # text or of an attribute. The template has to escape it with `HTML.escape`.
   #
+  # The rule is disabled by default, see Accuracy in the README.
+  #
   # For example, this is considered invalid:
   #
   # ```
@@ -73,6 +75,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows printing unescaped values in HTML templates"
       min_confidence :high, as: Confidence
+      enabled false
     end
 
     MSG        = "Unescaped template output; wrap the value in `HTML.escape`"

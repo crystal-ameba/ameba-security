@@ -24,6 +24,8 @@ module Ameba::Rule::Security
   # `SafeNames` are common naming conventions, not standard library methods:
   # a project can change them.
   #
+  # The rule is disabled by default, see Accuracy in the README.
+  #
   # For example, this is considered invalid:
   #
   # ```
@@ -57,6 +59,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows interpolating unescaped values into HTML strings"
       min_confidence :high, as: Confidence
+      enabled false
     end
 
     MSG         = "Value is interpolated into HTML and may not be escaped; wrap it in `HTML.escape`"

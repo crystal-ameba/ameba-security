@@ -16,6 +16,8 @@ module Ameba::Rule::Security
   # positional arguments. With default settings the rule reports the high
   # confidence shapes.
   #
+  # The rule is disabled by default, see Accuracy in the README.
+  #
   # For example, this is considered invalid:
   #
   # ```
@@ -44,6 +46,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows decoding tokens without a pinned algorithm or with verification off"
       min_confidence :high, as: Confidence
+      enabled false
       receivers ["JWT"] of String, as: Array(String)
     end
 

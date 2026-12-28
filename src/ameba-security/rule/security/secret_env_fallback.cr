@@ -17,6 +17,8 @@ module Ameba::Rule::Security
   # covered. With default settings the rule reports a literal fallback of a
   # secret-named variable written directly after the read.
   #
+  # The rule is disabled by default, see Accuracy in the README.
+  #
   # For example, this is considered invalid:
   #
   # ```
@@ -50,6 +52,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows literal fallbacks for secrets read from the environment"
       min_confidence :high, as: Confidence
+      enabled false
       secret_names Support::SecretNames::DEFAULT_SECRET_WORDS, as: Array(String)
       not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS, as: Array(String)
       allowed_literals [] of String, as: Array(String)

@@ -20,6 +20,8 @@ module Ameba::Rule::Security
   # reported, because `NONE` is their normal default. With default settings
   # the rule reports unconditional code outside such methods.
   #
+  # The rule is disabled by default, see Accuracy in the README.
+  #
   # For example, this is considered invalid:
   #
   # ```
@@ -51,6 +53,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows turning off TLS certificate verification"
       min_confidence :high, as: Confidence
+      enabled false
       opt_in_name_pattern "insecure|unsafe|unverified|(no|skip)_?verif"
     end
 

@@ -107,6 +107,19 @@ module Ameba::Rule::Security
     end
   end
 
+  describe "rules below the accuracy bar" do
+    it "turns them off by default and reports them from high" do
+      [
+        EcrUnescapedOutput, HtmlStringInterpolation, JwtUnverifiedDecode,
+        ResponseHeaderInjection, SecretEnvFallback, TlsVerificationDisabled,
+      ].each do |rule|
+        default = rule.new
+        default.enabled?.should be_false
+        default.min_confidence.should eq Ameba::Security::Confidence::High
+      end
+    end
+  end
+
   describe BaseSpecRule do
     subject = BaseSpecRule.new
 
