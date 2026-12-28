@@ -7,7 +7,7 @@ Security rules for the [Ameba](https://github.com/crystal-ameba/ameba) linter.
 
 The rules were chosen from an audit of 121 open-source Crystal projects and 58 past security fixes ([summary](https://github.com/crystal-ameba/ameba/pull/875#issuecomment-7445215651)).
 
-On open-source Crystal projects, 2 of 3 findings shown by default are worth acting on ([accuracy per rule](#accuracy)).
+On open-source Crystal projects, 2 of 3 findings shown by default are worth acting on ([accuracy per rule](#rules)).
 
 ## Installation
 
@@ -49,38 +49,38 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 ## Rules
 
-| Rule | What it flags | Default |
-|---|---|---|
-| `ArchiveEntryPath` | Files written under names taken from archive entries | off |
-| `BidiControlCharacter` | Bidirectional control characters in source text | on |
-| `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` | off |
-| `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on |
-| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on |
-| `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on |
-| `HtmlStringInterpolation` | Unescaped values put into HTML strings | on |
-| `HttpClientWithoutTimeouts` | HTTP clients that can wait forever | off |
-| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on |
-| `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on |
-| `OpenRedirect` | Redirects to a target that comes from request data | on |
-| `PathTraversal` | File paths built from request data | on |
-| `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off |
-| `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on |
-| `RegexInterpolation` | Regular expressions built from an unescaped value | off |
-| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on |
-| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on |
-| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off |
-| `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on |
-| `ShellCommandInterpolation` | Values interpolated into shell commands | on |
-| `SqlInterpolation` | Values interpolated into SQL strings | on |
-| `StaticFileHandlerListing` | Static file handlers that list directory contents | off |
-| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on |
-| `TlsVerificationDisabled` | TLS certificate verification turned off | on |
-| `UnanchoredHostRegex` | Host checks with a pattern that is not anchored | off |
-| `UnboundedRequestBodyRead` | Request body read without a size limit | off |
-| `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off |
-| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on |
-| `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off |
-| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off |
+| Rule | What it flags | Default | [Worth acting on](#accuracy) | The other findings are mostly |
+|---|---|---|---|---|
+| `ArchiveEntryPath` | Files written under names taken from archive entries | off | 3 of 13 | |
+| `BidiControlCharacter` | Bidirectional control characters in source text | on | 11 of 11 | |
+| `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` | off | 9 of 14 | A tool that is served over plain HTTP, a CSRF token, a cookie that holds no login |
+| `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on | 1 of 3 | |
+| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on | 9 of 12 | A number, a value that is escaped by hand |
+| `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | 2 of 2 | |
+| `HtmlStringInterpolation` | Unescaped values put into HTML strings | on | 1 of 4 | A value that is checked in another method |
+| `HttpClientWithoutTimeouts` | HTTP clients that can wait forever | off | 2 of 100 | A client of a server that the operator chose |
+| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on | 1 of 2 | |
+| `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on | 0 of 1 | |
+| `OpenRedirect` | Redirects to a target that comes from request data | on | 8 of 11 | A target that a method of the project checks |
+| `PathTraversal` | File paths built from request data | on | 6 of 16 | A value that is checked or looked up in another method |
+| `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 21 of 242 | A name with a random part, a developer tool |
+| `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on | no findings | |
+| `RegexInterpolation` | Regular expressions built from an unescaped value | off | 0 of 1 | |
+| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on | 0 of 1 | |
+| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 16 of 22 | A secret that the program never uses |
+| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 17 of 46 | A `File.chmod` on the next line, a random value in the file name |
+| `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on | 2 of 3 | |
+| `ShellCommandInterpolation` | Values interpolated into shell commands | on | 0 of 1 | |
+| `SqlInterpolation` | Values interpolated into SQL strings | on | 0 of 3 | |
+| `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 0 of 3 | |
+| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 29 of 43 | Local tools and clients, CSRF tokens |
+| `TlsVerificationDisabled` | TLS certificate verification turned off | on | 33 of 40 | A peer that is checked another way (pinned fingerprint, pre-shared key), a tool that turns the check off on purpose |
+| `UnanchoredHostRegex` | Host checks with a pattern that is not anchored | off | 0 of 21 | A pattern that reads a part of a URL and checks no host |
+| `UnboundedRequestBodyRead` | Request body read without a size limit | off | 129 of 282 | A route behind an admin login, a tool bound to localhost, a body limit that is set in another place |
+| `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off | 23 of 170 | A file or a server that the operator chose, a length that is capped before |
+| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | no findings | |
+| `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 | An admin route, a record that has no owner |
+| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 | |
 
 Ten rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
@@ -100,28 +100,16 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-How often a finding that is shown by default is worth acting on, and what the other findings mostly are:
-
-| Rule | Worth acting on | The others are mostly |
-|---|---|---|
-| `BidiControlCharacter` | 11 of 11 | |
-| `TlsVerificationDisabled` | 33 of 40 | A peer that is checked another way (pinned fingerprint, pre-shared key), a tool that turns the check off on purpose |
-| `EcrUnescapedOutput` | 9 of 12 | A number, a value that is escaped by hand |
-| `OpenRedirect` | 8 of 11 | A target that a method of the project checks |
-| `TimingUnsafeComparison` | 29 of 43 | Local tools and clients, CSRF tokens |
-| `SecretEnvFallback` | 16 of 22 | A secret that the program never uses |
-| `PathTraversal` | 6 of 16 | A value that is checked or looked up in another method |
-| `HtmlStringInterpolation` | 1 of 4 | A value that is checked in another method |
-| `JwtUnverifiedDecode` | 1 of 2 | |
-| Other rules, fewer than 5 findings each | 5 of 14 | |
-| All | 119 of 175 (68%) | |
+The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 119 of 175 (68%) are.
 
 - Measured on 5,545 open-source Crystal projects with a commit since 2025. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
-- The reviewers read the 422 findings of an earlier version. The table counts the ones that this version still shows.
+- The reviewers read the 422 findings of an earlier version, and 983 findings of the rules that are off. The table counts the ones that this version still shows.
+- A rule that is off is counted at the confidence that it reports once it is turned on.
+- `HttpClientWithoutTimeouts` has 1,132 findings. The reviewers read a random 100 of them.
+- A rule with fewer than 5 findings has too few to judge.
 - 30 of the 33 `TlsVerificationDisabled` findings are in one project.
-- `ArchiveEntryPath` (3 of 13) and `WeakCipher` (0 of 12) are off by default because of their numbers.
-- Not measured: the audit rules, and how many weaknesses the rules miss.
+- Not measured: how many weaknesses the rules miss.
 - Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
 
 ## Configuration
