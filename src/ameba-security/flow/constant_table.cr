@@ -6,6 +6,7 @@ module Ameba::Security::Flow
     @namespace = Array(String).new
     @source : Crystal::ASTNode?
     @collected = true
+    @renames = false
 
     def self.deferred(ast : Crystal::ASTNode) : ConstantTable
       table = new
@@ -27,6 +28,8 @@ module Ameba::Security::Flow
       return unless node.is_a?(Crystal::Path)
 
       names = node.names
+      return names unless renames?
+
       global = node.global?
       seen = Set{names.join("::")}
       MAX_HOPS.times do
@@ -40,8 +43,8 @@ module Ameba::Security::Flow
     def named?(node : Crystal::ASTNode?, name : String) : Bool
       return false unless node.is_a?(Crystal::Path)
 
-      expected = name.lchop("::").split("::")
-      node.names == expected || canonical(node) == expected
+      name = name.lchop("::")
+      joined?(node.names, name) || joined?(canonical(node), name)
     end
 
     def defer(ast : Crystal::ASTNode) : Nil
@@ -60,17 +63,33 @@ module Ameba::Security::Flow
 
     def visit(node : Crystal::Assign)
       target = node.target
-      @values[qualify(target)] = node.value if target.is_a?(Crystal::Path)
+      store(target, node.value) if target.is_a?(Crystal::Path)
       true
     end
 
     def visit(node : Crystal::Alias)
-      @values[qualify(node.name)] = node.value
+      store(node.name, node.value)
       true
     end
 
     def visit(node : Crystal::ASTNode)
       true
+    end
+
+    private def store(name : Crystal::Path, value : Crystal::ASTNode) : Nil
+      @values[qualify(name)] = value
+      @renames = true if value.is_a?(Crystal::Path)
+    end
+
+    # Only a constant with a path as its value gives another name to a path.
+    private def renames? : Bool
+      values
+      @renames
+    end
+
+    # The sizes differ for most names, and then nothing is joined.
+    private def joined?(names : Array(String)?, name : String) : Bool
+      !names.nil? && names.sum(&.bytesize) + 2 * (names.size - 1) == name.bytesize && names.join("::") == name
     end
 
     private def qualify(path : Crystal::Path) : String
@@ -90,6 +109,8 @@ module Ameba::Security::Flow
 
     private def lookup(names : Array(String), global : Bool) : Crystal::ASTNode?
       values = self.values
+      return if values.empty?
+
       key = names.join("::")
       return values[key]? if global || values.has_key?(key)
 
