@@ -1,4 +1,7 @@
 module Ameba::Security::Flow
+  # Shared by everything without annotations, so it is never changed.
+  NO_ANNOTATIONS = Array(Crystal::Annotation).new
+
   # Numbers the statement of every node once, so that a long list is not searched for each variable.
   class StatementList < Crystal::Visitor
     private getter positions : Hash(UInt64, Int32) { Hash(UInt64, Int32).new }
@@ -44,7 +47,7 @@ module Ameba::Security::Flow
     getter kind : Kind
     getter frame : Frame
     getter owner : Crystal::Call?
-    getter assignments = Array(Assignment).new
+    getter assignments : Array(Assignment) { Array(Assignment).new(1) }
     private getter answers : Hash(UInt64, {Int32, Int32?}) { Hash(UInt64, {Int32, Int32?}).new }
 
     def initialize(@name, @kind, @frame, @owner = nil)
@@ -86,7 +89,7 @@ module Ameba::Security::Flow
     getter node : Crystal::ClassDef | Crystal::ModuleDef
     getter annotations : Array(Crystal::Annotation)
 
-    def initialize(@node, @annotations = Array(Crystal::Annotation).new)
+    def initialize(@node, @annotations = NO_ANNOTATIONS)
     end
   end
 
@@ -96,7 +99,7 @@ module Ameba::Security::Flow
 
     getter node : Crystal::ASTNode
     getter parent : Frame?
-    getter bindings = Hash(String, Binding).new
+    getter bindings : Array(Binding) { Array(Binding).new }
     getter enclosing = Array(Crystal::ASTNode).new
     getter annotations : Array(Crystal::Annotation)
     @type_definition : TypeDefinition?
@@ -115,7 +118,7 @@ module Ameba::Security::Flow
     def initialize(
       @node,
       @parent = nil,
-      @annotations = Array(Crystal::Annotation).new,
+      @annotations = NO_ANNOTATIONS,
       @type_definition = nil,
       @constants = nil,
     )
@@ -142,6 +145,8 @@ module Ameba::Security::Flow
 
     def child(block : Crystal::Block, owner : Crystal::Call) : Frame
       frame = child(block)
+      return frame if block.args.empty?
+
       index = index_name(block, owner)
       Frame.parameter_names(block).each do |name|
         frame.declare(name, Binding::Kind::BlockParameter, name == index ? nil : owner)
@@ -150,7 +155,7 @@ module Ameba::Security::Flow
     end
 
     def ancestors : Array(Crystal::ASTNode)
-      (parent.try(&.ancestors) || Array(Crystal::ASTNode).new) + enclosing
+      parent.try(&.ancestors.concat(enclosing)) || enclosing.dup
     end
 
     def root? : Bool
@@ -173,7 +178,7 @@ module Ameba::Security::Flow
     end
 
     def lookup(name : String) : Binding?
-      bindings[name]? || parent.try(&.lookup(name))
+      own(name) || parent.try(&.lookup(name))
     end
 
     def assignments(name : String) : Array(Assignment)
@@ -181,13 +186,18 @@ module Ameba::Security::Flow
     end
 
     def declare(name : String, kind : Binding::Kind = :local, owner : Crystal::Call? = nil) : Binding
-      bindings[name] ||= Binding.new(name, kind, self, owner)
+      own(name) || Binding.new(name, kind, self, owner).tap { |binding| bindings << binding }
     end
 
     def assign(name : String, value : Crystal::ASTNode, statements : StatementList? = nil) : Binding
       binding = lookup(name) || declare(name)
       binding.assignments << Assignment.new(value, self, statements)
       binding
+    end
+
+    # A frame has few names, so they are not indexed.
+    private def own(name : String) : Binding?
+      @bindings.try(&.find { |binding| binding.name == name })
     end
 
     private def index_name(block : Crystal::Block, owner : Crystal::Call) : String?

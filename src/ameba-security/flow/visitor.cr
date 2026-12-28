@@ -28,7 +28,7 @@ module Ameba::Security::Flow
     alias Callback = Crystal::ASTNode, Frame ->
 
     getter frame : Frame
-    @preceding_annotations = Array(Crystal::Annotation).new
+    @preceding_annotations = NO_ANNOTATIONS
     @statement_lists = Hash(UInt64, StatementList).new
 
     def self.walk(ast : Crystal::ASTNode, listener : Listener) : Nil
@@ -82,20 +82,20 @@ module Ameba::Security::Flow
     end
 
     private def enter(node : Crystal::Expressions) : Bool
-      annotations = Array(Crystal::Annotation).new
+      annotations = NO_ANNOTATIONS
       node.expressions.each do |expression|
         annotations = annotate(expression, annotations)
         expression.accept(self)
-        @preceding_annotations = Array(Crystal::Annotation).new
+        @preceding_annotations = NO_ANNOTATIONS
       end
       false
     end
 
     private def annotate(expression : Crystal::ASTNode, annotations : Array(Crystal::Annotation)) : Array(Crystal::Annotation)
-      return annotations << expression if expression.is_a?(Crystal::Annotation)
+      return annotations + [expression] if expression.is_a?(Crystal::Annotation)
 
       @preceding_annotations = annotations if definition?(expression)
-      Array(Crystal::Annotation).new
+      NO_ANNOTATIONS
     end
 
     private def definition?(expression : Crystal::ASTNode) : Bool
@@ -105,7 +105,7 @@ module Ameba::Security::Flow
 
     private def enter(node : Crystal::Def) : Bool
       annotations = @preceding_annotations
-      @preceding_annotations = Array(Crystal::Annotation).new
+      @preceding_annotations = NO_ANNOTATIONS
       frame = Frame.new(
         node,
         annotations: annotations,
@@ -114,7 +114,8 @@ module Ameba::Security::Flow
       )
       within(frame) do
         declare_parameters(node.args, Binding::Kind::Parameter)
-        declare_parameters([node.double_splat, node.block_arg].compact, Binding::Kind::Parameter)
+        node.double_splat.try { |arg| declare_parameter(arg, Binding::Kind::Parameter) }
+        node.block_arg.try { |arg| declare_parameter(arg, Binding::Kind::Parameter) }
         node.body.accept(self)
       end
       false
@@ -122,7 +123,7 @@ module Ameba::Security::Flow
 
     private def enter(node : Crystal::ClassDef) : Bool
       annotations = @preceding_annotations
-      @preceding_annotations = Array(Crystal::Annotation).new
+      @preceding_annotations = NO_ANNOTATIONS
       @frame.with_type_definition(TypeDefinition.new(node, annotations)) { node.body.accept(self) }
       false
     end
@@ -183,9 +184,11 @@ module Ameba::Security::Flow
     end
 
     private def declare_parameters(args : Array(Crystal::Arg), kind : Binding::Kind) : Nil
-      args.each do |arg|
-        @frame.declare(arg.name, kind) unless arg.name.empty?
-      end
+      args.each { |arg| declare_parameter(arg, kind) }
+    end
+
+    private def declare_parameter(arg : Crystal::Arg, kind : Binding::Kind) : Nil
+      @frame.declare(arg.name, kind) unless arg.name.empty?
     end
 
     private def record_assignment(target : Crystal::ASTNode, value : Crystal::ASTNode, statements : StatementList? = nil) : Nil

@@ -25,6 +25,13 @@ module Ameba::Security
       ProductionPath.production?(%w[spec src]).should be_false
     end
 
+    it "tells whether a path can hold a test or sample folder" do
+      ProductionPath.mentions_non_production?("/app/spec/models/user.cr").should be_true
+      ProductionPath.mentions_non_production?("/contest/src/user.cr").should be_true
+      ProductionPath.mentions_non_production?("/app/src/models/user.cr").should be_false
+      ProductionPath.mentions_non_production?("/app/\xFF/user.cr").should be_true
+    end
+
     it "matches whole folder names only" do
       ProductionPath.production?(%w[src specs]).should be_true
       ProductionPath.production?(%w[contest]).should be_true

@@ -45,6 +45,8 @@ module Ameba::Rule::Security
     CONTROL_RANGES = {0x202A..0x202E, 0x2066..0x2069}
 
     protected def examine(source : Source) : Nil
+      return if source.code.ascii_only?
+
       source.code.each_line.with_index do |line, index|
         next unless column = line.each_char.index { |char| control?(char) }
 
