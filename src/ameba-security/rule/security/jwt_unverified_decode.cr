@@ -6,11 +6,15 @@ module Ameba::Rule::Security
   # a token that carries no signature, so the caller must pass the accepted
   # algorithm and the signature check must stay on. A literal `verify: false`
   # and `JWT::Algorithm::None` are reported at high confidence. When the same
-  # token is also passed to a verifying `JWT.decode` call in the same method
-  # (read the header to choose the key, then verify), the unverified call is
-  # reported at low confidence. When another `JWT.decode` call of the same
-  # class, struct or module verifies and names its algorithm, it is reported at
-  # medium confidence. A call with a splat cannot be judged by its arguments,
+  # token is also verified in the same method (read the header to choose the
+  # key, then verify), the unverified call is reported at low confidence. The
+  # token is verified by a `JWT.decode` call that verifies, by a `validate`
+  # call of a key set (`JWT::JWKS#validate`), or by a method of the project
+  # that passes its parameter to a verifying `JWT.decode`. When another
+  # `JWT.decode` call of the same class, struct or module verifies and names
+  # its algorithm, or when the call keeps only the header (`JWT.decode(...)[1]`,
+  # `_, header = JWT.decode(...)`), it is reported at medium confidence. A
+  # call with a splat cannot be judged by its arguments,
   # and a `verify` value that is not a literal can be false: both are reported
   # at low confidence. `verify` and `validate` are read as named and as
   # positional arguments. A `JWT.decode` that the project declares itself is
@@ -63,6 +67,10 @@ module Ameba::Rule::Security
     ALGORITHM_INDEX_WITH_KEY   = 2
     ALGORITHM_INDEX_WITH_BLOCK = 1
     OPTION_OFFSETS             = {VERIFY => 1, VALIDATE => 2}
+    TOKEN                      = "token"
+    KEY_SET_VALIDATE           = "validate"
+    HEADER_INDEX               = "1"
+    UNUSED_PREFIX              = "_"
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless decode?(node, frame)
@@ -137,10 +145,31 @@ module Ameba::Rule::Security
 
     private def verify_confidence(source : Source, call : Crystal::Call, frame : Flow::Frame) : Confidence
       case
-      when sibling_verifies?(call, frame)      then Confidence::Low
-      when type_verifies?(source, call, frame) then Confidence::Medium
-      else                                          Confidence::High
+      when sibling_verifies?(source, call, frame) then Confidence::Low
+      when header_only?(call, frame)              then Confidence::Medium
+      when type_verifies?(source, call, frame)    then Confidence::Medium
+      else                                             Confidence::High
       end
+    end
+
+    # The claims are dropped, so nothing can trust them.
+    private def header_only?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
+        case node
+        when Crystal::Call        then node.name == "[]" && node.obj.same?(call) && header_index?(node.args)
+        when Crystal::MultiAssign then node.values.size == 1 && node.values.first.same?(call) && unused?(node.targets.first?)
+        else                           false
+        end
+      end
+    end
+
+    private def header_index?(arguments : Array(Crystal::ASTNode)) : Bool
+      index = arguments.first?
+      arguments.size == 1 && index.is_a?(Crystal::NumberLiteral) && index.value == HEADER_INDEX
+    end
+
+    private def unused?(target : Crystal::ASTNode?) : Bool
+      target.is_a?(Crystal::Underscore) || (target.is_a?(Crystal::Var) && target.name.starts_with?(UNUSED_PREFIX))
     end
 
     private def type_verifies?(source : Source, call : Crystal::Call, frame : Flow::Frame) : Bool
@@ -155,13 +184,31 @@ module Ameba::Rule::Security
       verifying?(call, frame) && !variable?(call, VERIFY) && algorithm_argument(call).is_a?(Crystal::Path)
     end
 
-    private def sibling_verifies?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      token = call.args.first? || return false
-      collector = DecodeCollector.new
-      frame.unit.node.accept(collector)
-      collector.calls.any? do |other|
-        !other.same?(call) && decode?(other, frame) && verifying?(other, frame) && same_token?(token, other.args.first?, frame)
+    private def sibling_verifies?(source : Source, call : Crystal::Call, frame : Flow::Frame) : Bool
+      token = token_argument(call) || return false
+      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
+        node.is_a?(Crystal::Call) && !node.same?(call) && same_token?(token, token_argument(node), frame) &&
+          verifier?(source, node, frame)
       end
+    end
+
+    private def verifier?(source : Source, call : Crystal::Call, frame : Flow::Frame) : Bool
+      return verifying?(call, frame) if decode?(call, frame)
+      return true if call.name == KEY_SET_VALIDATE && !call.obj.nil?
+
+      declarations(source).methods(call, frame).any? { |method| verifies_first_parameter?(method.definition, frame) }
+    end
+
+    private def verifies_first_parameter?(definition : Crystal::Def, frame : Flow::Frame) : Bool
+      parameter = definition.args.first?.try(&.name) || return false
+      Flow::NodeFinder.found_in?(definition.body) do |node|
+        node.is_a?(Crystal::Call) && decode?(node, frame) && verifying?(node, frame) &&
+          token_argument(node).try(&.to_s) == parameter
+      end
+    end
+
+    private def token_argument(call : Crystal::Call) : Crystal::ASTNode?
+      call.args.first? || named(call, TOKEN).try(&.value)
     end
 
     private def verifying?(call : Crystal::Call, frame : Flow::Frame) : Bool
@@ -183,7 +230,6 @@ module Ameba::Rule::Security
     end
 
     private class DecodeCollector < Crystal::Visitor
-      getter calls = Array(Crystal::Call).new
       getter calls_by_type = Array(Array(Crystal::Call)).new
 
       @enclosing = Array(Array(Crystal::Call)).new
@@ -202,7 +248,6 @@ module Ameba::Rule::Security
       def visit(node : Crystal::Call)
         return true unless node.name == DECODE
 
-        @calls << node
         @enclosing.last?.try(&.<<(node))
         true
       end
