@@ -96,7 +96,7 @@ module Ameba::Rule::Security
   describe "audit rules" do
     {
       Ameba::Security::Confidence::Medium => [
-        CookieWithoutSecurityFlags, RegexInterpolation, StaticFileHandlerListing, UnanchoredHostRegex,
+        RegexInterpolation, StaticFileHandlerListing, UnanchoredHostRegex,
         UnboundedRequestBodyRead, UnboundedWireAllocation, UnscopedRecordLookup,
       ],
       Ameba::Security::Confidence::Low => [HttpClientWithoutTimeouts, PredictableTempFile, SecretFileDefaultPermissions],
@@ -111,7 +111,7 @@ module Ameba::Rule::Security
     end
 
     it "takes the enabled state and the level from the configuration" do
-      rule = CookieWithoutSecurityFlags.from_yaml("Enabled: true\nMinConfidence: High")
+      rule = RegexInterpolation.from_yaml("Enabled: true\nMinConfidence: High")
       rule.enabled?.should be_true
       rule.min_confidence.should eq Ameba::Security::Confidence::High
     end
