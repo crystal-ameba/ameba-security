@@ -656,6 +656,28 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "a constant that holds a text literal" do
+      it "reports the comparison at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          MARKER_TOKEN = "set-password"
+          halt if env.params.url["token"] == MARKER_TOKEN
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          MARKER_TOKEN = "set-password"
+          halt if env.params.url["token"] == MARKER_TOKEN
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "keeps the full level for a constant read from the environment" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          API_TOKEN = ENV["API_TOKEN"]
+          halt if env.params.url["token"] == API_TOKEN
+                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
+
     describe "bcrypt password objects" do
       reported = ->(level : String, code : String, files : Hash(String, String)) do
         source = Ameba::Source.new(code, "src/login.cr")

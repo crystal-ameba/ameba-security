@@ -7,7 +7,7 @@ Security rules for the [Ameba](https://github.com/crystal-ameba/ameba) linter.
 
 The rules were chosen from an audit of 121 open-source Crystal projects and 58 past security fixes ([summary](https://github.com/crystal-ameba/ameba/pull/875#issuecomment-7445215651)).
 
-On web apps the rules had never seen, 6 of 10 findings shown by default were worth acting on ([how this was measured](#accuracy)).
+On open-source Crystal projects, 6 of 10 findings shown by default are worth acting on ([how this was measured](#accuracy)).
 
 ## Installation
 
@@ -51,7 +51,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 | Rule | What it flags | Default |
 |---|---|---|
-| `ArchiveEntryPath` | Files written under names taken from archive entries | on |
+| `ArchiveEntryPath` | Files written under names taken from archive entries | off |
 | `BidiControlCharacter` | Bidirectional control characters in source text | on |
 | `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` | off |
 | `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on |
@@ -80,9 +80,9 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off |
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on |
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off |
-| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | on |
+| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off |
 
-The ten rules marked `off` are for audits: their findings have medium or low confidence and need more review. Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Ten rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: an unsafe example, the safe replacement, its options and a CWE reference.
 
@@ -100,19 +100,29 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-Measured on 298 open-source Crystal web apps that were not used while the rules were written.
+Measured on 5,545 open-source Crystal projects with a commit since 2025: 422 findings in 154 projects. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 
-| Findings shown by default | Worth acting on |
-|---|---|
-| All rules: 217 | 129 (59%) |
-| `EcrUnescapedOutput`: 142 | 80 (56%) |
-| All other rules: 75 | 49 (65%) |
+| Rule | Measured | After the fixes |
+|---|---|---|
+| `BidiControlCharacter` | 11 of 11 | 11 of 11 |
+| `TlsVerificationDisabled` | 34 of 54 | 33 of 40 |
+| `EcrUnescapedOutput` | 41 of 176 | 9 of 12 |
+| `OpenRedirect` | 8 of 11 | 8 of 11 |
+| `TimingUnsafeComparison` | 29 of 49 | 29 of 46 |
+| `SecretEnvFallback` | 16 of 43 | 16 of 26 |
+| `PathTraversal` | 6 of 21 | 6 of 18 |
+| `HtmlStringInterpolation` | 1 of 5 | 1 of 4 |
+| `JwtUnverifiedDecode` | 1 of 10 | 1 of 6 |
+| `ArchiveEntryPath` | 3 of 13 | off |
+| `WeakCipher` | 0 of 12 | off |
+| Rules with fewer than 5 findings | 5 of 17 | 5 of 17 |
+| All | 155 of 422 (37%) | 119 of 191 (62%) |
 
-Two independent AI reviewers read each finding in its code, without seeing each other's answer. A finding counts only when both said it is worth acting on.
-
-Earlier samples gave lower shares: 40 of 83 (48%) on 150 web apps, and 27 of 65 (42%) on 312 projects that are mostly not web apps.
-
-These numbers say how often a finding is right. How many weaknesses the rules miss was not measured.
+- "After the fixes" counts the same findings again with the rules as they are now. It is not a new measurement.
+- A finding is worth acting on when someone other than the operator can reach the weakness. A value that only an admin can write does not count.
+- 30 of the 33 `TlsVerificationDisabled` findings are in one project.
+- Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
+- The audit rules were not measured, and neither was how many weaknesses the rules miss.
 
 ## Configuration
 

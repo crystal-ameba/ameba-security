@@ -13,8 +13,9 @@ module Ameba::Rule::Security
   # medium confidence. A call with a splat cannot be judged by its arguments,
   # and a `verify` value that is not a literal can be false: both are reported
   # at low confidence. `verify` and `validate` are read as named and as
-  # positional arguments. With default settings the rule reports the high
-  # confidence shapes.
+  # positional arguments. A `JWT.decode` that the project declares itself is
+  # not reported, because the call does not reach the `jwt` shard. With default
+  # settings the rule reports the high confidence shapes.
   #
   # For example, this is considered invalid:
   #
@@ -65,6 +66,7 @@ module Ameba::Rule::Security
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless decode?(node, frame)
+      return if declarations(source).methods(node, frame).present?
 
       message, confidence = finding(source, node, frame)
       report(source, node, message, confidence) if message

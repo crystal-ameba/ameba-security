@@ -21,12 +21,9 @@ module Ameba::Rule::Security
   # <meta name="description" content="<%= HTML.escape(user.bio) %>">
   # ```
   #
-  # With default settings the rule reports request data, common text fields
-  # inside an attribute or a script block, and a text field read from an object,
-  # such as `post.title`, in page text. A local, an instance variable or a call
-  # without a receiver that is named like a text field is medium in page text,
-  # because it is often a page title or a status text set by the code. So is a
-  # text field read through a constant, such as `App.settings.title`. Any other
+  # With default settings the rule reports request data. A value named like a
+  # text field, such as `post.title`, is medium, because the template does not
+  # show who can write the field. Any other
   # value is medium inside an attribute or a script block and low in page text.
   # A call without arguments on a constant, such as `Settings.name`, is not
   # reported. Neither is `params.page` when the project declares each member
@@ -296,8 +293,7 @@ module Ameba::Rule::Security
     end
 
     private def unknown_confidence(expression : Crystal::ASTNode, context : Context) : Confidence
-      return text_field?(expression) ? Confidence::High : Confidence::Medium unless context.text?
-      return Confidence::High if member_text_field?(expression)
+      return Confidence::Medium unless context.text?
 
       text_field?(expression) ? Confidence::Medium : Confidence::Low
     end

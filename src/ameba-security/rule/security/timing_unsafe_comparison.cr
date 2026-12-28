@@ -14,7 +14,8 @@ module Ameba::Rule::Security
   # A digest counts in its hex and Base64 forms too (`hexstring`,
   # `Base64.strict_encode`).
   # A secret is a value read from `ENV`, a constant or value with a secret
-  # name, or the `Authorization` and `Proxy-Authorization` request headers;
+  # name, or the `Authorization` and `Proxy-Authorization` request headers
+  # (a constant that holds a text literal is reported one level lower);
   # an instance variable alone is no evidence, and two request values
   # compared with each other are not reported. Secrets are found by naming
   # convention: `SecretNames` and `NotSecretNames` hold words that a project
@@ -195,7 +196,13 @@ module Ameba::Rule::Security
       return if reach.try { |found| !found.route.through_call? }
       return unless secret_like?(other, frame) || (reach.nil? && carries_secret?(subject, other, frame))
 
-      traced_confidence(tracer, subject, frame)
+      confidence = traced_confidence(tracer, subject, frame)
+      literal_constant?(other, frame) ? confidence.try(&.lower) : confidence
+    end
+
+    # A text written in the source is a marker far more often than the secret of a deployment.
+    private def literal_constant?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      node.is_a?(Crystal::Path) && frame.constants.resolve(node).is_a?(Crystal::StringLiteral)
     end
 
     private def carries_secret?(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Bool

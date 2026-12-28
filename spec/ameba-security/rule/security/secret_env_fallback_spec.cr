@@ -19,14 +19,14 @@ module Ameba::Rule::Security
 
       it "flags the fallback in an assignment" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          password = ENV["DB_PASSWORD"]? || "postgres"
+          password = ENV["SITE_SECRET"]? || "postgres"
                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "flags the fallback in a named argument" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          connect(password: ENV["DB_PASSWORD"]? || "postgres")
+          connect(password: ENV["SITE_SECRET"]? || "postgres")
                           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
@@ -40,7 +40,7 @@ module Ameba::Rule::Security
 
       it "flags the fallback inside an interpolation" do
         expect_issue subject, <<-'CRYSTAL', msg: msg
-          url = "postgres://app:#{ENV["POSTGRES_PASSWORD"]? || "password"}@host/db"
+          url = "postgres://app:#{ENV["POSTGRES_SECRET_X"]? || "password"}@host/db"
                                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
@@ -68,46 +68,46 @@ module Ameba::Rule::Security
     describe "fetch" do
       it "flags a literal default" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          key = ENV.fetch("API_KEY", "default-key")
+          key = ENV.fetch("A_TOKEN", "default-key")
               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "flags a literal block" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          key = ENV.fetch("API_KEY") { "default-key" }
+          key = ENV.fetch("A_TOKEN") { "default-key" }
               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "allows a block that raises" do
         expect_no_issues subject, <<-CRYSTAL
-          key = ENV.fetch("API_KEY") { raise "API_KEY is not set" }
+          key = ENV.fetch("A_TOKEN") { raise "A_TOKEN is not set" }
           CRYSTAL
       end
 
       it "allows a fetch without a default" do
         expect_no_issues subject, <<-CRYSTAL
-          key = ENV.fetch("API_KEY")
+          key = ENV.fetch("A_TOKEN")
           CRYSTAL
       end
 
       it "ignores fetch on other receivers" do
         expect_no_issues subject, <<-CRYSTAL
-          key = options.fetch("API_KEY", "default-key")
+          key = options.fetch("A_TOKEN", "default-key")
           CRYSTAL
       end
 
       it "ignores a receiver that only ends in ENV" do
         expect_no_issues subject, <<-CRYSTAL
-          key = Other::ENV.fetch("API_KEY", "default-key")
+          key = Other::ENV.fetch("A_TOKEN", "default-key")
           CRYSTAL
       end
 
       it "follows an alias of ENV defined in the file" do
         expect_issue subject, <<-CRYSTAL, msg: msg
           Settings = ENV
-          key = Settings.fetch("API_KEY", "default-key")
+          key = Settings.fetch("A_TOKEN", "default-key")
               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
@@ -221,7 +221,7 @@ module Ameba::Rule::Security
       it "flags names by their words" do
         %w[JWT_SECRET DB_PASSWORD DB_PASSWD DB_PASS STRIPE_API_KEY SIGNING_PRIVATE_KEY PASSWORD_SALT SECRET_KEY_BASE GITHUB_TOKEN TOKEN ENCRYPTION_KEY api_key dbPassword DbPassword].each do |name|
           source = %(x = ENV.fetch("#{name}", "fallback-value"))
-          rule = SecretEnvFallback.new
+          rule = SecretEnvFallback.from_yaml("MinConfidence: Medium")
           s = Ameba::Source.new(source, "src/a.cr")
           rule.catch(s).should_not be_valid
         end
@@ -256,8 +256,8 @@ module Ameba::Rule::Security
 
       it "flags a secret of an email address, an issuer or an audience" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          a = ENV.fetch("EMAIL_PASSWORD", "fallback-value")
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          a = ENV.fetch("EMAIL_SECRET", "fallback-value")
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           b = ENV["AUDIENCE_TOKEN"]? || "fallback-value"
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           c = ENV["ISSUER_PRIVATE_KEY"]? || "fallback-value"
@@ -308,17 +308,64 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "credentials for another service" do
+      it "hides a password, an API key, an access key and a client secret by default" do
+        expect_no_issues subject, <<-CRYSTAL
+          a = ENV["DB_PASSWORD"]? || "postgres"
+          b = ENV.fetch("STRIPE_API_KEY", "sk_test")
+          c = ENV.fetch("AWS_SECRET_ACCESS_KEY") { "local" }
+          d = ENV["GOOGLE_CLIENT_SECRET"]? || "YOUR_SECRET"
+          CRYSTAL
+      end
+
+      it "reports them at medium confidence" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          a = ENV["DB_PASSWORD"]? || "postgres"
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          password = ENV["SMTP_PASS"]?
+          password ||= "mailer"
+          # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "keeps a name that only starts with one of the words" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          a = ENV["PASSWORD_PEPPER_SECRET"]? || "change-me"
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "uses the configured names" do
+        rule = SecretEnvFallback.from_yaml("ServiceCredentialNames: [token]")
+        expect_no_issues rule, <<-CRYSTAL
+          a = ENV["GITHUB_TOKEN"]? || "none-given"
+          CRYSTAL
+        expect_issue rule, <<-CRYSTAL, msg: msg
+          a = ENV["DB_PASSWORD"]? || "postgres"
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "does not read a time setting of a secret as a secret" do
+        expect_no_issues low, <<-CRYSTAL
+          a = ENV["SECRET_CHECK_INTERVAL"]? || "24h"
+          b = ENV.fetch("TOKEN_TIMEOUT", "30s")
+          c = ENV.fetch("TOKEN_EXPIRY", "1d")
+          CRYSTAL
+      end
+    end
+
     describe "fallback literals" do
       it "allows empty literals" do
         expect_no_issues subject, <<-CRYSTAL
-          a = ENV.fetch("API_KEY", "")
-          b = ENV["API_KEY"]? || ""
+          a = ENV.fetch("A_TOKEN", "")
+          b = ENV["A_TOKEN"]? || ""
           CRYSTAL
       end
 
       it "reports short literals" do
         expect_issue subject, <<-CRYSTAL, msg: msg
-          a = ENV.fetch("API_KEY", "abc")
+          a = ENV.fetch("A_TOKEN", "abc")
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           b = ENV["SESSION_SECRET"]? || "x"
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -327,7 +374,7 @@ module Ameba::Rule::Security
 
       it "allows numeric literals" do
         expect_no_issues subject, <<-CRYSTAL
-          a = ENV.fetch("API_KEY", "12345")
+          a = ENV.fetch("A_TOKEN", "12345")
           CRYSTAL
       end
 
@@ -345,10 +392,10 @@ module Ameba::Rule::Security
 
       it "allows configured literals" do
         expect_no_issues allowed, <<-CRYSTAL
-          a = ENV.fetch("API_KEY", "dev-only-secret")
+          a = ENV.fetch("A_TOKEN", "dev-only-secret")
           CRYSTAL
         expect_issue allowed, <<-CRYSTAL, msg: msg
-          a = ENV.fetch("API_KEY", "other-secret")
+          a = ENV.fetch("A_TOKEN", "other-secret")
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
@@ -524,7 +571,7 @@ module Ameba::Rule::Security
     end
 
     describe "environment files" do
-      code = %(x = ENV.fetch("API_KEY", "default-key"))
+      code = %(x = ENV.fetch("A_TOKEN", "default-key"))
 
       it "skips files named after a development or test environment" do
         %w[config/environments/development.cr config/test.yml.ecr src/config/dev.cr src/config/Testing.cr].each do |path|
@@ -541,18 +588,18 @@ module Ameba::Rule::Security
 
       it "flags other files" do
         expect_issue subject, <<-CRYSTAL, path: "config/environments/production.cr", msg: msg
-          x = ENV.fetch("API_KEY", "default-key")
+          x = ENV.fetch("A_TOKEN", "default-key")
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
         expect_issue subject, <<-CRYSTAL, path: "src/config/devices.cr", msg: msg
-          x = ENV.fetch("API_KEY", "default-key")
+          x = ENV.fetch("A_TOKEN", "default-key")
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 
       it "flags a fallback at medium confidence in other files" do
         expect_issue medium, <<-CRYSTAL, path: "src/config/test_helper.cr", msg: msg
-          x = ENV["API_KEY"]? || read_file || "default-key"
+          x = ENV["A_TOKEN"]? || read_file || "default-key"
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
@@ -561,14 +608,14 @@ module Ameba::Rule::Security
     describe "skipped code" do
       it "skips spec files" do
         expect_no_issues subject, <<-CRYSTAL, path: "src/thing_spec.cr"
-          x = ENV.fetch("API_KEY", "default-key")
+          x = ENV.fetch("A_TOKEN", "default-key")
           CRYSTAL
       end
 
       it "skips macro code" do
         expect_no_issues subject, <<-CRYSTAL
           macro run
-            ENV.fetch("API_KEY", "default-key")
+            ENV.fetch("A_TOKEN", "default-key")
           end
           CRYSTAL
       end

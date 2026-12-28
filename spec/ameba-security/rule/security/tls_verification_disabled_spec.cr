@@ -286,6 +286,47 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "reads code after a guard clause as conditional" do
+        expect_no_issues subject, <<-CRYSTAL
+          def tls_context(verify : Bool)
+            return OpenSSL::SSL::Context::Client.new if verify
+
+            context = OpenSSL::SSL::Context::Client.new
+            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+            context
+          end
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: soft
+          def tls_context
+            return true unless @insecure
+
+            OpenSSL::SSL::Context::Client.insecure
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "keeps the full level before a guard clause and after a check that raises" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def tls_context(host)
+            context = OpenSSL::SSL::Context::Client.new
+            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            return context if host.empty?
+
+            context
+          end
+
+          def other(host)
+            raise ArgumentError.new("no host") if host.empty?
+
+            context = OpenSSL::SSL::Context::Client.new
+            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
       it "gives the same level to a test environment condition" do
         expect_issue medium, <<-CRYSTAL, msg: soft
           if ENV["APP_ENV"] == "test"
@@ -320,6 +361,36 @@ module Ameba::Rule::Security
           def build(config) : OpenSSL::SSL::Context::Server
             context = config.context
             context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+            context
+          end
+          CRYSTAL
+      end
+
+      it "allows an insecure context that gets another verify mode in the same method" do
+        expect_no_issues low, <<-CRYSTAL
+          def pinned_client(ca : String)
+            context = OpenSSL::SSL::Context::Client.insecure
+            context.verify_mode = OpenSSL::SSL::VerifyMode::PEER
+            context.ca_certificates = ca
+            context
+          end
+          CRYSTAL
+      end
+
+      it "flags an insecure context when the mode is set on another context or to NONE" do
+        expect_issue subject, <<-CRYSTAL, msg: high
+          def client(other)
+            context = OpenSSL::SSL::Context::Client.insecure
+                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            other.verify_mode = OpenSSL::SSL::VerifyMode::PEER
+            context
+          end
+
+          def plain
+            context = OpenSSL::SSL::Context::Client.insecure
+                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            context.verify_mode = OpenSSL::SSL::VerifyMode::NONE
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
             context
           end
           CRYSTAL

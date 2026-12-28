@@ -83,6 +83,16 @@ module Ameba::Rule::Security
     end
   end
 
+  describe "rules with no shape above the accuracy bar" do
+    it "turns them off by default and reports them from high" do
+      [ArchiveEntryPath, WeakCipher].each do |rule|
+        default = rule.new
+        default.enabled?.should be_false
+        default.min_confidence.should eq Ameba::Security::Confidence::High
+      end
+    end
+  end
+
   describe "audit rules" do
     {
       Ameba::Security::Confidence::Medium => [

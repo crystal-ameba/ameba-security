@@ -18,8 +18,10 @@ module Ameba::Security::Support::PathChecks
   BUILDERS     = Flow::CallPatternSet.new(%w[File.join Path.[] Path.new])
   CONSTRUCTORS = Flow::CallPatternSet.new(%w[Path.[] Path.new])
 
-  BASE_NAMES         = %w[File.basename basename stem]
-  DEFAULT_SANITIZERS = %w[File.extname extension UUID.new UUID.parse?] + BASE_NAMES
+  BASE_NAMES = %w[File.basename basename stem]
+  # The file that Kemal and Lucky write an upload to: the server chooses its path.
+  UPLOAD_MEMBERS     = %w[tempfile]
+  DEFAULT_SANITIZERS = %w[File.extname extension UUID.new UUID.parse?] + UPLOAD_MEMBERS + BASE_NAMES
   BASE_NAME_PATTERNS = Flow::CallPatternSet.from_config(BASE_NAMES)
 
   extend self

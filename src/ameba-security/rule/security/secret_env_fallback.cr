@@ -14,8 +14,12 @@ module Ameba::Rule::Security
   # the keys of the project are secrets. A fallback such as `true`, `false`,
   # `yes` or `off` is a switch and is not reported, and neither is a number or
   # an empty text. A fallback added with `try` or after a `nil` branch is not
-  # covered. With default settings the rule reports a literal fallback of a
-  # secret-named variable written directly after the read.
+  # covered. A variable whose name ends in one of the `ServiceCredentialNames`,
+  # such as `DB_PASSWORD` or `STRIPE_API_KEY`, is reported one level lower: the
+  # program presents it to another service, so a placeholder makes the call
+  # fail and guards nothing. With default settings the rule reports a literal
+  # fallback of any other secret-named variable written directly after the
+  # read, such as a session or signing secret.
   #
   # For example, this is considered invalid:
   #
@@ -38,7 +42,8 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   SecretNames: [secret, password, passwd, pwd, pass, token, api_key, apikey, private_key, secret_key, signing_key, encryption_key, access_key, master_key, credential, credentials, salt, key_base]
-  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count, email, issuer, audience]
+  #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count, email, issuer, audience, interval, timeout, expiry]
+  #   ServiceCredentialNames: [password, passwd, pwd, pass, api_key, apikey, access_key, client_secret]
   #   AllowedLiterals: []
   #   NonProductionFileNames: [development, dev, test, testing]
   #   EnvironmentPredicates: [development?, test?, production?]
@@ -51,7 +56,8 @@ module Ameba::Rule::Security
       description "Disallows literal fallbacks for secrets read from the environment"
       min_confidence :high, as: Confidence
       secret_names Support::SecretNames::DEFAULT_SECRET_WORDS, as: Array(String)
-      not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS, as: Array(String)
+      not_secret_names Support::SecretNames::DEFAULT_QUALIFIER_WORDS + %w[interval timeout expiry], as: Array(String)
+      service_credential_names %w[password passwd pwd pass api_key apikey access_key client_secret], as: Array(String)
       allowed_literals [] of String, as: Array(String)
       non_production_file_names %w[development dev test testing], as: Array(String)
       environment_predicates %w[development? test? production?], as: Array(String)
@@ -71,6 +77,9 @@ module Ameba::Rule::Security
 
     @[YAML::Field(ignore: true)]
     private getter matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names, not_secret_names) }
+
+    @[YAML::Field(ignore: true)]
+    private getter service_matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(service_credential_names, service_credential_names) }
 
     protected def non_production?(source : Source) : Bool
       super || non_production_file?(source)
@@ -100,9 +109,31 @@ module Ameba::Rule::Security
 
     private def report_guarded(source : Source, node : Crystal::ASTNode, confidence : Confidence, frame : Flow::Frame) : Nil
       confidence = confidence.lower if environment_guarded?(node, frame)
+      confidence = confidence.try(&.lower) if service_credential?(node, frame, 0)
       return unless confidence
 
       report(source, node, MSG, confidence)
+    end
+
+    private def service_credential?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+      return false if depth > MAX_DEPTH
+
+      case node
+      when Crystal::Or
+        service_credential?(node.left, frame, depth + 1)
+      when Crystal::OpAssign
+        service_credential?(node.target, frame, depth + 1)
+      when Crystal::Call
+        env_read?(node, frame) && service_matcher.qualified?(string_value(node.args.first?) || "")
+      when Crystal::Var, Crystal::InstanceVar
+        frame.assignments(node.name).any? { |assignment| service_credential?(assignment.value, assignment.frame, depth + 1) }
+      else
+        false
+      end
+    end
+
+    private def env_read?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      call.name.in?(OPTIONAL_READ, FETCH) && env?(call.obj, frame)
     end
 
     private def non_production_file?(source : Source) : Bool

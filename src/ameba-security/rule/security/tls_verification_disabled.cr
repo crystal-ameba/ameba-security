@@ -11,7 +11,10 @@ module Ameba::Rule::Security
   # the certificate of the server (`SSL_CTX_set_verify(3)` of OpenSSL), and
   # `insecure` leaves out the `PEER` mode that `Context::Client.new` sets, so
   # OpenSSL uses its default `NONE`. Code under a condition is reported at
-  # medium confidence, other code at high confidence. Code in a method whose
+  # medium confidence, other code at high confidence. Code after a guard
+  # clause such as `return context if verify` is under a condition too.
+  # `insecure` is not reported when the same context gets another
+  # `verify_mode` in the same method. Code in a method whose
   # name says that it is insecure on purpose is reported at medium confidence
   # too: `OptInNamePattern` holds this naming convention, and a project can
   # change it. Any other use of the `NONE` constant as a value, such as an
@@ -87,7 +90,32 @@ module Ameba::Rule::Security
 
     private def confidence_for(call : Crystal::Call, frame : Flow::Frame) : Confidence?
       confidence = shape_confidence(call, frame) || return
-      conditional?(frame) || opt_in_method?(frame) ? confidence.lower : confidence
+      return if verified_later?(call, frame)
+
+      conditional?(call, frame) || opt_in_method?(frame) ? confidence.lower : confidence
+    end
+
+    # `insecure` only leaves the mode unset, so a later `verify_mode =` with another mode on the same context turns the check on.
+    private def verified_later?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      return false unless call.name == INSECURE_CALL
+
+      unit = frame.unit.node
+      name = nil
+      Flow::NodeFinder.found_in?(unit) do |node|
+        target = node.target if node.is_a?(Crystal::Assign) && node.value.same?(call)
+        name = target.name if target.is_a?(Crystal::Var)
+        !name.nil?
+      end
+      return false unless context = name
+
+      Flow::NodeFinder.found_in?(unit) { |node| node.is_a?(Crystal::Call) && verifying_setter?(node, context, frame) }
+    end
+
+    private def verifying_setter?(call : Crystal::Call, context : String, frame : Flow::Frame) : Bool
+      receiver = call.obj
+      return false unless call.name == VERIFY_MODE_SETTER && receiver.is_a?(Crystal::Var) && receiver.name == context
+
+      call.args.size == 1 && none_resolution(call.args.first, frame).nil?
     end
 
     private def shape_confidence(call : Crystal::Call, frame : Flow::Frame) : Confidence?
@@ -198,8 +226,32 @@ module Ameba::Rule::Security
       end
     end
 
-    private def conditional?(frame : Flow::Frame) : Bool
-      frame.ancestors.any? { |node| node.is_a?(Crystal::If | Crystal::Unless | Crystal::Case | Crystal::And | Crystal::Or) }
+    private def conditional?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      frame.ancestors.any? { |node| node.is_a?(Crystal::If | Crystal::Unless | Crystal::Case | Crystal::And | Crystal::Or) } ||
+        after_guard_clause?(call, frame)
+    end
+
+    # `return context if verify` before the call leaves the rest of the method under a condition.
+    private def after_guard_clause?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      scope = frame.root.node
+      limit = call.location
+      return false unless scope.is_a?(Crystal::Def) && limit
+
+      body = scope.body
+      statements = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
+      statements.any? do |statement|
+        location = statement.location
+        guard_clause?(statement) && !location.nil? && Flow.position(location) < Flow.position(limit)
+      end
+    end
+
+    private def guard_clause?(node : Crystal::ASTNode) : Bool
+      node.is_a?(Crystal::If | Crystal::Unless) && (returns?(node.then) || returns?(node.else))
+    end
+
+    private def returns?(node : Crystal::ASTNode) : Bool
+      node = node.expressions.last? if node.is_a?(Crystal::Expressions)
+      node.is_a?(Crystal::Return)
     end
 
     private def opt_in_method?(frame : Flow::Frame) : Bool
