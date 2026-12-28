@@ -116,29 +116,12 @@ How often a finding that is shown by default is worth acting on, and what the ot
 | Other rules, fewer than 5 findings each | 5 of 14 | |
 | All | 119 of 175 (68%) | |
 
-The same for the rules that are off by default, at the confidence that each one reports:
-
-| Rule | Worth acting on | The others are mostly |
-|---|---|---|
-| `CookieWithoutSecurityFlags` | 9 of 14 | A tool that is served over plain HTTP, a CSRF token, a cookie that holds no login |
-| `UnboundedRequestBodyRead` | 129 of 282 | A route behind an admin login, a tool bound to localhost, a body limit that is set in another place |
-| `SecretFileDefaultPermissions` | 17 of 46 | A `File.chmod` on the next line, a random value in the file name |
-| `ArchiveEntryPath` | 3 of 13 | |
-| `UnboundedWireAllocation` | 23 of 170 | A file or a server that the operator chose, a length that is capped before |
-| `UnscopedRecordLookup` | 12 of 100 | An admin route, a record that has no owner |
-| `PredictableTempFile` | 21 of 242 | A name with a random part, a developer tool |
-| `HttpClientWithoutTimeouts` | 2 of 100 | A client of a server that the operator chose |
-| `UnanchoredHostRegex` | 0 of 21 | A pattern that reads a part of a URL and checks no host |
-| `WeakCipher` | 0 of 12 | |
-| `StaticFileHandlerListing` | 0 of 3 | |
-| `RegexInterpolation` | 0 of 1 | |
-
 - Measured on 5,545 open-source Crystal projects with a commit since 2025. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
-- The reviewers read the 422 findings of an earlier version, and 983 findings of the rules that are off. The tables count the ones that this version still shows.
-- `HttpClientWithoutTimeouts` has 1,132 findings. The reviewers read a random 100 of them.
+- The reviewers read the 422 findings of an earlier version. The table counts the ones that this version still shows.
 - 30 of the 33 `TlsVerificationDisabled` findings are in one project.
-- Not measured: how many weaknesses the rules miss.
+- `ArchiveEntryPath` (3 of 13) and `WeakCipher` (0 of 12) are off by default because of their numbers.
+- Not measured: the audit rules, and how many weaknesses the rules miss.
 - Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
 
 ## Configuration
