@@ -10,7 +10,7 @@ module Ameba::Rule::Security
     medium = HtmlStringInterpolation.from_yaml("MinConfidence: Medium")
     low = HtmlStringInterpolation.from_yaml("MinConfidence: Low")
     escaping = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, EscapeHelpers: [clean, Safe.html]}")
-    sanitizers = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, Sanitizers: [markup]}")
+    sanitizers = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, ExtraSanitizers: [markup]}")
     route_suffixes = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, RouteHelperSuffixes: [_href]}")
     safe_names = HtmlStringInterpolation.from_yaml("{MinConfidence: Low, SafeNames: [code]}")
     sourced = HtmlStringInterpolation.from_yaml("ExtraSources: [current_params]")

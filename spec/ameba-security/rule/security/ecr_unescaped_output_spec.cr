@@ -11,7 +11,7 @@ module Ameba::Rule::Security
     sourced = EcrUnescapedOutput.from_yaml("ExtraSources: [current_input]")
     low = EcrUnescapedOutput.from_yaml("MinConfidence: Low")
     escape_helpers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nEscapeHelpers: [clean]")
-    sanitizers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSanitizers: [markup]")
+    sanitizers = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nExtraSanitizers: [markup]")
     field_names = EcrUnescapedOutput.from_yaml("MinConfidence: Medium\nTextFieldNames: [nickname]")
     route_suffixes = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nRouteHelperSuffixes: [_href]")
     safe_names = EcrUnescapedOutput.from_yaml("MinConfidence: Low\nSafeNames: [code]")
@@ -879,9 +879,8 @@ module Ameba::Rule::Security
         expect_no_issues sanitizers, <<-ECR, path: path
           <p><%= markup(item) %></p>
           ECR
-        expect_issue sanitizers, <<-ECR, path: path, msg: low_msg
+        expect_no_issues sanitizers, <<-ECR, path: path
           <p><%= render("x") %></p>
-               # ^^^^^^^^^^^ error: %{msg}
           ECR
       end
 

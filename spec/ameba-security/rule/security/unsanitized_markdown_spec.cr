@@ -244,8 +244,8 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "accepts process of a value that Sanitizers names" do
-        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Low\nSanitizers: [POLICY.process]")
+      it "accepts process of a value that ExtraSanitizers names" do
+        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Low\nExtraSanitizers: [POLICY.process]")
         expect_no_issues rule, <<-CRYSTAL
           def render_body(env)
             POLICY.process(Markd.to_html(env.params.body["text"]))
@@ -291,7 +291,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a result that another variable passes to a sanitizer" do
-        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nSanitizers: [sanitize]")
+        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nExtraSanitizers: [sanitize]")
         expect_issue rule, <<-CRYSTAL, msg: soft
           def render_body(text, other)
             html = Markd.to_html(text)
@@ -303,7 +303,7 @@ module Ameba::Rule::Security
       end
 
       it "accepts a configured sanitizer" do
-        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nSanitizers: [Clean.html]")
+        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nExtraSanitizers: [Clean.html]")
         expect_no_issues rule, <<-CRYSTAL
           def render_body(text)
             Clean.html(Markd.to_html(text))
@@ -312,7 +312,7 @@ module Ameba::Rule::Security
       end
 
       it "accepts a configured sanitizer called on the result" do
-        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nSanitizers: [sanitize_html]")
+        rule = UnsanitizedMarkdown.from_yaml("MinConfidence: Medium\nExtraSanitizers: [sanitize_html]")
         expect_no_issues rule, <<-CRYSTAL
           def render_body(text)
             html = Markd.to_html(text)

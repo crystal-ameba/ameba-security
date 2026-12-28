@@ -11,7 +11,7 @@ module Ameba::Rule::Security
     low = OpenRedirect.from_yaml("MinConfidence: Low")
     extra_sinks = OpenRedirect.from_yaml("ExtraSinks: [go_to, Nav.jump]")
     extra_sources = OpenRedirect.from_yaml("ExtraSources: [current_params]")
-    sanitizers = OpenRedirect.from_yaml("Sanitizers: [local_only]")
+    sanitizers = OpenRedirect.from_yaml("ExtraSanitizers: [local_only]")
 
     describe "redirect calls" do
       it "flags a query parameter" do

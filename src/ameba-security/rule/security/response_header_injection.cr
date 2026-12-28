@@ -42,7 +42,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   Headers: [Content-Type, Content-Disposition, Refresh, X-Accel-Redirect, X-Sendfile, Set-Cookie]
-  #   Sanitizers: [URI.encode_path_segment, URI.encode_www_form, URI.encode_path, HTTP::Params.encode, to_set_cookie_header]
+  #   ExtraSanitizers: []
   #   ExtraSources: []
   # ```
   #
@@ -55,7 +55,7 @@ module Ameba::Rule::Security
       description "Disallows writing request data into response headers that decide how the response is handled"
       min_confidence :high, as: Confidence
       headers %w[Content-Type Content-Disposition Refresh X-Accel-Redirect X-Sendfile Set-Cookie], as: Array(String)
-      sanitizers %w[URI.encode_path_segment URI.encode_www_form URI.encode_path HTTP::Params.encode to_set_cookie_header], as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
@@ -71,6 +71,7 @@ module Ameba::Rule::Security
     LOCATION            = "location"
     CORS_PREFIX         = "access-control-"
     UNWRAPPED_METHODS   = %w[to_s not_nil!]
+    SANITIZERS          = %w[URI.encode_path_segment URI.encode_www_form URI.encode_path HTTP::Params.encode to_set_cookie_header]
     MIME_ENCODERS       = %w[MIME.from_filename MIME.from_filename? MIME.from_extension MIME.from_extension?]
     TIME_TYPE           = "Time"
     TIME_CONSTRUCTORS   = %w[utc local unix unix_ms]
@@ -80,7 +81,7 @@ module Ameba::Rule::Security
     MAX_DEPTH           = 8
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
@@ -89,7 +90,7 @@ module Ameba::Rule::Security
     private getter content_type_tracer : Flow::Tracer do
       Flow::Tracer.new(
         request_sources,
-        Flow::CallPatternSet.from_config(sanitizers, MIME_ENCODERS)
+        Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers, MIME_ENCODERS)
       )
     end
 

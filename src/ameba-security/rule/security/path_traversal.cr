@@ -23,7 +23,7 @@ module Ameba::Rule::Security
   # server made, so its path is not reported. A value that follows other text
   # in the same path component (`"#{UUID.random}_#{name}"`) is reported one
   # level lower: the component cannot be `..`. Helper names such as `sanitize_filename` are a
-  # project convention: add yours to `Sanitizers`.
+  # project convention: add yours to `ExtraSanitizers`.
   #
   # For example, this is considered invalid:
   #
@@ -50,7 +50,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: [File.extname, extension, UUID.new, UUID.parse?, tempfile, io, File.basename, basename, stem]
+  #   ExtraSanitizers: []
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
@@ -63,7 +63,7 @@ module Ameba::Rule::Security
       min_confidence :high, as: Confidence
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
-      sanitizers Support::PathChecks::DEFAULT_SANITIZERS.dup, as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
     end
 
     MSG               = "Request data reaches a file path; use `File.basename` or check that the expanded path stays inside the base folder"
@@ -87,10 +87,10 @@ module Ameba::Rule::Security
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    private getter tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, sanitizers) }
+    private getter tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, extra_sanitizers) }
 
     @[YAML::Field(ignore: true)]
-    private getter strict_tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, sanitizers, base_names: false) }
+    private getter strict_tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, extra_sanitizers, base_names: false) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       target = target_of(node, frame)

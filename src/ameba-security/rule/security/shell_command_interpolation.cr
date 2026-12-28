@@ -42,7 +42,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: [Process.quote, Process.quote_posix]
+  #   ExtraSanitizers: []
   #   Shells: [sh, bash, zsh, dash, ksh, ash, fish]
   # ```
   #
@@ -56,7 +56,7 @@ module Ameba::Rule::Security
       min_confidence :high, as: Confidence
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
-      sanitizers %w[Process.quote Process.quote_posix], as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
       shells %w[sh bash zsh dash ksh ash fish], as: Array(String)
     end
 
@@ -72,12 +72,13 @@ module Ameba::Rule::Security
     SCRIPT_OPTION   = /\A-[A-Za-z]*c\z/
     APPEND_OPERATOR = "+"
     ENV_READERS     = %w[[] []? fetch]
+    SANITIZERS      = %w[Process.quote Process.quote_posix]
 
     @[YAML::Field(ignore: true)]
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers) }
 
     @[YAML::Field(ignore: true)]
     private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }

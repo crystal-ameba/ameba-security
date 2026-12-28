@@ -21,13 +21,13 @@ module Ameba::Security::Support::PathChecks
   BASE_NAMES = %w[File.basename basename stem]
   # The file that Kemal, Lucky and Marten write an upload to: the server chooses its path.
   UPLOAD_MEMBERS     = %w[tempfile io]
-  DEFAULT_SANITIZERS = %w[File.extname extension UUID.new UUID.parse?] + UPLOAD_MEMBERS + BASE_NAMES
+  SANITIZERS         = %w[File.extname extension UUID.new UUID.parse?] + UPLOAD_MEMBERS + BASE_NAMES
   BASE_NAME_PATTERNS = Flow::CallPatternSet.from_config(BASE_NAMES)
 
   extend self
 
-  def tracer(sources : Array(Flow::TaintSource), sanitizers : Array(String), base_names : Bool = true) : Flow::Tracer
-    patterns = Flow::CallPatternSet.from_config(sanitizers)
+  def tracer(sources : Array(Flow::TaintSource), extra_sanitizers : Array(String), base_names : Bool = true) : Flow::Tracer
+    patterns = Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers)
     patterns -= BASE_NAME_PATTERNS unless base_names
     Flow::Tracer.new(sources, patterns, argument_methods: ARGUMENT_METHODS)
   end

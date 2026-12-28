@@ -19,7 +19,7 @@ module Ameba::Rule::Security
   # the value it is called on.
   #
   # `RawHelpers` holds Lucky's `raw`, and a project can add its own raw
-  # helpers. The names in `EscapeHelpers`, `Sanitizers`, `RouteHelperSuffixes`,
+  # helpers. The names in `EscapeHelpers`, `RouteHelperSuffixes`,
   # `SafeNames` and `TextFieldNames` are common naming conventions that a
   # project can change.
   # A value that passes through a policy of the Sanitize library
@@ -48,7 +48,7 @@ module Ameba::Rule::Security
   #   RawHelpers: [raw]
   #   TextFieldNames: [name, title, description, display_name, message, error, flash, comment, bio]
   #   EscapeHelpers: [HTML.escape, h, escape_html]
-  #   Sanitizers: [render, rendered, ecr, content_for, yield_content, embed, partial, translate, t, URI.encode_path, URI.encode_path_segment, URI.encode_www_form, HTTP::Params.encode]
+  #   ExtraSanitizers: []
   #   RouteHelperSuffixes: [_path, _url]
   #   SafeNames: [id, index, idx, _id, token, _token]
   #   ExtraSources: []

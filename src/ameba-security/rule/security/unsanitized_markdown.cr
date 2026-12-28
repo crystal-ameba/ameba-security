@@ -13,9 +13,9 @@ module Ameba::Rule::Security
   # set on them; positional arguments of the options are not read. A policy of the Sanitize
   # library counts as a sanitizer when it is written as a chain that starts in the
   # `Sanitize` namespace, or is held by a local, constant or instance variable
-  # assigned from such a chain; `Sanitizers` holds `HTML.escape` and project helpers.
+  # assigned from such a chain; `ExtraSanitizers` holds project helpers.
   # Output passed to `process` of any other value, such as a policy defined in
-  # another file, is reported one level lower: name the call in `Sanitizers`
+  # another file, is reported one level lower: name the call in `ExtraSanitizers`
   # (`POLICY.process`) when it is a sanitizer.
   #
   # With default settings the rule reports request data that reaches the renderer.
@@ -47,7 +47,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   Renderers:
   #     - Markd.to_html
-  #   Sanitizers: [HTML.escape]
+  #   ExtraSanitizers: []
   #   ExtraSources: []
   # ```
   #
@@ -60,7 +60,7 @@ module Ameba::Rule::Security
       description "Disallows rendering Markdown to HTML without sanitising it"
       min_confidence :high, as: Confidence
       renderers %w[Markd.to_html], as: Array(String)
-      sanitizers %w[HTML.escape], as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
@@ -68,10 +68,11 @@ module Ameba::Rule::Security
     MSG_MAY       = "Markdown may come from request data and is rendered without sanitising; pass the HTML through a sanitizer"
     MSG_SOURCE    = "Rendered Markdown may hold raw HTML; pass it through a sanitizer or render with `safe: true`"
     MSG_FILE      = "Markdown read from a file may hold raw HTML; pass it through a sanitizer or render with `safe: true`"
-    MSG_PROCESSED = "Rendered Markdown goes through `process` of a value that is not known to be a sanitizer; name the call in `Sanitizers` if it is one"
+    MSG_PROCESSED = "Rendered Markdown goes through `process` of a value that is not known to be a sanitizer; name the call in `ExtraSanitizers` if it is one"
 
     OPTIONS_CONSTRUCTOR = Flow::CallPattern.parse("Markd::Options.new")
     FILE_READS          = Flow::CallPatternSet.new(%w[File.read ARGF.gets_to_end])
+    SANITIZERS          = %w[HTML.escape]
     SAFE_ARGUMENT       = "safe"
     SAFE_SETTER         = "safe="
     OPTIONS_ARGUMENT    = "options"
@@ -87,7 +88,7 @@ module Ameba::Rule::Security
     private getter renderer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(renderers) }
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }

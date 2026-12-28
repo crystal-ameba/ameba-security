@@ -8,9 +8,9 @@ module Ameba::Rule::Security
     medium = ShellCommandInterpolation.from_yaml("MinConfidence: Medium")
     low = ShellCommandInterpolation.from_yaml("MinConfidence: Low")
     extra = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, ExtraSinks: [Runner.exec, execute, '#start']}")
-    sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Sanitizers: [Shell.escape]}")
-    name_sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Sanitizers: ['#shell_escape']}")
-    bare_sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, Sanitizers: [shell_escape]}")
+    sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, ExtraSanitizers: [Shell.escape]}")
+    name_sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, ExtraSanitizers: ['#shell_escape']}")
+    bare_sanitized = ShellCommandInterpolation.from_yaml("{MinConfidence: Medium, ExtraSanitizers: [shell_escape]}")
     sourced = ShellCommandInterpolation.from_yaml("ExtraSources: [current_params, Input.value]")
 
     describe "backtick sinks" do
@@ -848,7 +848,7 @@ module Ameba::Rule::Security
       end
     end
 
-    describe "Sanitizers" do
+    describe "ExtraSanitizers" do
       it "allows configured sanitizers" do
         expect_no_issues sanitized, <<-'CRYSTAL'
           system("git #{Shell.escape(url)}")

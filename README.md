@@ -140,7 +140,7 @@ Many rules share these options:
 
 - `ExtraSources`: more calls that return request data.
 - `ExtraSinks`: more dangerous calls for the rule to check.
-- `Sanitizers`: calls whose result is safe. Your list replaces the default one, so copy the default from `--describe` and edit it.
+- `ExtraSanitizers`: more calls whose result is safe.
 
 In these lists a bare name such as `escape` matches that method on any receiver, and `Process.quote` matches only that call.
 
