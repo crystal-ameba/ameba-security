@@ -13,9 +13,9 @@ module Ameba::Rule::Security
     subject = PathTraversal.new
     medium = PathTraversal.from_yaml("MinConfidence: Medium")
     extra = PathTraversal.from_yaml("ExtraSinks: [Storage.remove]")
-    configured = PathTraversal.from_yaml("Sanitizers: [Paths.clean]")
-    helper = PathTraversal.from_yaml("Sanitizers: [sanitize_filename]")
-    bare = PathTraversal.from_yaml("Sanitizers: [clean]")
+    configured = PathTraversal.from_yaml("ExtraSanitizers: [Paths.clean]")
+    helper = PathTraversal.from_yaml("ExtraSanitizers: [sanitize_filename]")
+    bare = PathTraversal.from_yaml("ExtraSanitizers: [clean]")
     sourced = PathTraversal.from_yaml("ExtraSources: [current_params]")
 
     describe "request data reaching a sink" do
@@ -376,7 +376,7 @@ module Ameba::Rule::Security
       end
 
       it "allows a configured sanitiser that hands its values to a block" do
-        rule = PathTraversal.from_yaml("{Sanitizers: [Allowed.map], MinConfidence: Medium}")
+        rule = PathTraversal.from_yaml("{ExtraSanitizers: [Allowed.map], MinConfidence: Medium}")
         expect_no_issues rule, <<-CRYSTAL
           Allowed.map(params["names"]) { |name| File.read(name) }
           CRYSTAL
@@ -858,16 +858,14 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "does not accept a base name that the configured list leaves out" do
-        rule = PathTraversal.from_yaml("Sanitizers: [File.extname]")
-        expect_issue rule, <<-CRYSTAL, msg: msg
-          x = File.delete(File.join("data", File.basename(params["name"])))
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+      it "keeps the built-in sanitizers beside a configured one" do
+        expect_no_issues configured, <<-CRYSTAL
+          File.delete(File.join("data", File.basename(params["name"])))
           CRYSTAL
       end
 
       it "does not accept a configured base name for a tree call" do
-        rule = PathTraversal.from_yaml("Sanitizers: ['#basename']")
+        rule = PathTraversal.from_yaml("ExtraSanitizers: ['#basename']")
         expect_issue rule, <<-CRYSTAL, directory_msg: directory_msg
           x = FileUtils.rm_rf(File.join("data", File.basename(params["name"])))
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}
@@ -875,7 +873,7 @@ module Ameba::Rule::Security
       end
 
       it "does not accept a base name written with a leading `::` for a tree call" do
-        rule = PathTraversal.from_yaml("Sanitizers: ['::File.basename']")
+        rule = PathTraversal.from_yaml("ExtraSanitizers: ['::File.basename']")
         expect_issue rule, <<-CRYSTAL, directory_msg: directory_msg
           x = FileUtils.rm_rf(File.join("data", File.basename(params["name"])))
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{directory_msg}

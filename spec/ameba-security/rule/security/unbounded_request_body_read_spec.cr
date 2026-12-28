@@ -7,7 +7,7 @@ module Ameba::Rule::Security
     high = UnboundedRequestBodyRead.from_yaml("MinConfidence: High")
     medium = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium")
     low = UnboundedRequestBodyRead.from_yaml("MinConfidence: Low")
-    custom = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium\nSanitizers: [LimitedIO.new]")
+    custom = UnboundedRequestBodyRead.from_yaml("MinConfidence: Medium\nExtraSanitizers: [LimitedIO.new]")
 
     describe "flagged reads" do
       it "flags a read through not_nil!" do
@@ -84,12 +84,11 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags a limiter that is not configured" do
-        expect_issue custom, <<-CRYSTAL, msg: msg
+      it "keeps IO::Sized beside a configured limiter" do
+        expect_no_issues custom, <<-CRYSTAL
           body = env.request.body.not_nil!
           body = IO::Sized.new(body, 1_000_000)
           payload = body.gets_to_end
-                  # ^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 

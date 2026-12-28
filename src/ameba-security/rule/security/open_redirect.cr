@@ -52,7 +52,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: []
+  #   ExtraSanitizers: []
   #   RouteHelperSuffixes: [_path, _url]
   # ```
   #
@@ -66,7 +66,7 @@ module Ameba::Rule::Security
       min_confidence :high, as: Confidence
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
-      sanitizers [] of String, as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
       route_helper_suffixes %w[_path _url], as: Array(String)
     end
 
@@ -109,7 +109,7 @@ module Ameba::Rule::Security
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks, REDIRECT_RESPONSES) }
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers, STORE_READS) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sanitizers, STORE_READS) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer do

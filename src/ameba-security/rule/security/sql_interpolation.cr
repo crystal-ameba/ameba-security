@@ -34,8 +34,8 @@ module Ameba::Rule::Security
   # condition has to let only the known values reach the string:
   # `halt env, 400 if RESERVED.includes?(name)` lets all others through.
   #
-  # `Sanitizers` lists the helpers that escape a value (the defaults are the
-  # ones of the PostgreSQL driver; add the helper of your own database layer).
+  # The escape helpers of the PostgreSQL driver are known; add the helper of
+  # your own database layer to `ExtraSanitizers`.
   # `IgnoredNames` lists names that hold identifiers and applies only to
   # values of unknown origin. These are naming conventions that a project can
   # change.
@@ -62,7 +62,7 @@ module Ameba::Rule::Security
   # Security/SqlInterpolation:
   #   Enabled: true
   #   MinConfidence: High
-  #   Sanitizers: [escape_literal, escape_identifier]
+  #   ExtraSanitizers: []
   #   IgnoredNames: [table_name, table, tables, columns, column]
   #   ExtraSources: []
   # ```
@@ -75,7 +75,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows building SQL from interpolated values"
       min_confidence :high, as: Confidence
-      sanitizers ["escape_literal", "escape_identifier"] of String, as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
       ignored_names ["table_name", "table", "tables", "columns", "column"] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
@@ -88,11 +88,12 @@ module Ameba::Rule::Security
     MSG_CALL        = "Request data is passed to a method that builds it into SQL by text %s; bind it as a query parameter"
     MSG_CALL_MAY    = "Request data may be passed to a method that builds it into SQL by text %s; bind it as a query parameter"
 
+    SANITIZERS        = %w[escape_literal escape_identifier]
     MIGRATION_FOLDERS = %w[migrations migration migrate]
     HELPER_OPTIONS    = Flow::HelperOptions.new(scalar_parameters: false, excluded_folders: MIGRATION_FOLDERS, hint: Shapes::HINT, node_test: ->(node : Crystal::ASTNode) { Shapes.statement?(node) })
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers) }
 
     @[YAML::Field(ignore: true)]
     private getter request_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }

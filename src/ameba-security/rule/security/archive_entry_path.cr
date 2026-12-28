@@ -47,7 +47,7 @@ module Ameba::Rule::Security
   # Security/ArchiveEntryPath:
   #   Enabled: true
   #   MinConfidence: High
-  #   Sanitizers: [File.extname, extension, UUID.new, UUID.parse?, File.basename, basename, stem]
+  #   ExtraSanitizers: []
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)
@@ -57,7 +57,7 @@ module Ameba::Rule::Security
       description "Disallows writing files under names taken from archive entries"
       min_confidence :high, as: Confidence
       enabled false
-      sanitizers Support::PathChecks::DEFAULT_SANITIZERS.dup, as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
     end
 
     MSG     = "Archive entry name is used in a write path; check that the expanded path stays inside the target folder"
@@ -254,7 +254,7 @@ module Ameba::Rule::Security
     end
 
     private def tracers(base_names : Bool) : Tracers
-      Tracers.new(Support::PathChecks.tracer(SOURCES, sanitizers, base_names), Support::PathChecks.tracer(ANY_SOURCES, sanitizers, base_names))
+      Tracers.new(Support::PathChecks.tracer(SOURCES, extra_sanitizers, base_names), Support::PathChecks.tracer(ANY_SOURCES, extra_sanitizers, base_names))
     end
   end
 end

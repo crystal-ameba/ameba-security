@@ -41,7 +41,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: []
+  #   ExtraSanitizers: []
   # ```
   #
   # Reference: [CWE-918](https://cwe.mitre.org/data/definitions/918.html)
@@ -54,7 +54,7 @@ module Ameba::Rule::Security
       min_confidence :high, as: Confidence
       extra_sinks [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
-      sanitizers [] of String, as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
     end
 
     MSG         = "Request data is used as the address of an outbound request; check the host against an allow-list first"
@@ -95,7 +95,7 @@ module Ameba::Rule::Security
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks) }
 
     @[YAML::Field(ignore: true)]
-    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
+    private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sanitizers) }
 
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer do

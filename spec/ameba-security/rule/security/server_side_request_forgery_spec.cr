@@ -8,7 +8,7 @@ module Ameba::Rule::Security
     subject = ServerSideRequestForgery.new
     medium = ServerSideRequestForgery.from_yaml("MinConfidence: Medium")
     extra = ServerSideRequestForgery.from_yaml("{ExtraSinks: [Fetcher.fetch, download]}")
-    sanitized = ServerSideRequestForgery.from_yaml("Sanitizers: [Url.validate]")
+    sanitized = ServerSideRequestForgery.from_yaml("ExtraSanitizers: [Url.validate]")
     sourced = ServerSideRequestForgery.from_yaml("ExtraSources: [current_params]")
 
     describe "sinks" do
