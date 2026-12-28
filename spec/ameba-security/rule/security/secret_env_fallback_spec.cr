@@ -355,6 +355,38 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "settings that the production file replaces" do
+      reported = ->(level : String, path : String, files : Hash(String, String)) do
+        source = Ameba::Source.new(%(config.secret_key = ENV["APP_SECRET_KEY"]? || "dev-only"), path)
+        with_project(SecretEnvFallback.from_yaml("MinConfidence: #{level}"), files).test(source)
+        source.issues.size
+      end
+      production = {"config/settings/production.cr" => %(config.secret_key = ENV.fetch("APP_SECRET_KEY"))}
+
+      it "reports the fallback at medium confidence when the production file reads the variable" do
+        reported.call("High", "config/settings/base.cr", production).should eq 0
+        reported.call("Medium", "config/settings/base.cr", production).should eq 1
+      end
+
+      it "keeps the full level without such a file, in another folder or for another variable" do
+        reported.call("High", "config/settings/base.cr", Hash(String, String).new).should eq 1
+        reported.call("High", "config/base.cr", production).should eq 1
+        reported.call("High", "config/settings/base.cr", {"config/settings/production.cr" => %(x = ENV.fetch("OTHER_SECRET"))}).should eq 1
+      end
+
+      it "keeps the full level in the production file itself" do
+        files = {"config/settings/production.cr" => %(config.secret_key = ENV["APP_SECRET_KEY"]? || "dev-only")}
+        reported.call("High", "config/settings/production.cr", files).should eq 1
+      end
+
+      it "uses the configured file names" do
+        source = Ameba::Source.new(%(config.secret_key = ENV["APP_SECRET_KEY"]? || "dev-only"), "config/settings/base.cr")
+        files = {"config/settings/live.cr" => %(config.secret_key = ENV.fetch("APP_SECRET_KEY"))}
+        with_project(SecretEnvFallback.from_yaml("ProductionFileNames: [live]"), files).test(source)
+        source.issues.should be_empty
+      end
+    end
+
     describe "fallback literals" do
       it "allows empty literals" do
         expect_no_issues subject, <<-CRYSTAL
