@@ -115,8 +115,8 @@ Measured on 5,545 open-source Crystal projects with a commit since 2025: 422 fin
 | `JwtUnverifiedDecode` | 1 of 10 | 1 of 2 |
 | `ArchiveEntryPath` | 3 of 13 | off |
 | `WeakCipher` | 0 of 12 | off |
-| Rules with fewer than 5 findings | 5 of 17 | 5 of 17 |
-| All | 155 of 422 (37%) | 119 of 178 (67%) |
+| Rules with fewer than 5 findings | 5 of 17 | 5 of 14 |
+| All | 155 of 422 (37%) | 119 of 175 (68%) |
 
 - "After the fixes" counts the same findings again with the rules as they are now. It is not a new measurement.
 - A finding is worth acting on when someone other than the operator can reach the weakness. A value that only an admin can write does not count.

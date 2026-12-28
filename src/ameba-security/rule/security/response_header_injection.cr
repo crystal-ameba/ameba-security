@@ -8,12 +8,15 @@ module Ameba::Rule::Security
   # makes the response fail, but it keeps quotes and semicolons. A client can
   # then change the parameters of `Content-Disposition` or the type of the
   # content. Only request data in a sensitive header (`Content-Type`,
-  # `Content-Disposition`, `Refresh`, `X-Accel-Redirect`, `X-Sendfile`,
-  # `Set-Cookie`) is reported by default. A file name in `Content-Disposition`
-  # that is not encoded has medium confidence, and request data in any other
-  # header has low confidence. A value that went through a call the rule cannot
-  # see into has one level less, and so has a value that the method checks
-  # before the write. `Location` and `Access-Control-*` headers are left to
+  # `Refresh`, `X-Accel-Redirect`, `X-Sendfile`, `Set-Cookie`) is reported by
+  # default. Request data in `Content-Disposition` has medium confidence,
+  # because it changes only the name of the download that the client asked
+  # for, and so has a file name in it that is not encoded. Request data in any
+  # other header has low confidence. A cookie written with
+  # `HTTP::Cookie#to_set_cookie_header` is not reported: the cookie rejects a
+  # value that would change the header. A value that went through a call the
+  # rule cannot see into has one level less, and so has a value that the method
+  # checks before the write. `Location` and `Access-Control-*` headers are left to
   # other rules, and so are cookies set through `response.cookies`. With
   # default settings only request data in a sensitive header is reported.
   #
@@ -39,7 +42,7 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   Headers: [Content-Type, Content-Disposition, Refresh, X-Accel-Redirect, X-Sendfile, Set-Cookie]
-  #   Sanitizers: [URI.encode_path_segment, URI.encode_www_form, URI.encode_path, HTTP::Params.encode]
+  #   Sanitizers: [URI.encode_path_segment, URI.encode_www_form, URI.encode_path, HTTP::Params.encode, to_set_cookie_header]
   #   ExtraSources: []
   # ```
   #
@@ -52,7 +55,7 @@ module Ameba::Rule::Security
       description "Disallows writing request data into response headers that decide how the response is handled"
       min_confidence :high, as: Confidence
       headers %w[Content-Type Content-Disposition Refresh X-Accel-Redirect X-Sendfile Set-Cookie], as: Array(String)
-      sanitizers %w[URI.encode_path_segment URI.encode_www_form URI.encode_path HTTP::Params.encode], as: Array(String)
+      sanitizers %w[URI.encode_path_segment URI.encode_www_form URI.encode_path HTTP::Params.encode to_set_cookie_header], as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
@@ -122,6 +125,7 @@ module Ameba::Rule::Security
 
     private def report_request_data(source : Source, write : Support::HeaderWrites::Write, name : String, reach : Flow::Tracer::Reach, checked : Bool) : Nil
       level = sensitive?(name) ? Confidence::High : Confidence::Low
+      level = level.lower || level if name.downcase == DISPOSITION
       level = level.lower unless reach.direct
       level = (level.try(&.lower) || Confidence::Low) if checked && level
       return unless level
