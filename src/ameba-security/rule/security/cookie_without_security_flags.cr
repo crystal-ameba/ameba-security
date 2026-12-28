@@ -11,7 +11,10 @@ module Ameba::Rule::Security
   # audit rule and is disabled by default. Once enabled it reports cookies with
   # sensitive names; set `MinConfidence: Low` for all cookies. A cookie with an
   # empty value only clears an old cookie and is not reported. A raw `Set-Cookie`
-  # header string is not checked.
+  # header string is not checked. A sensitive name of up to three letters has to
+  # end a word of the cookie name: `sid` matches `connect.sid`, not `sidebar`. A
+  # cookie that a client puts in its own request (`request.cookies << cookie`,
+  # `add_request_headers`, `to_cookie_header`) is not reported.
   #
   # For example, this is considered invalid:
   #
@@ -62,6 +65,9 @@ module Ameba::Rule::Security
     VALUE_POSITION     = 1
     FLAG_POSITIONS     = {"secure" => 5, "http_only" => 6}
     SETTER_SUFFIX      = "="
+    APPEND             = "<<"
+    REQUEST_WRITERS    = %w[add_request_headers to_cookie_header]
+    MIN_INFIX_SIZE     = 4
     MAX_DEPTH          = 8
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
@@ -73,7 +79,7 @@ module Ameba::Rule::Security
     end
 
     private def check_constructor(source : Source, call : Crystal::Call, frame : Flow::Frame) : Nil
-      return if unknown_arguments?(call) || clearing?(call)
+      return if unknown_arguments?(call) || clearing?(call) || sent_in_request?(call, frame)
 
       missing = FLAG_POSITIONS.keys.select { |flag| unset?(call, flag) }
       missing -= flags_set_later(frame) if frame.enclosing.last?.is_a?(Crystal::Assign)
@@ -103,6 +109,32 @@ module Ameba::Rule::Security
 
       owner = store.obj
       !owner.nil? && Flow::Roots.response?(owner, frame)
+    end
+
+    # A cookie in a request is one the program sends as a client, so the flags do not apply.
+    private def sent_in_request?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      parents = frame.enclosing
+      holder = parents.last?
+      holder = parents[-2]? if holder.is_a?(Crystal::ArrayLiteral)
+
+      case holder
+      when Crystal::Call   then request_jar?(holder.obj, frame) && holder.name.in?(APPEND, STORE) || holder.name.in?(REQUEST_WRITERS)
+      when Crystal::Assign then written_to_request?(holder.target.to_s, frame)
+      else                      false
+      end
+    end
+
+    private def request_jar?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && node.name == COOKIES
+
+      owner = node.obj
+      !owner.nil? && Flow::Roots.request?(owner, frame)
+    end
+
+    private def written_to_request?(variable : String, frame : Flow::Frame) : Bool
+      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
+        node.is_a?(Crystal::Call) && node.name.in?(REQUEST_WRITERS) && node.obj.to_s == variable
+      end
     end
 
     private def cookie_object?(value : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
@@ -159,7 +191,10 @@ module Ameba::Rule::Security
       return false unless resolved.is_a?(Crystal::StringLiteral)
 
       lowered = resolved.value.downcase
-      sensitive_names.any? { |word| lowered.includes?(word.downcase) }
+      words = Support::SecretNames.words(resolved.value)
+      sensitive_names.map(&.downcase).any? do |entry|
+        entry.size < MIN_INFIX_SIZE ? words.any?(&.ends_with?(entry)) : lowered.includes?(entry)
+      end
     end
 
     private def flag_list(missing : Array(String)) : String
