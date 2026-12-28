@@ -19,8 +19,8 @@ module Ameba::Security::Support::PathChecks
   CONSTRUCTORS = Flow::CallPatternSet.new(%w[Path.[] Path.new])
 
   BASE_NAMES = %w[File.basename basename stem]
-  # The file that Kemal and Lucky write an upload to: the server chooses its path.
-  UPLOAD_MEMBERS     = %w[tempfile]
+  # The file that Kemal, Lucky and Marten write an upload to: the server chooses its path.
+  UPLOAD_MEMBERS     = %w[tempfile io]
   DEFAULT_SANITIZERS = %w[File.extname extension UUID.new UUID.parse?] + UPLOAD_MEMBERS + BASE_NAMES
   BASE_NAME_PATTERNS = Flow::CallPatternSet.from_config(BASE_NAMES)
 
@@ -39,6 +39,30 @@ module Ameba::Security::Support::PathChecks
     return Guard::Checked if checked?(traced, call, frame.unit)
 
     Guard::None
+  end
+
+  # Text before the value in the same path component: the component cannot be `..`, so the path leaves the folder
+  # only through a folder with that name.
+  def prefixed?(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Bool
+    return false if depth > MAX_DEPTH
+
+    case node
+    when Crystal::Var
+      values = frame.assignments(node.name).select { |assignment| tracer.reach(assignment.value, assignment.frame) }
+      !values.empty? && values.all? { |assignment| prefixed?(tracer, assignment.value, assignment.frame, depth + 1) }
+    when Crystal::StringInterpolation
+      pieces = node.expressions
+      pieces.each_with_index.all? { |piece, index| !tracer.reach(piece, frame) || after_text?(pieces, index) }
+    when Crystal::Call
+      BUILDERS.matches?(node, frame) && node.args.all? { |argument| !tracer.reach(argument, frame) || prefixed?(tracer, argument, frame, depth + 1) }
+    else
+      false
+    end
+  end
+
+  private def after_text?(pieces : Array(Crystal::ASTNode), index : Int32) : Bool
+    text = pieces[index - 1]? if index > 0
+    text.is_a?(Crystal::StringLiteral) && !text.value.empty? && !text.value.ends_with?(ROOT_FOLDER)
   end
 
   private def collect(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced), seen : Set(UInt64), depth : Int32) : Nil
