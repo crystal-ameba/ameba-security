@@ -17,8 +17,6 @@ module Ameba::Rule::Security
   # other rules, and so are cookies set through `response.cookies`. With
   # default settings only request data in a sensitive header is reported.
   #
-  # The rule is disabled by default, see Accuracy in the README.
-  #
   # For example, this is considered invalid:
   #
   # ```
@@ -53,7 +51,6 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows writing request data into response headers that decide how the response is handled"
       min_confidence :high, as: Confidence
-      enabled false
       headers %w[Content-Type Content-Disposition Refresh X-Accel-Redirect X-Sendfile Set-Cookie], as: Array(String)
       sanitizers %w[URI.encode_path_segment URI.encode_www_form URI.encode_path HTTP::Params.encode], as: Array(String)
       extra_sources [] of String, as: Array(String)

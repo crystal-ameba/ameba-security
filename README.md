@@ -7,7 +7,7 @@ Security rules for the [Ameba](https://github.com/crystal-ameba/ameba) linter.
 
 The rules were chosen from an audit of 121 open-source Crystal projects and 58 past security fixes ([summary](https://github.com/crystal-ameba/ameba/pull/875#issuecomment-7445215651)).
 
-On open-source web apps, 8 of 10 findings shown by default were worth acting on ([how this was measured](#accuracy)).
+On open-source Crystal projects, 6 of 10 findings shown by default are worth acting on ([how this was measured](#accuracy)).
 
 ## Installation
 
@@ -51,38 +51,38 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 | Rule | What it flags | Default |
 |---|---|---|
-| `ArchiveEntryPath` | Files written under names taken from archive entries | on |
+| `ArchiveEntryPath` | Files written under names taken from archive entries | off |
 | `BidiControlCharacter` | Bidirectional control characters in source text | on |
 | `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` | off |
 | `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on |
-| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | off |
+| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on |
 | `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on |
-| `HtmlStringInterpolation` | Unescaped values put into HTML strings | off |
+| `HtmlStringInterpolation` | Unescaped values put into HTML strings | on |
 | `HttpClientWithoutTimeouts` | HTTP clients that can wait forever | off |
-| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | off |
+| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on |
 | `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on |
 | `OpenRedirect` | Redirects to a target that comes from request data | on |
 | `PathTraversal` | File paths built from request data | on |
 | `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off |
 | `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on |
 | `RegexInterpolation` | Regular expressions built from an unescaped value | off |
-| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off |
-| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | off |
+| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on |
+| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on |
 | `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on |
 | `ShellCommandInterpolation` | Values interpolated into shell commands | on |
 | `SqlInterpolation` | Values interpolated into SQL strings | on |
 | `StaticFileHandlerListing` | Static file handlers that list directory contents | off |
 | `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on |
-| `TlsVerificationDisabled` | TLS certificate verification turned off | off |
+| `TlsVerificationDisabled` | TLS certificate verification turned off | on |
 | `UnanchoredHostRegex` | Host checks with a pattern that is not anchored | off |
 | `UnboundedRequestBodyRead` | Request body read without a size limit | off |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off |
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on |
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off |
-| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | on |
+| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off |
 
-Ten rules are off because they are for audits: their findings have medium or low confidence and need more review. Six are off because fewer than two in three of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Ten rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: an unsafe example, the safe replacement, its options and a CWE reference.
 
@@ -100,39 +100,29 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-Measured at `8bcf4bd` on 1,058 open-source Crystal web apps from a GitHub search, with default settings.
+Measured on 5,545 open-source Crystal projects with a commit since 2025: 422 findings in 154 projects. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 
-| Rule | Findings reviewed | Worth acting on | Default |
-|---|---|---|---|
-| `ShellCommandInterpolation` | 11 | 11 (100%) | on |
-| `TimingUnsafeComparison` | 41 | 38 (93%) | on |
-| `ServerSideRequestForgery` | 5 | 4 (80%) | on |
-| `SqlInterpolation` | 20 | 15 (75%) | on |
-| `OpenRedirect` | 16 | 12 (75%) | on |
-| `PathTraversal` | 43 | 29 (67%) | on |
-| `SecretEnvFallback` | 33 | 17 (52%) | off |
-| `EcrUnescapedOutput` | 116 | 56 (48%) | off |
-| `HtmlStringInterpolation` | 7 | 3 (43%) | off |
-| `TlsVerificationDisabled` | 8 | 2 (25%) | off |
-| `ResponseHeaderInjection` | 5 | 1 (20%) | off |
-| `JwtUnverifiedDecode` | 5 | 0 (0%) | off |
-| `ArchiveEntryPath` | 3 | 2 | on |
-| `CorsCredentialsWithAnyOrigin` | 2 | 1 | on |
-| `BidiControlCharacter` | 1 | 1 | on |
-| `ExceptionDetailsInResponse` | 1 | 1 | on |
-| `LowBcryptCost` | 1 | 1 | on |
-| `RawHtmlOutput`, `UnsanitizedMarkdown`, `WeakCipher` | 0 | | on |
-| All rules on by default | 144 | 115 (80%) | |
+| Rule | Measured | After the fixes |
+|---|---|---|
+| `BidiControlCharacter` | 11 of 11 | 11 of 11 |
+| `TlsVerificationDisabled` | 34 of 54 | 33 of 40 |
+| `EcrUnescapedOutput` | 41 of 176 | 9 of 12 |
+| `OpenRedirect` | 8 of 11 | 8 of 11 |
+| `TimingUnsafeComparison` | 29 of 49 | 29 of 46 |
+| `SecretEnvFallback` | 16 of 43 | 16 of 26 |
+| `PathTraversal` | 6 of 21 | 6 of 18 |
+| `HtmlStringInterpolation` | 1 of 5 | 1 of 4 |
+| `JwtUnverifiedDecode` | 1 of 10 | 1 of 6 |
+| `ArchiveEntryPath` | 3 of 13 | off |
+| `WeakCipher` | 0 of 12 | off |
+| Rules with fewer than 5 findings | 5 of 17 | 5 of 17 |
+| All | 155 of 422 (37%) | 119 of 191 (62%) |
 
-- A rule is on by default while two in three of its reviewed findings are worth acting on. A rule with fewer than 5 findings is not judged.
-- One AI reviewer read each finding in its code. No person checked the verdicts.
-- 318 of 665 findings were reviewed: a copied line counts once, at most 5 per rule come from one app, and the two rules with the most findings were partly sampled at random.
-- A web app is a project with a build target and a web framework among its dependencies. Copies of Invidious and one app that is vulnerable on purpose were left out.
-- Some of the apps may have been used while the rules were written.
-- The audit rules were not measured.
-- An earlier check with two AI reviewers on 298 web apps gave 129 of 217 (59%) for the 20 rules that were on then.
-
-These numbers say how often a finding is right. How many weaknesses the rules miss was not measured.
+- "After the fixes" counts the same findings again with the rules as they are now. It is not a new measurement.
+- A finding is worth acting on when someone other than the operator can reach the weakness. A value that only an admin can write does not count.
+- 30 of the 33 `TlsVerificationDisabled` findings are in one project.
+- Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
+- The audit rules were not measured, and neither was how many weaknesses the rules miss.
 
 ## Configuration
 
@@ -160,7 +150,7 @@ Request data comes from the usual request objects, such as `params`, `cookies`, 
 
 A clean run does not prove that the code is safe. The rules skip:
 
-- Spec files, and test, example, sample and benchmark folders.
+- Spec and `_test.cr` files, and test, example, sample, demo, script and benchmark folders.
 - Code inside macros. Only `BidiControlCharacter` looks there.
 - Values passed from one method or file to another. Only `SqlInterpolation` follows an argument into other methods of the project, and `ShellCommandInterpolation` into methods of the same file.
 - Migration folders (`SqlInterpolation`) and files named after a development or test environment, such as `development.cr` (`SecretEnvFallback`).

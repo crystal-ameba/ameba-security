@@ -18,6 +18,8 @@ module Ameba::Rule::Security
   # call that also acts on folders, such as `FileUtils.cp_r`: the base name of
   # an entry can be `..`.
   #
+  # The rule is disabled by default, see Accuracy in the README.
+  #
   # For example, this is considered invalid:
   #
   # ```
@@ -54,6 +56,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows writing files under names taken from archive entries"
       min_confidence :high, as: Confidence
+      enabled false
       sanitizers Support::PathChecks::DEFAULT_SANITIZERS.dup, as: Array(String)
     end
 
