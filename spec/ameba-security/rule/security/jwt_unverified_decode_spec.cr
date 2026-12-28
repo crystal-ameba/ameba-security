@@ -559,6 +559,74 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "a token that is verified in another way" do
+      it "reads a token passed by name" do
+        expect_no_issues medium, <<-CRYSTAL
+          def run(token)
+            header = JWT.decode(token: token, verify: false)[1]
+            JWT.decode(token: token, key: key(header), algorithm: JWT::Algorithm::RS256)
+          end
+          CRYSTAL
+      end
+
+      it "lowers the level when a key set validates the same token" do
+        expect_no_issues medium, <<-CRYSTAL
+          def run(token)
+            claims, header = JWT.decode(token, verify: false)
+            keys.validate(token, issuer: issuer)
+          end
+          CRYSTAL
+      end
+
+      it "keeps the level when the key set validates another token" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          def run(token, other)
+            claims, header = JWT.decode(token, verify: false)
+                           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            keys.validate(other)
+          end
+          CRYSTAL
+      end
+
+      it "keeps the level for a validate call without a receiver" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          def run(token)
+            claims, header = JWT.decode(token, verify: false)
+                           # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            validate(token)
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "a call that keeps only the header" do
+      it "reports the header taken by index at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          header = JWT.decode(token, verify: false)[1]
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: no_verify
+          header = JWT.decode(token, verify: false)[1]
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "reports an unused payload at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          _, header = JWT.decode(token, verify: false)
+          _payload, kept = JWT.decode(token, verify: false)
+          CRYSTAL
+      end
+
+      it "keeps the level when the payload is taken" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          payload = JWT.decode(token, verify: false)[0]
+                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          claims, _ = JWT.decode(token, verify: false)
+                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+    end
+
     describe "a decoder of the project" do
       reported = ->(code : String, files : Hash(String, String)) do
         source = Ameba::Source.new(code, "src/login.cr")
@@ -569,6 +637,18 @@ module Ameba::Rule::Security
 
       it "allows a call to the JWT.decode that the project declares" do
         reported.call("header, payload = JWT.decode(token)", own).should be_empty
+      end
+
+      it "lowers the level when a method of the project verifies the token" do
+        verifier = {"src/verifier.cr" => "def checked(token, key)\n  JWT.decode(token, key, JWT::Algorithm::HS256)\nend\n"}
+        code = "def run(token)\n  claims, header = JWT.decode(token, verify: false)\n  checked(token, key)\nend\n"
+        reported.call(code, verifier).should be_empty
+      end
+
+      it "keeps the level when the method of the project does not verify" do
+        reader = {"src/reader.cr" => "def checked(token, key)\n  JWT.decode(token, verify: false)\nend\n"}
+        code = "def run(token)\n  claims, header = JWT.decode(token, verify: false)\n  checked(token, key)\nend\n"
+        reported.call(code, reader).should eq [no_verify]
       end
 
       it "flags the call when the project declares no such method" do
