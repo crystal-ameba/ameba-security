@@ -267,6 +267,7 @@ module Ameba::Security::Flow
         handed_in_at_sink("module Tool\n  def params\n  end\n\n  def run\n    sink(params)\n  end\nend").should be_true
         kind_at_sink("module Tool\n  def files\n  end\n\n  def run\n    sink(files)\n  end\nend").should be_nil
         kind_at_sink("module Tool\n  def run\n    sink(files)\n  end\nend").should eq Roots::Kind::Parameters
+        kind_at_sink("module Tool\n  def self.run\n    sink(files)\n  end\nend").should be_nil
       end
 
       it "tells an own method that is request data only by its name" do

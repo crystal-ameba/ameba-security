@@ -19,8 +19,9 @@ module Ameba::Rule::Security
   #
   # `File.basename` only keeps the last segment: it can still return `..`, so
   # it is accepted for calls on a single file and not for calls on a folder or
-  # a whole tree. Helper names such as `sanitize_filename` are a project
-  # convention: add yours to `Sanitizers`.
+  # a whole tree. The `tempfile` of an upload is a file that the server made,
+  # so its path is not reported. Helper names such as `sanitize_filename` are a
+  # project convention: add yours to `Sanitizers`.
   #
   # For example, this is considered invalid:
   #
@@ -47,7 +48,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   ExtraSinks: []
   #   ExtraSources: []
-  #   Sanitizers: [File.extname, extension, UUID.new, UUID.parse?, File.basename, basename, stem]
+  #   Sanitizers: [File.extname, extension, UUID.new, UUID.parse?, tempfile, File.basename, basename, stem]
   # ```
   #
   # Reference: [CWE-22](https://cwe.mitre.org/data/definitions/22.html)

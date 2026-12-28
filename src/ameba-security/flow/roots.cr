@@ -195,9 +195,15 @@ module Ameba::Security::Flow
       return instance_kind(variable, frame, depth) if variable
       return method_kind(call, frame) if frame.own_method?(call)
 
-      return Kind::Parameters if call.name.in?(CONTROLLER_ACCESSORS)
+      return Kind::Parameters if call.name.in?(CONTROLLER_ACCESSORS) && !class_method?(frame)
 
       name_kind(call.name)
+    end
+
+    # An accessor of a controller is a method of the instance, so a class method does not reach it.
+    private def self.class_method?(frame : Frame) : Bool
+      scope = frame.root.node
+      scope.is_a?(Crystal::Def) && !scope.receiver.nil?
     end
 
     private def self.method_kind(call : Crystal::Call, frame : Frame) : Kind?

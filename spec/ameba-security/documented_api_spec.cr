@@ -291,7 +291,7 @@ module DocumentedApi
     methods_of(Support::PathChecks::BUILDERS),
     methods_of(Support::PathChecks::CONSTRUCTORS),
     methods_of(Support::PathChecks::BASE_NAMES, "Path"),
-    methods_of(Support::PathChecks::DEFAULT_SANITIZERS, "Path"),
+    methods_of(Support::PathChecks::DEFAULT_SANITIZERS - Support::PathChecks::UPLOAD_MEMBERS, "Path"),
     methods_of(Support::CheckedValues::MEMBER_METHOD),
     methods_of(Support::CheckedValues::LIST_METHODS),
     methods_of(Support::CheckedValues::PATTERN_METHODS),

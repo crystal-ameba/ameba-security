@@ -289,6 +289,15 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows the temp file of an upload" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          upload = env.params.files["data"]
+          File.read(upload.tempfile.path)
+          path = upload.tempfile.path
+          File.open(path) { |io| io.gets_to_end }
+          CRYSTAL
+      end
+
       it "ignores a file name on another value" do
         expect_no_issues subject, <<-'CRYSTAL'
           file = Dir.new("data")
