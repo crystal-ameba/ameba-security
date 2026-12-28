@@ -2,15 +2,16 @@ module Ameba::Rule::Security
   # A rule that disallows an HTTP client that can wait forever.
   #
   # The standard client has no timeouts unless the code sets them, so one slow
-  # server can hold a fiber, and the request it serves, for good. A client
-  # created with `HTTP::Client.new` is accepted when the variable that holds it
-  # (or the block parameter) gets both `connect_timeout=` and `read_timeout=`;
-  # the message names the missing one. The class-level calls such as
-  # `HTTP::Client.get` cannot take timeouts at all and are reported.
+  # server can hold a fiber, and the request it serves, for good.
   #
-  # This is an audit rule and is disabled by default. Every finding has low
-  # confidence, and an enabled rule shows them all. A client reached through
-  # `include HTTP` (written as `Client`) is not covered.
+  # - Low: a client from `HTTP::Client.new` that does not get both
+  #   `connect_timeout=` and `read_timeout=`, and a class-level call such as
+  #   `HTTP::Client.get`, which cannot take timeouts.
+  #
+  # A client reached through `include HTTP` (written as `Client`) is not
+  # covered.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

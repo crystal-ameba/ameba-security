@@ -4,20 +4,15 @@ module Ameba::Rule::Security
   # A rule that disallows using request data as the address of an outbound HTTP request.
   #
   # The server then fetches whatever address the client names, including
-  # internal services. Class-level calls of `HTTP::Client`, `Crest` and `Halite`
-  # are checked with the verbs each documents, also the Halite chains that end
-  # in a verb (`Halite.headers(...).get(url)`) and a `URI` built from request
-  # data. Calls on a client object are not covered. Request data after a fixed
-  # host is not reported. A host is fixed when it is a literal, a constant or a
-  # setting and is followed by `/`, `?` or `#`. The result of another method
-  # that gets no request data is trusted as a host, and so is an instance
-  # variable that another method sets.
+  # internal services.
   #
-  # With default settings request data that is seen reaching the address is
-  # reported. A value that went through a project method, or into a `gsub`
-  # replacement, is reported at medium confidence ("may"). When the method
-  # checks the value or its host before the call, the level drops one step,
-  # because such a check may still let private addresses through.
+  # - High: request data reaches the address.
+  # - Medium: the value went through a project method or a `gsub` replacement.
+  #
+  # A value or host that the method checks before the call is reported one
+  # level lower. Request data after a fixed host is not reported. Class-level
+  # calls of `HTTP::Client`, `Crest` and `Halite` and a `URI` built from
+  # request data are checked; calls on a client object are not.
   #
   # For example, this is considered invalid:
   #

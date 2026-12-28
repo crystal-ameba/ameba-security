@@ -3,16 +3,16 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows building a regular expression from an unescaped value.
   #
-  # A value with pattern characters changes what the expression matches. A
-  # piece is accepted when it is a constant, a number, wrapped in
-  # `Regex.escape`, built with `Regex.union` or the `source` of another regex
-  # (on any receiver: the rule does not check where that regex came from).
+  # A value with pattern characters changes what the expression matches.
   #
-  # A value that comes from request data has medium confidence, request data
-  # that went through a method the rule cannot see into has low confidence,
-  # and any other unsafe value has low confidence. This is an audit rule and is
-  # disabled by default. Once enabled it reports request data; set
-  # `MinConfidence: Low` to see every report.
+  # - Medium: request data.
+  # - Low: request data that went through a method the rule cannot see into,
+  #   and any other unsafe value.
+  #
+  # A piece is accepted when it is a constant, a number, wrapped in
+  # `Regex.escape`, built with `Regex.union` or the `source` of another regex.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

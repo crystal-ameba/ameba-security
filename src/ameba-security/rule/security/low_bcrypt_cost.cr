@@ -1,14 +1,12 @@
 module Ameba::Rule::Security
   # A rule that disallows a bcrypt cost that is too low for password hashing.
   #
-  # The cost sets how slow `Crypto::Bcrypt` is, and its documentation says to
-  # use the highest cost the application can bear. The default `MinCost` is 10,
+  # The cost sets how slow `Crypto::Bcrypt` is. The default `MinCost` of 10 is
   # the lowest work factor that the OWASP password storage guidance accepts for
-  # bcrypt; the `DEFAULT_COST` of the standard library is 11 (valid costs are 4
-  # to 31). Only a
-  # cost written as a number literal, or as a constant of the same file that
-  # holds one, is checked. A cost below the minimum is reported at high
-  # confidence, so it shows with default settings.
+  # bcrypt.
+  #
+  # - High: a cost below `MinCost`, written as a number literal or as a
+  #   constant of the same file that holds one.
   #
   # For example, this is considered invalid:
   #

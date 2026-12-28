@@ -4,25 +4,17 @@ module Ameba::Rule::Security
   # A rule that disallows interpolating unescaped values into HTML strings.
   #
   # Markup built in a string has no template engine that could escape the
-  # values. A value that holds markup or a quote breaks out of the page text
-  # or of an attribute, so it has to be escaped when it is put in the string.
-  # A string counts as HTML when a value follows a tag of the HTML standard or
-  # a custom element (a name with a hyphen). Interpolation, `+`, the `%`
-  # operator, `sprintf` and `join` on an array literal are followed;
-  # `String.build` and `<<` chains are not.
+  # values, so a value that holds markup or a quote breaks out of the page text
+  # or of an attribute.
   #
-  # With default settings the rule reports request data only (the raw path,
-  # query and method and the `Host` and `User-Agent` headers of the visitor's
-  # own request, and request data that went through a method the rule cannot see
-  # into, are medium). Any other unescaped value is low, so `MinConfidence: Low`
-  # turns the rule into an audit of every string that builds HTML. `to_json` is
-  # not an HTML escape, so it has the level of the value it is called on, and a
-  # value escaped with `HTML.escape` inside a script block is reported one level
-  # lower.
+  # - High: request data.
+  # - Medium: request data that went through a method the rule cannot see into,
+  #   and the raw path, query, method, `Host` and `User-Agent` of the request.
+  # - Low: any other unescaped value.
   #
-  # The names in `EscapeHelpers`, `RouteHelperSuffixes` and
-  # `SafeNames` are common naming conventions, not standard library methods:
-  # a project can change them.
+  # A string counts as HTML when a value follows an HTML tag or a custom
+  # element. `String.build` and `<<` chains are not followed. `to_json` is not
+  # an HTML escape, and `HTML.escape` is not enough inside a script block.
   #
   # For example, this is considered invalid:
   #

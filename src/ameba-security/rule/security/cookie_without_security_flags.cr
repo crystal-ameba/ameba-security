@@ -2,19 +2,19 @@ module Ameba::Rule::Security
   # A rule that disallows cookies that are created without `secure` or `http_only`.
   #
   # Without `http_only` a script on the page can read the cookie. Without
-  # `secure` the browser also sends it over plain HTTP. A flag given as a
-  # variable or a call counts as set, and so does `secure=` or `http_only=`
-  # on the variable that holds the cookie. `HTTP::Cookie.new` and
-  # `response.cookies["name"] = "value"` (which makes a cookie without flags) are checked. A cookie whose name is
-  # a string literal, or a constant that holds one, with a sensitive word in it
-  # has medium confidence, any other cookie has low confidence. This is an
-  # audit rule and is disabled by default. Once enabled it reports cookies with
-  # sensitive names; set `MinConfidence: Low` for all cookies. A cookie with an
-  # empty value only clears an old cookie and is not reported. A raw `Set-Cookie`
-  # header string is not checked. A sensitive name of up to three letters has to
-  # end a word of the cookie name: `sid` matches `connect.sid`, not `sidebar`. A
-  # cookie that a client puts in its own request (`request.cookies << cookie`,
-  # `add_request_headers`, `to_cookie_header`) is not reported.
+  # `secure` the browser also sends it over plain HTTP.
+  #
+  # - Medium: a cookie whose name is a literal with a word from
+  #   `SensitiveNames`. A word of up to three letters has to end a word of the
+  #   name: `sid` matches `connect.sid`, not `sidebar`.
+  # - Low: any other cookie.
+  #
+  # `HTTP::Cookie.new` and `response.cookies["name"] = "value"` are checked. A
+  # flag given as a variable or a call counts as set. A cookie with an empty
+  # value, a cookie that a client puts in its own request and a raw
+  # `Set-Cookie` header are not reported.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #
