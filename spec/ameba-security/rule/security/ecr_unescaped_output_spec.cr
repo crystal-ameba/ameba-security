@@ -402,8 +402,8 @@ module Ameba::Rule::Security
     end
 
     describe "contexts" do
-      it "flags a stored text field in an attribute at high confidence" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+      it "flags a stored text field in an attribute at medium confidence" do
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <meta content="<%= profile.description %>">
                            # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           <meta content="<%= post.title %>">
@@ -411,22 +411,30 @@ module Ameba::Rule::Security
           ECR
       end
 
+      it "hides a stored text field by default" do
+        expect_no_issues subject, <<-ECR, path: path
+          <meta content="<%= post.title %>">
+          <h1><%= post.title %></h1>
+          <script>var title = '<%= photo.title %>';</script>
+          ECR
+      end
+
       it "flags a value in a single quoted attribute" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <a title='<%= photo.title %>'>
                       # ^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
       it "flags a value after a closed attribute and a new one" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <a class="x" title="<%= item.name %>">
                                 # ^^^^^^^^^ error: %{msg}
           ECR
       end
 
       it "flags a text field in a tag without quotes" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <option value=<%= user.name %>>
                           # ^^^^^^^^^ error: %{msg}
           <option <%= post.title %>>
@@ -447,8 +455,8 @@ module Ameba::Rule::Security
           ECR
       end
 
-      it "flags a text field of an object in text at high confidence" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+      it "flags a text field of an object in text at medium confidence" do
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= post.title %></h1>
                 # ^^^^^^^^^^ error: %{msg}
           <h1><%= user.name %></h1>
@@ -461,21 +469,21 @@ module Ameba::Rule::Security
       end
 
       it "flags a text field of an object read by key" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= photo["title"] %></h1>
                 # ^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
       it "flags a text field of an object after a string transformation" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= post.title.to_s.strip %></h1>
                 # ^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
       end
 
       it "flags a text field of a record that is looked up" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <h1><%= Post.find(id).title %></h1>
                 # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           ECR
@@ -554,7 +562,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a value in a script block" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <script>var title = '<%= photo.title %>';</script>
                                  # ^^^^^^^^^^^ error: %{msg}
           ECR
@@ -841,7 +849,7 @@ module Ameba::Rule::Security
       end
 
       it "treats a fallback with a text field side as a text field" do
-        expect_issue subject, <<-ECR, path: path, msg: msg
+        expect_issue medium, <<-ECR, path: path, msg: msg
           <p><%= "none" || user.name %></p>
                # ^^^^^^^^^^^^^^^^^^^ error: %{msg}
           <p><%= user.name || user.login %></p>
