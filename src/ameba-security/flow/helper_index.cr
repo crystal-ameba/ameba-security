@@ -60,7 +60,7 @@ module Ameba::Security::Flow
 
     private def detection : Bool
       text = @text
-      text.nil? || (@options.hint_matches?(text) && @options.candidate_in?(@ast))
+      text.nil? || (@options.candidate_in?(@ast) && @options.hint_matches?(text))
     end
   end
 end

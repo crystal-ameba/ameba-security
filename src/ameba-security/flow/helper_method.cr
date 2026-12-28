@@ -10,13 +10,18 @@ module Ameba::Security::Flow
     getter parameters : Array(HelperParameter)
     getter splat_index : Int32?
     getter places = Hash(String, HelperPlace).new
+    @type_segments : Array(String)?
 
     def self.type_ends_with?(type : String?, names : Array(String)) : Bool
-      segments = type.try(&.split(TYPE_SEPARATOR))
+      ends_with?(type.try(&.split(TYPE_SEPARATOR)), names)
+    end
+
+    def self.ends_with?(segments : Array(String)?, names : Array(String)) : Bool
       !segments.nil? && segments.size >= names.size && segments.last(names.size) == names
     end
 
     def initialize(@name, @type_name, @path, @class_method : Bool, @parameters, @splat_index)
+      @type_segments = type_name.try(&.split(TYPE_SEPARATOR))
     end
 
     def parameter_names : Array(String)
@@ -36,7 +41,7 @@ module Ameba::Security::Flow
     end
 
     def in_type?(names : Array(String)) : Bool
-      HelperMethod.type_ends_with?(type_name, names)
+      HelperMethod.ends_with?(@type_segments, names)
     end
 
     def reaches(call : Crystal::Call, below : Int32) : Array(HelperReach)
