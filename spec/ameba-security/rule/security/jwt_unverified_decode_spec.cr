@@ -559,6 +559,24 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "a decoder of the project" do
+      reported = ->(code : String, files : Hash(String, String)) do
+        source = Ameba::Source.new(code, "src/login.cr")
+        with_project(JwtUnverifiedDecode.new, files).test(source)
+        source.issues.map(&.message)
+      end
+      own = {"src/jwt.cr" => "module JWT\n  def self.decode(token : String)\n    token.split('.')\n  end\nend\n"}
+
+      it "allows a call to the JWT.decode that the project declares" do
+        reported.call("header, payload = JWT.decode(token)", own).should be_empty
+      end
+
+      it "flags the call when the project declares no such method" do
+        reported.call("JWT.decode(token)", Hash(String, String).new).should eq [no_algorithm]
+        reported.call("JWT.decode(token)", {"src/jwt.cr" => "module Codec\n  def self.decode(token : String)\n  end\nend\n"}).should eq [no_algorithm]
+      end
+    end
+
     describe "skipped code" do
       it "skips spec files" do
         expect_no_issues subject, <<-CRYSTAL, path: "src/thing_spec.cr"
