@@ -7,7 +7,7 @@ Security rules for the [Ameba](https://github.com/crystal-ameba/ameba) linter.
 
 The rules were chosen from an audit of 121 open-source Crystal projects and 58 past security fixes ([summary](https://github.com/crystal-ameba/ameba/pull/875#issuecomment-7445215651)).
 
-On open-source Crystal projects, 6 of 10 findings shown by default are worth acting on ([how this was measured](#accuracy)).
+On open-source Crystal projects, 2 of 3 findings shown by default are worth acting on ([accuracy per rule](#accuracy)).
 
 ## Installation
 
@@ -100,29 +100,29 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-Measured on 5,545 open-source Crystal projects with a commit since 2025: 422 findings in 154 projects. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
+How often a finding that is shown by default is worth acting on, and what the other findings mostly are:
 
-| Rule | Measured | After the fixes |
+| Rule | Worth acting on | The others are mostly |
 |---|---|---|
-| `BidiControlCharacter` | 11 of 11 | 11 of 11 |
-| `TlsVerificationDisabled` | 34 of 54 | 33 of 40 |
-| `EcrUnescapedOutput` | 41 of 176 | 9 of 12 |
-| `OpenRedirect` | 8 of 11 | 8 of 11 |
-| `TimingUnsafeComparison` | 29 of 49 | 29 of 43 |
-| `SecretEnvFallback` | 16 of 43 | 16 of 22 |
-| `PathTraversal` | 6 of 21 | 6 of 16 |
-| `HtmlStringInterpolation` | 1 of 5 | 1 of 4 |
-| `JwtUnverifiedDecode` | 1 of 10 | 1 of 2 |
-| `ArchiveEntryPath` | 3 of 13 | off |
-| `WeakCipher` | 0 of 12 | off |
-| Rules with fewer than 5 findings | 5 of 17 | 5 of 14 |
-| All | 155 of 422 (37%) | 119 of 175 (68%) |
+| `BidiControlCharacter` | 11 of 11 | |
+| `TlsVerificationDisabled` | 33 of 40 | A peer that is checked another way (pinned fingerprint, pre-shared key), a tool that turns the check off on purpose |
+| `EcrUnescapedOutput` | 9 of 12 | A number, a value that is escaped by hand |
+| `OpenRedirect` | 8 of 11 | A target that a method of the project checks |
+| `TimingUnsafeComparison` | 29 of 43 | Local tools and clients, CSRF tokens |
+| `SecretEnvFallback` | 16 of 22 | A secret that the program never uses |
+| `PathTraversal` | 6 of 16 | A value that is checked or looked up in another method |
+| `HtmlStringInterpolation` | 1 of 4 | A value that is checked in another method |
+| `JwtUnverifiedDecode` | 1 of 2 | |
+| Other rules, fewer than 5 findings each | 5 of 14 | |
+| All | 119 of 175 (68%) | |
 
-- "After the fixes" counts the same findings again with the rules as they are now. It is not a new measurement.
-- A finding is worth acting on when someone other than the operator can reach the weakness. A value that only an admin can write does not count.
+- Measured on 5,545 open-source Crystal projects with a commit since 2025. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
+- Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
+- The reviewers read the 422 findings of an earlier version. The table counts the ones that this version still shows.
 - 30 of the 33 `TlsVerificationDisabled` findings are in one project.
+- `ArchiveEntryPath` (3 of 13) and `WeakCipher` (0 of 12) are off by default because of their numbers.
+- Not measured: the audit rules, and how many weaknesses the rules miss.
 - Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
-- The audit rules were not measured, and neither was how many weaknesses the rules miss.
 
 ## Configuration
 
