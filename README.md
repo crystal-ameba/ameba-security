@@ -5,9 +5,7 @@ Security rules for the [Ameba](https://github.com/crystal-ameba/ameba) linter.
 > [!WARNING]
 > This project is experimental. Rules, names and options can change without notice.
 
-The rules were chosen from an audit of 121 open-source Crystal projects and 58 past security fixes ([summary](https://github.com/crystal-ameba/ameba/pull/875#issuecomment-7445215651)).
-
-On open-source Crystal projects, 2 of 3 findings shown by default are worth acting on ([accuracy per rule](#rules)).
+The first rules came from an audit of 121 open-source Crystal projects and 58 past security fixes ([summary](https://github.com/crystal-ameba/ameba/pull/875#issuecomment-7445215651)). Which rules are on by default, and what they show, follows a measurement on 5,545 open-source Crystal projects: 2 of 3 findings shown by default are worth acting on ([accuracy per rule](#rules)).
 
 ## Installation
 
