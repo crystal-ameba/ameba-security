@@ -1,18 +1,17 @@
 module Ameba::Rule::Security
   # A rule that disallows reading a request body into memory without a size limit.
   #
-  # One large request can then use up the memory of the process. A full read
-  # (`gets_to_end`, `getb_to_end`, `IO.copy` without a limit argument) of the
-  # request body is reported. A body wrapped in `IO::Sized` is accepted. A
-  # comparison of the declared content length before the read lowers the
-  # level by one step only, because a chunked body has no usable length.
-  # Parsers that read the body themselves (`JSON.parse(body)`, `from_json`)
-  # are not reported, since the server has no size limit for bodies and that
-  # would mark nearly every handler.
+  # One large request can then use up the memory of the process.
   #
-  # This is an audit rule and is disabled by default. Once enabled it reports
-  # reads without a length check; `MinConfidence: Low` also shows the reads
-  # after a length check.
+  # - Medium: a full read of the request body (`gets_to_end`, `getb_to_end`,
+  #   `IO.copy` without a limit).
+  # - Low: the same after a comparison of the content length, which a chunked
+  #   body bypasses.
+  #
+  # A body wrapped in `IO::Sized` is accepted. Parsers that read the body
+  # themselves (`JSON.parse(body)`, `from_json`) are not reported.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

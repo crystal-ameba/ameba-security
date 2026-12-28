@@ -3,26 +3,21 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows host checks with a pattern that is not anchored.
   #
-  # A pattern for one site also matches a longer host that contains it, so the
-  # check lets more hosts through than intended. A host check needs an anchor
-  # at both ends. In Crystal `^` and `$` anchor the whole string unless the
-  # multi-line option is set (`$` still lets one trailing newline through), so
-  # `\A` and `\z` are the strict forms.
+  # A pattern for one site also matches a longer host that contains it. In
+  # Crystal `^` and `$` anchor the whole string unless the multi-line option is
+  # set (`$` still lets one trailing newline through), so `\A` and `\z` are the
+  # strict forms.
   #
-  # What the pattern is matched against decides the level. A value that is a
-  # host or an origin has medium confidence: `URI#host`, `URI#hostname`,
-  # `HTTP::Request#hostname`, the `Host`, `Origin` or `Referer` header, or a
-  # name from `HostNames` (naming conventions that a project can change).
-  # Request data of unknown meaning has low confidence, any other value of
-  # unknown meaning is not reported, and a part of the request that is not a
-  # host (the path or the query) is never reported. The checks are `=~`,
-  # `match`, `match!` and `matches?` (also through `try`), `case` branches and
+  # - Medium: the pattern is matched against a host or an origin: `URI#host`,
+  #   `URI#hostname`, `HTTP::Request#hostname`, the `Host`, `Origin` or
+  #   `Referer` header, or a name from `HostNames`.
+  # - Low: the pattern is matched against request data of unknown meaning.
+  #
+  # The checks are `=~`, `match`, `match!`, `matches?`, `case` branches and
   # `Regex.new` with a string literal. A pattern built by interpolation or
-  # `Regex.union`, and string tests such as `includes?`, are not checked.
+  # `Regex.union` is not checked.
   #
-  # This is an audit rule and is disabled by default. Once enabled it reports
-  # checks of a host or an origin; set `MinConfidence: Low` to also see request
-  # data of unknown meaning.
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

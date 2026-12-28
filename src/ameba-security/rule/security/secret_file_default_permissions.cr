@@ -4,17 +4,17 @@ module Ameba::Rule::Security
   # A rule that disallows creating files and folders that hold a secret with
   # default permissions.
   #
-  # `File.new`, `File.open` and `File.write` give a new file the mode
-  # `0o644` and `Dir.mkdir` gives a new folder `0o777` unless a permission is
-  # passed, so other local users can read what is stored. The rule looks at
-  # the name of the path: a variable, a method or a part of the path that
-  # holds a secret word. Secrets are found by naming convention: `SecretNames`
-  # and `NotSecretNames` hold words that a project can change. A permission
-  # is safe when it has no bit for group and others, whether it is written as
-  # a number, `File::Permissions.new` or a combination of the documented
-  # flags. A path built in another method is not followed. This is an audit
-  # rule and is disabled by default. Every finding has low confidence, and an
-  # enabled rule shows them all.
+  # `File.new`, `File.open` and `File.write` give a new file the mode `0o644`
+  # and `Dir.mkdir` gives a new folder `0o777`, so other local users can read
+  # what is stored.
+  #
+  # - Low: a path with a secret word in a variable, a method or a part of it,
+  #   created without a permission that excludes group and others.
+  #
+  # Secrets are found by name: `SecretNames` and `NotSecretNames` hold words
+  # that a project can change. A path built in another method is not followed.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

@@ -6,24 +6,18 @@ module Ameba::Rule::Security
   # A rule that disallows building file paths from request data.
   #
   # A request value or an uploaded file name that reaches a file-system call
-  # can point outside the intended folder when it holds `..` segments. With
-  # default settings the rule reports request data that is seen reaching a
-  # call that reads, writes, deletes, moves or lists, when the path is not
-  # reduced to a base name and the value is not checked before the call.
-  # Calls that only test for existence or read metadata are reported with
-  # medium confidence, a value that only passed through a method the rule
-  # cannot see into is reported one level lower, and so is a value that is
-  # checked before the call. The calls come from `File`, `Dir` and `FileUtils`,
-  # and from `send_file` of Kemal (the path follows the context) and of Grip
-  # (called on the context, the path comes first).
+  # can point outside the intended folder when it holds `..` segments.
   #
-  # `File.basename` only keeps the last segment: it can still return `..`, so
-  # it is accepted for calls on a single file and not for calls on a folder or
-  # a whole tree. The `tempfile` and the `io` of an upload are a file that the
-  # server made, so its path is not reported. A value that follows other text
-  # in the same path component (`"#{UUID.random}_#{name}"`) is reported one
-  # level lower: the component cannot be `..`. Helper names such as `sanitize_filename` are a
-  # project convention: add yours to `ExtraSanitizers`.
+  # - High: request data reaches a call that reads, writes, deletes, moves or
+  #   lists.
+  # - Medium: request data reaches a call that only tests for existence or
+  #   reads metadata.
+  #
+  # A value that went through a method the rule cannot see into, that is
+  # checked before the call, or that follows other text in the same path
+  # component is reported one level lower. `File.basename` can still return
+  # `..`, so it is accepted only for a call on a single file. Add project
+  # helpers such as `sanitize_filename` to `ExtraSanitizers`.
   #
   # For example, this is considered invalid:
   #

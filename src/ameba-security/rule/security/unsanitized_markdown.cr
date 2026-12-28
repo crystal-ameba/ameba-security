@@ -4,25 +4,17 @@ module Ameba::Rule::Security
   # A rule that disallows rendering Markdown to HTML without sanitising it.
   #
   # The renderer lets raw HTML through by default, so rendered user text can
-  # run script in the browser of the reader. With `Markd::Options.new(safe: true)`
-  # it replaces raw HTML with a comment and drops links and images whose address
-  # starts with an unsafe protocol (`javascript:`, `vbscript:`, `file:`, `data:`
-  # except some image types). Output that is passed to a sanitizer, to
-  # `HTML.escape`, or that is rendered with `safe: true` is not reported. Options
-  # held in a constant or a local variable are followed, and so is `safe = true`
-  # set on them; positional arguments of the options are not read. A policy of the Sanitize
-  # library counts as a sanitizer when it is written as a chain that starts in the
-  # `Sanitize` namespace, or is held by a local, constant or instance variable
-  # assigned from such a chain; `ExtraSanitizers` holds project helpers.
-  # Output passed to `process` of any other value, such as a policy defined in
-  # another file, is reported one level lower: name the call in `ExtraSanitizers`
-  # (`POLICY.process`) when it is a sanitizer.
+  # run script in the browser of the reader.
   #
-  # With default settings the rule reports request data that reaches the renderer.
-  # Request data that went through a method the rule cannot see into is medium,
-  # any other source is medium, and Markdown read with `File.read` is low. Sources
-  # that are literals, constants or macro expressions are not reported. The
-  # `Markd::Parser` and `Markd::HTMLRenderer` pair is not covered.
+  # - High: request data reaches the renderer.
+  # - Medium: request data that went through a method the rule cannot see into,
+  #   and any other source that is not a literal or a constant.
+  # - Low: Markdown read with `File.read`.
+  #
+  # Output rendered with `safe: true`, or passed to `HTML.escape` or a policy
+  # of the Sanitize library, is not reported. Add project sanitizers to
+  # `ExtraSanitizers`. The `Markd::Parser` and `Markd::HTMLRenderer` pair is
+  # not covered.
   #
   # For example, this is considered invalid:
   #
@@ -36,8 +28,6 @@ module Ameba::Rule::Security
   # html = POLICY.process(Markd.to_html(params["body"]))
   # html = Markd.to_html(params["body"], Markd::Options.new(safe: true))
   # ```
-  #
-  # with `POLICY = Sanitize::Policy::HTMLSanitizer.common`.
   #
   # YAML configuration example:
   #

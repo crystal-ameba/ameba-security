@@ -4,18 +4,17 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows CORS responses that allow credentials for any origin.
   #
-  # A page on any site can then read answers that the browser fetched with
-  # the user's cookies. A method or block that sets `Access-Control-Allow-Credentials`
-  # to `"true"` and also sets `Access-Control-Allow-Origin` is checked. An origin
-  # value that comes from the request without a check has high confidence. The
-  # literal `"*"` has low confidence, because browsers reject it together
-  # with credentials, so it is a settings smell and not shown by default. An
-  # origin that went through a call the rule cannot see into, or that the
-  # method checks, has one level less. With default settings only an origin
-  # from the request is reported. Headers are found on `response.headers` (also
-  # through a local) and in a hash or named tuple literal that holds both
-  # header names, which is reported wherever it is written. Headers set in a
-  # helper method of another file are not followed.
+  # A page on any site can then read answers that the browser fetched with the
+  # user's cookies.
+  #
+  # - High: the origin comes from the request without a check.
+  # - Medium: the origin went through a call the rule cannot see into, or the
+  #   method checks it.
+  # - Low: the literal `"*"`, which browsers reject together with credentials.
+  #
+  # A method or block that sets both headers is checked, on `response.headers`
+  # or in a hash or named tuple literal. Headers set in a helper of another
+  # file are not followed.
   #
   # For example, this is considered invalid:
   #
