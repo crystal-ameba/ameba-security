@@ -74,6 +74,56 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "a keyed digest compared with a stored digest" do
+      it "reports a member of a looked-up record at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          def check(id, secret)
+            record = ApiKey.find!(id)
+            halt if record.digest != OpenSSL::HMAC.hexdigest(:sha512, secret, id)
+          end
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL
+          def check(id, secret)
+            record = find?(id)
+            return if record.nil?
+            ok = record.digest == OpenSSL::HMAC.hexdigest(:sha512, secret, id)
+               # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: #{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reads the member through a local" do
+        expect_no_issues subject, <<-CRYSTAL
+          def check(id, secret)
+            record = ApiKey.find_by(id: id).not_nil!
+            stored = record.digest
+            expected = OpenSSL::HMAC.hexdigest(:sha512, secret, id)
+            halt unless expected == stored
+          end
+          CRYSTAL
+      end
+
+      it "keeps the level for a member of a value that no lookup returned" do
+        expect_issue subject, <<-CRYSTAL, msg: msg_high
+          def check(entry, key, body)
+            expected = OpenSSL::HMAC.hexdigest(:sha256, key, body)
+            halt unless expected == entry.digest
+                      # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reads the lookup methods from the configuration" do
+        rule = TimingUnsafeComparison.from_yaml("LookupMethods: [load]")
+        expect_no_issues rule, <<-CRYSTAL
+          def check(id, secret)
+            record = Store.load(id)
+            halt if record.digest != OpenSSL::HMAC.hexdigest(:sha512, secret, id)
+          end
+          CRYSTAL
+      end
+    end
+
     describe "plain digests" do
       it "flags a digest class call at medium confidence" do
         expect_issue medium, <<-CRYSTAL, msg: msg

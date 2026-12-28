@@ -11,6 +11,9 @@ module Ameba::Rule::Security
   # The rule reports a keyed digest (`OpenSSL::HMAC`) or a request value
   # compared with a secret as high confidence, a plain digest as medium
   # confidence, and a comparison with a secret-like name as low confidence.
+  # A keyed digest compared with a member of a record that a lookup returned
+  # (`LookupMethods`, as in `key = ApiKey.find!(id)` and `key.digest`) is
+  # medium: the stored value is not chosen by the sender of the request.
   # A digest counts in its hex and Base64 forms too (`hexstring`,
   # `Base64.strict_encode`).
   # A secret is a value read from `ENV`, a constant or value with a secret
@@ -62,6 +65,7 @@ module Ameba::Rule::Security
   #   NotSecretNames: [ttl, max, limit, prefix, format, url, path, file, name, header, type, kind, id, size, length, count, email, issuer, audience, bytesize, line, method, host, scheme, version, origin, referer, accept, protocol]
   #   ChecksumNames: [checksum, sum, etag, e_tag, hsh, md5, sha1, sha256, sha512, fingerprint]
   #   IgnoredPathPattern: lexer|parser|scanner|syntax
+  #   LookupMethods: [find, find?, find!, find_by, find_by?, find_by!]
   #   ExtraSources: []
   # ```
   #
@@ -79,6 +83,7 @@ module Ameba::Rule::Security
       ], as: Array(String)
       checksum_names %w[checksum sum etag e_tag hsh md5 sha1 sha256 sha512 fingerprint], as: Array(String)
       ignored_path_pattern "lexer|parser|scanner|syntax"
+      lookup_methods %w[find find? find! find_by find_by? find_by!], as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
@@ -173,12 +178,32 @@ module Ameba::Rule::Security
     end
 
     private def pair_confidence(source, subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
-      return Confidence::High if keyed_digest?(subject, frame) && !Flow.constant?(other, frame)
+      return keyed_digest_confidence(other, frame) if keyed_digest?(subject, frame) && !Flow.constant?(other, frame)
       if confidence = request_against_secret(subject, other, frame)
         return confidence
       end
       return Confidence::Medium if plain_digest?(subject, frame) && comparable_with_digest?(other, frame)
       Confidence::Low if name_only?(source, subject, other, frame)
+    end
+
+    # The sender of the request does not choose the bytes of a digest that is stored with a record.
+    private def keyed_digest_confidence(other : Crystal::ASTNode, frame : Flow::Frame) : Confidence
+      stored = through_assignments(other, frame) { |value, scope| stored_member?(value, scope) }
+      stored ? Confidence::Medium : Confidence::High
+    end
+
+    private def stored_member?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      return false unless node.is_a?(Crystal::Call) && node.args.empty? && node.named_args.nil? && node.block.nil?
+
+      record = node.obj
+      record.is_a?(Crystal::Var) && frame.assignments(record.name).any? { |assignment| lookup?(assignment.value) }
+    end
+
+    private def lookup?(node : Crystal::ASTNode) : Bool
+      return lookup?(node.obj.as(Crystal::ASTNode)) if node.is_a?(Crystal::Call) && node.name.in?(PASSTHROUGH) && node.obj
+      return lookup?(node.left) if node.is_a?(Crystal::Or)
+
+      node.is_a?(Crystal::Call) && node.name.in?(lookup_methods)
     end
 
     private def name_only?(source, subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : Flow::Frame) : Bool
