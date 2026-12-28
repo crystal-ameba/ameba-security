@@ -84,7 +84,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 Ten rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
-`bin/ameba --describe Security/PathTraversal` explains a rule: an unsafe example, the safe replacement, its options and a CWE reference.
+`bin/ameba --describe Security/PathTraversal` explains a rule: what each confidence level reports, an unsafe example, the safe replacement, its options and a CWE reference.
 
 ## Confidence levels
 

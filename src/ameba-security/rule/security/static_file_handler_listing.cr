@@ -1,16 +1,18 @@
 module Ameba::Rule::Security
   # A rule that disallows static file handlers that list directory contents.
   #
-  # `HTTP::StaticFileHandler` shows the content of every folder it serves unless
-  # the code turns that off. Whether that matters depends on what the folder
-  # holds, which the rule cannot see, so this is an audit rule and is disabled
-  # by default. A handler created with fewer than three positional
-  # arguments and no `directory_listing` argument has medium confidence. An
-  # explicit `directory_listing: true`, or the Kemal setting `serve_static`
-  # with `"dir_listing" => true`, has low confidence. Kemal's own handler ignores
-  # the constructor argument and lists a folder only when `dir_listing` is on, which
-  # is off by default. A value that is not a literal is not reported, and a subclass
-  # of the handler is not followed.
+  # `HTTP::StaticFileHandler` shows the content of every folder it serves
+  # unless the code turns that off. Whether that matters depends on what the
+  # folder holds.
+  #
+  # - Medium: a handler created without a `directory_listing` argument.
+  # - Low: an explicit `directory_listing: true`, or the Kemal setting
+  #   `serve_static` with `"dir_listing" => true`.
+  #
+  # A value that is not a literal is not reported, and a subclass of the
+  # handler is not followed.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

@@ -2,15 +2,12 @@ module Ameba::Rule::Security
   # A rule that disallows bidirectional control characters in source text.
   #
   # These characters change the order in which an editor shows the text around
-  # them, so a reviewer can read other code than the compiler does. The parser
-  # still accepts them in comments, strings, characters, heredocs, symbols,
-  # regular expressions, percent literals and identifiers.
+  # them, so a reviewer can read other code than the compiler does.
   #
-  # The reported set is the embedding, override and isolate characters
-  # (U+202A to U+202E and U+2066 to U+2069). The left-to-right and
-  # right-to-left marks (U+200E, U+200F) and the Arabic letter mark (U+061C)
-  # are not reported. Findings have high confidence, so they show with default
-  # settings.
+  # - High: an embedding, override or isolate character (U+202A to U+202E,
+  #   U+2066 to U+2069).
+  #
+  # The marks U+200E, U+200F and U+061C are not reported.
   #
   # For example, this is considered invalid, where `<U+202E>` stands for the character itself:
   #

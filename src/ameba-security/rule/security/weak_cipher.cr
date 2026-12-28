@@ -3,12 +3,13 @@ module Ameba::Rule::Security
   #
   # ECB mode encrypts equal blocks of plain text to equal blocks of cipher
   # text. DES, Triple DES, RC2, RC5, IDEA, Blowfish and CAST work on 64-bit
-  # blocks, and RC4 has known breaks. Which ciphers are weak is security knowledge, not part of the
-  # Crystal documentation: the names follow the OpenSSL cipher list and are
-  # compared as whole parts of the name (`des`, `des3`, `rc2-cbc`, `ecb`).
-  # The name may be a string literal, a constant of the same file that holds
-  # one, or the branches of a ternary, and may be given as `name:`. Weak
-  # names are reported at high confidence, so they show with default settings.
+  # blocks, and RC4 has known breaks.
+  #
+  # - High: a weak name in `OpenSSL::Cipher.new`, given as a string literal, a
+  #   constant of the same file or the branches of a ternary.
+  #
+  # The names follow the OpenSSL cipher list and are compared as whole parts of
+  # the name (`des`, `des3`, `rc2-cbc`, `ecb`).
   #
   # The rule is disabled by default, see Accuracy in the README.
   #

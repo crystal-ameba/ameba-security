@@ -4,41 +4,19 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows building SQL from interpolated values.
   #
-  # Request data that is seen going into a SQL string is reported at any
-  # position, quoted or not, with high confidence. A call that passes request
-  # data to a method of the same project that builds its parameter into SQL by
-  # text is reported at the call, with high confidence when the data is seen
-  # directly and with medium confidence when it went through other calls. A
-  # call is matched to one method by its receiver and name, up to three
-  # methods deep; the project files are read from the project root that
-  # Ameba uses. A parameter that is first passed to another method, such as
-  # `quoted(name)`, is not followed into the SQL, even when that method
-  # belongs to the project. A value of unknown origin is reported with medium
-  # confidence, only between single quotes or as an element of a list that is
-  # quoted one by one, because only there the code itself builds the literal.
-  # With default settings only high confidence is reported; `MinConfidence:
-  # Medium` shows the rest. In an insert, the text after a `FORMAT` clause is
-  # data, not SQL, and is not reported. A string counts as SQL by its text, not by the
-  # call that receives it, and only interpolated strings are examined:
-  # `String.build`, `+` and `%` are not followed. Text that starts with a tag
-  # is markup, not SQL. Doubling quotes with `gsub` lowers the level by one
-  # step, since backslashes may still need escaping.
+  # A value that is built into the text of a query can change the query.
   #
-  # Request data that is checked before the string, in the same method or
-  # handler, is reported one level lower: a column name cannot be a query
-  # parameter, so an allow-list is the way to accept one. A check is a lookup
-  # in a list (`ALLOWED.includes?(sort)`) or a match with a pattern; for a
-  # list from the request it is one of them, or a conversion to a number, for
-  # each element in `all?`, `any?` or `none?`. Every part that is request data
-  # has to be checked. `==`, `empty?` and `starts_with?` do not count, and a
-  # condition has to let only the known values reach the string:
-  # `halt env, 400 if RESERVED.includes?(name)` lets all others through.
+  # - High: request data goes into a SQL string, or is passed to a method of
+  #   the project that builds its parameter into SQL by text.
+  # - Medium: the request data went through other calls first, or a value of
+  #   unknown origin is put between single quotes or into a list that is quoted
+  #   one by one.
   #
-  # The escape helpers of the PostgreSQL driver are known; add the helper of
-  # your own database layer to `ExtraSanitizers`.
-  # `IgnoredNames` lists names that hold identifiers and applies only to
-  # values of unknown origin. These are naming conventions that a project can
-  # change.
+  # Request data that is checked against an allow-list or a pattern before the
+  # string is reported one level lower. Only interpolated strings are examined:
+  # `String.build`, `+` and `%` are not followed. Add the escape helper of your
+  # database layer to `ExtraSanitizers`; `IgnoredNames` lists names that hold
+  # identifiers.
   #
   # For example, this is considered invalid:
   #

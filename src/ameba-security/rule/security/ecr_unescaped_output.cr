@@ -3,9 +3,19 @@ require "../../support/text_fields"
 module Ameba::Rule::Security
   # A rule that disallows printing unescaped values in HTML templates.
   #
-  # ECR writes `<%= value %>` as it is (the value is only converted with
-  # `to_s`), so a value that holds markup or a quote breaks out of the page
-  # text or of an attribute. The template has to escape it with `HTML.escape`.
+  # ECR writes `<%= value %>` as it is, so a value that holds markup or a quote
+  # breaks out of the page text or of an attribute.
+  #
+  # - High: request data.
+  # - Medium: request data that went through a method the rule cannot see into,
+  #   the raw path, query, method, `Host` and `User-Agent` of the request, a
+  #   value named like a text field (`TextFieldNames`), and any other value
+  #   inside an attribute or a script block.
+  # - Low: any other value in page text.
+  #
+  # `to_json` is not an HTML escape, and `HTML.escape` is not enough inside a
+  # script block. `EscapeHelpers`, `RouteHelperSuffixes`, `SafeNames` and
+  # `TextFieldNames` hold naming conventions that a project can change.
   #
   # For example, this is considered invalid:
   #
@@ -20,33 +30,6 @@ module Ameba::Rule::Security
   # <p>Results for <%= HTML.escape(params["q"]) %></p>
   # <meta name="description" content="<%= HTML.escape(user.bio) %>">
   # ```
-  #
-  # With default settings the rule reports request data. A value named like a
-  # text field, such as `post.title`, is medium, because the template does not
-  # show who can write the field. Any other
-  # value is medium inside an attribute or a script block and low in page text.
-  # A call without arguments on a constant, such as `Settings.name`, is not
-  # reported. Neither is `params.page` when the project declares each member
-  # `page` as a number or a boolean, such as `property page : Int32`. A
-  # dependency or a file in a test, example or sample folder with a member of the
-  # same name keeps the finding. A type that exists only in the `spec` folder is
-  # not read.
-  #
-  # The raw path, query and method and the `Host` and `User-Agent` headers of
-  # the visitor's own request are medium. Browsers percent-encode the raw path
-  # and query, and a link or a form on another site cannot set the request
-  # method, `Host` or `User-Agent` freely.
-  #
-  # `to_json` is not an HTML escape: the result keeps `<`, `>` and `'`, so
-  # it has the level of the value it is called on. `HTML.escape` is not
-  # enough inside a script block, where an escaped value is reported one level
-  # lower. Request data that went through a method the rule cannot see into
-  # is reported one level lower, with "may" in the message.
-  #
-  # The helper names in `EscapeHelpers` and `RouteHelperSuffixes`,
-  # the name endings in `SafeNames` and the `TextFieldNames` are common naming
-  # conventions, not standard library methods: a project can change them. Only
-  # `HTML.escape` and the URL encoders of the standard library are documented.
   #
   # YAML configuration example:
   #

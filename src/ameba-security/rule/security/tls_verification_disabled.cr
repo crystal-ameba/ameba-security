@@ -1,27 +1,19 @@
 module Ameba::Rule::Security
   # A rule that disallows turning off TLS certificate verification.
   #
-  # A client that does not verify the certificate of the server it talks to
-  # can be redirected to a different host without noticing. The rule reports
-  # `verify_mode =` with `OpenSSL::SSL::VerifyMode::NONE` (given directly, or
-  # through a constant, a local variable or a branch of a ternary of the same
-  # file), `OpenSSL::SSL::Context::Client.insecure` and
-  # `OpenSSL::SSL::Context::Client.from_hash` with `"verify_mode" => "none"`.
-  # With `NONE`, a client handshake continues whatever the result of checking
-  # the certificate of the server (`SSL_CTX_set_verify(3)` of OpenSSL), and
-  # `insecure` leaves out the `PEER` mode that `Context::Client.new` sets, so
-  # OpenSSL uses its default `NONE`. Code under a condition is reported at
-  # medium confidence, other code at high confidence. Code after a guard
-  # clause such as `return context if verify` is under a condition too.
-  # `insecure` is not reported when the same context gets another
-  # `verify_mode` in the same method. Code in a method whose
-  # name says that it is insecure on purpose is reported at medium confidence
-  # too: `OptInNamePattern` holds this naming convention, and a project can
-  # change it. Any other use of the `NONE` constant as a value, such as an
-  # argument to another method, is reported at medium confidence. A mode
-  # built with `VerifyMode.new` is not followed. Server contexts are not
-  # reported, because `NONE` is their normal default. With default settings
-  # the rule reports unconditional code outside such methods.
+  # A client that does not verify the certificate of the server it talks to can
+  # be redirected to a different host without noticing.
+  #
+  # - High: `verify_mode = OpenSSL::SSL::VerifyMode::NONE`,
+  #   `OpenSSL::SSL::Context::Client.insecure` or `Context::Client.from_hash`
+  #   with `"verify_mode" => "none"`.
+  # - Medium: the same under a condition, after a guard clause or in a method
+  #   whose name matches `OptInNamePattern`, and `NONE` passed to another
+  #   method.
+  #
+  # `insecure` is not reported when the same context gets another `verify_mode`
+  # in the same method. Server contexts are not reported, because `NONE` is
+  # their default.
   #
   # For example, this is considered invalid:
   #

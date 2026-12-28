@@ -2,24 +2,17 @@ module Ameba::Rule::Security
   # A rule that disallows decoding tokens without pinning the algorithm or
   # with verification turned off.
   #
-  # Without an algorithm, `JWT.decode` uses `Algorithm::None`, which accepts
-  # a token that carries no signature, so the caller must pass the accepted
-  # algorithm and the signature check must stay on. A literal `verify: false`
-  # and `JWT::Algorithm::None` are reported at high confidence. When the same
-  # token is also verified in the same method (read the header to choose the
-  # key, then verify), the unverified call is reported at low confidence. The
-  # token is verified by a `JWT.decode` call that verifies, by a `validate`
-  # call of a key set (`JWT::JWKS#validate`), or by a method of the project
-  # that passes its parameter to a verifying `JWT.decode`. When another
-  # `JWT.decode` call of the same class, struct or module verifies and names
-  # its algorithm, or when the call keeps only the header (`JWT.decode(...)[1]`,
-  # `_, header = JWT.decode(...)`), it is reported at medium confidence. A
-  # call with a splat cannot be judged by its arguments,
-  # and a `verify` value that is not a literal can be false: both are reported
-  # at low confidence. `verify` and `validate` are read as named and as
-  # positional arguments. A `JWT.decode` that the project declares itself is
-  # not reported, because the call does not reach the `jwt` shard. With default
-  # settings the rule reports the high confidence shapes.
+  # Without an algorithm, `JWT.decode` uses `Algorithm::None`, which accepts a
+  # token that carries no signature.
+  #
+  # - High: no algorithm, `JWT::Algorithm::None` or a literal `verify: false`.
+  # - Medium: the call keeps only the header (`JWT.decode(...)[1]`), or another
+  #   `JWT.decode` of the same class, struct or module verifies and names its
+  #   algorithm.
+  # - Low: the same token is also verified in the same method, the call has a
+  #   splat, `verify` is not a literal, or `validate` is turned off.
+  #
+  # A `JWT.decode` that the project declares itself is not reported.
   #
   # For example, this is considered invalid:
   #
