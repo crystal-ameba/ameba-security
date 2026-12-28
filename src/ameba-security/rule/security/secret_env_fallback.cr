@@ -17,7 +17,10 @@ module Ameba::Rule::Security
   # covered. A variable whose name ends in one of the `ServiceCredentialNames`,
   # such as `DB_PASSWORD` or `STRIPE_API_KEY`, is reported one level lower: the
   # program presents it to another service, so a placeholder makes the call
-  # fail and guards nothing. With default settings the rule reports a literal
+  # fail and guards nothing. So is a fallback whose variable is also read in a
+  # file of the same folder named after the production environment
+  # (`ProductionFileNames`), because the settings of that file replace it
+  # there. With default settings the rule reports a literal
   # fallback of any other secret-named variable written directly after the
   # read, such as a session or signing secret.
   #
@@ -46,6 +49,7 @@ module Ameba::Rule::Security
   #   ServiceCredentialNames: [password, passwd, pwd, pass, api_key, apikey, access_key, client_secret]
   #   AllowedLiterals: []
   #   NonProductionFileNames: [development, dev, test, testing]
+  #   ProductionFileNames: [production, prod]
   #   EnvironmentPredicates: [development?, test?, production?]
   # ```
   #
@@ -60,6 +64,7 @@ module Ameba::Rule::Security
       service_credential_names %w[password passwd pwd pass api_key apikey access_key client_secret], as: Array(String)
       allowed_literals [] of String, as: Array(String)
       non_production_file_names %w[development dev test testing], as: Array(String)
+      production_file_names %w[production prod], as: Array(String)
       environment_predicates %w[development? test? production?], as: Array(String)
     end
 
@@ -108,27 +113,40 @@ module Ameba::Rule::Security
     end
 
     private def report_guarded(source : Source, node : Crystal::ASTNode, confidence : Confidence, frame : Flow::Frame) : Nil
+      names = env_names(node, frame, 0)
       confidence = confidence.lower if environment_guarded?(node, frame)
-      confidence = confidence.try(&.lower) if service_credential?(node, frame, 0)
+      confidence = confidence.try(&.lower) if names.any? { |name| service_matcher.qualified?(name) }
+      confidence = confidence.try(&.lower) if names.any? { |name| read_in_production_file?(source, name) }
       return unless confidence
 
       report(source, node, MSG, confidence)
     end
 
-    private def service_credential?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
-      return false if depth > MAX_DEPTH
+    private def env_names(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Array(String)
+      return Array(String).new if depth > MAX_DEPTH
 
       case node
       when Crystal::Or
-        service_credential?(node.left, frame, depth + 1)
+        env_names(node.left, frame, depth + 1)
       when Crystal::OpAssign
-        service_credential?(node.target, frame, depth + 1)
+        env_names(node.target, frame, depth + 1)
       when Crystal::Call
-        env_read?(node, frame) && service_matcher.qualified?(string_value(node.args.first?) || "")
+        name = string_value(node.args.first?) if env_read?(node, frame)
+        name ? [name] : Array(String).new
       when Crystal::Var, Crystal::InstanceVar
-        frame.assignments(node.name).any? { |assignment| service_credential?(assignment.value, assignment.frame, depth + 1) }
+        frame.assignments(node.name).flat_map { |assignment| env_names(assignment.value, assignment.frame, depth + 1) }
       else
-        false
+        Array(String).new
+      end
+    end
+
+    # The settings of the production environment replace the ones of a shared file such as `base.cr`.
+    private def read_in_production_file?(source : Source, name : String) : Bool
+      own = relative_path(source)
+      production_file_names.any? do |stem|
+        sibling = (own.parent / "#{stem}.cr").to_s
+        text = project(source).text(sibling) unless sibling == own.to_s
+        !text.nil? && text.includes?(%("#{name}"))
       end
     end
 
