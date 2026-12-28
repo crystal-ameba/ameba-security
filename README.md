@@ -49,38 +49,38 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 ## Rules
 
-| Rule | What it flags | Default | [Worth acting on](#accuracy) | The other findings are mostly |
-|---|---|---|---|---|
-| `ArchiveEntryPath` | Files written under names taken from archive entries | off | 3 of 13 | |
-| `BidiControlCharacter` | Bidirectional control characters in source text | on | 11 of 11 | |
-| `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` | off | 9 of 14 | A tool that is served over plain HTTP, a CSRF token, a cookie that holds no login |
-| `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on | 1 of 3 | |
-| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on | 9 of 12 | A number, a value that is escaped by hand |
-| `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | 2 of 2 | |
-| `HtmlStringInterpolation` | Unescaped values put into HTML strings | on | 1 of 4 | A value that is checked in another method |
-| `HttpClientWithoutTimeouts` | HTTP clients that can wait forever | off | 2 of 100 | A client of a server that the operator chose |
-| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on | 1 of 2 | |
-| `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on | 0 of 1 | |
-| `OpenRedirect` | Redirects to a target that comes from request data | on | 8 of 11 | A target that a method of the project checks |
-| `PathTraversal` | File paths built from request data | on | 6 of 16 | A value that is checked or looked up in another method |
-| `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 21 of 242 | A name with a random part, a developer tool |
-| `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on | no findings | |
-| `RegexInterpolation` | Regular expressions built from an unescaped value | off | 0 of 1 | |
-| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on | 0 of 1 | |
-| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 16 of 22 | A secret that the program never uses |
-| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 17 of 46 | A `File.chmod` on the next line, a random value in the file name |
-| `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on | 2 of 3 | |
-| `ShellCommandInterpolation` | Values interpolated into shell commands | on | 0 of 1 | |
-| `SqlInterpolation` | Values interpolated into SQL strings | on | 0 of 3 | |
-| `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 0 of 3 | |
-| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 29 of 43 | Local tools and clients, CSRF tokens |
-| `TlsVerificationDisabled` | TLS certificate verification turned off | on | 33 of 40 | A peer that is checked another way (pinned fingerprint, pre-shared key), a tool that turns the check off on purpose |
-| `UnanchoredHostRegex` | Host checks with a pattern that is not anchored | off | 0 of 21 | A pattern that reads a part of a URL and checks no host |
-| `UnboundedRequestBodyRead` | Request body read without a size limit | off | 129 of 282 | A route behind an admin login, a tool bound to localhost, a body limit that is set in another place |
-| `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off | 23 of 170 | A file or a server that the operator chose, a length that is capped before |
-| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | no findings | |
-| `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 | An admin route, a record that has no owner |
-| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 | |
+| Rule | What it flags | Default | [Worth acting on](#accuracy) |
+|---|---|---|---|
+| `ArchiveEntryPath` | Files written under names taken from archive entries | off | 3 of 13 |
+| `BidiControlCharacter` | Bidirectional control characters in source text | on | 11 of 11 |
+| `CookieWithoutSecurityFlags` | Cookies created without `secure` or `http_only` | off | 9 of 14 |
+| `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on | 1 of 3 |
+| `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on | 9 of 12 |
+| `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | 2 of 2 |
+| `HtmlStringInterpolation` | Unescaped values put into HTML strings | on | 1 of 4 |
+| `HttpClientWithoutTimeouts` | HTTP clients that can wait forever | off | 2 of 100 |
+| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on | 1 of 2 |
+| `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on | 0 of 1 |
+| `OpenRedirect` | Redirects to a target that comes from request data | on | 8 of 11 |
+| `PathTraversal` | File paths built from request data | on | 6 of 16 |
+| `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 21 of 242 |
+| `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on | no findings |
+| `RegexInterpolation` | Regular expressions built from an unescaped value | off | 0 of 1 |
+| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on | 0 of 1 |
+| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 16 of 22 |
+| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 17 of 46 |
+| `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on | 2 of 3 |
+| `ShellCommandInterpolation` | Values interpolated into shell commands | on | 0 of 1 |
+| `SqlInterpolation` | Values interpolated into SQL strings | on | 0 of 3 |
+| `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 0 of 3 |
+| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 29 of 43 |
+| `TlsVerificationDisabled` | TLS certificate verification turned off | on | 33 of 40 |
+| `UnanchoredHostRegex` | Host checks with a pattern that is not anchored | off | 0 of 21 |
+| `UnboundedRequestBodyRead` | Request body read without a size limit | off | 129 of 282 |
+| `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off | 23 of 170 |
+| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | no findings |
+| `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 |
+| `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 |
 
 Ten rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
