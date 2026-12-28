@@ -49,6 +49,19 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "matches a short name only at the end of a word" do
+        expect_no_issues medium, <<-CRYSTAL
+          x = HTTP::Cookie.new("sidebar_collapsed", value)
+          response.cookies["sidebar_collapsed"] = value
+          CRYSTAL
+        %w[sid connect.sid PHPSESSID app_sid sessionid JSESSIONID csrftoken].each do |name|
+          expect_issue medium, <<-CRYSTAL, name: name, msg: template % both
+            x = HTTP::Cookie.new("%{name}", value)
+              # ^^^^^^^^^^^^^^^^^^^{name}^^^^^^^^^ error: %{msg}
+            CRYSTAL
+        end
+      end
+
       it "reads a named name argument" do
         expect_issue medium, <<-CRYSTAL, msg: template % both
           x = HTTP::Cookie.new(name: "jwt", value: value)
@@ -127,6 +140,50 @@ module Ameba::Rule::Security
         expect_no_issues low, <<-CRYSTAL
           request.cookies["session"] = id
           jar.cookies["session"] = id
+          CRYSTAL
+      end
+    end
+
+    describe "a cookie that a client sends" do
+      it "allows a cookie added to a request" do
+        expect_no_issues low, <<-CRYSTAL
+          def exec(request : HTTP::Request)
+            request.cookies << HTTP::Cookie.new(name: "session", value: token)
+            request.cookies["session"] = HTTP::Cookie.new("session", token)
+          end
+          CRYSTAL
+      end
+
+      it "allows a cookie written to request headers" do
+        expect_no_issues low, <<-CRYSTAL
+          cookies = HTTP::Cookies{HTTP::Cookie.new("session", token)}
+          cookies.add_request_headers(headers)
+          cookie = HTTP::Cookie.new("session", token)
+          headers["Cookie"] = cookie.to_cookie_header
+          headers["Cookie"] = HTTP::Cookie.new("session", token).to_cookie_header
+          CRYSTAL
+      end
+
+      it "flags a cookie that also goes to the response" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          def set(ctx, key)
+            cookie = HTTP::Cookie.new("session", key)
+                   # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            ctx.request.cookies << cookie
+            ctx.response.cookies << cookie
+          end
+          CRYSTAL
+      end
+
+      it "flags a cookie added to the response and one in a response jar" do
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          context.response.cookies << HTTP::Cookie.new("session", key)
+                                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+        expect_issue medium, <<-CRYSTAL, msg: template % both
+          cookies = HTTP::Cookies{HTTP::Cookie.new("session", key)}
+                                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          cookies.add_response_headers(headers)
           CRYSTAL
       end
     end
