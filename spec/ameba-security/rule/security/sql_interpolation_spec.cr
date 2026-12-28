@@ -22,7 +22,7 @@ module Ameba::Rule::Security
     subject = without_files(SqlInterpolation.new)
     medium = without_files(SqlInterpolation.from_yaml("MinConfidence: Medium"))
     sourced = without_files(SqlInterpolation.from_yaml("ExtraSources: [current_input]"))
-    sanitized = without_files(SqlInterpolation.from_yaml("Sanitizers: [Shield.wrap]"))
+    sanitized = without_files(SqlInterpolation.from_yaml("ExtraSanitizers: [Shield.wrap]"))
     medium_rule = -> { without_files(SqlInterpolation.from_yaml("MinConfidence: Medium")) }
     low_rule = -> { without_files(SqlInterpolation.from_yaml("MinConfidence: Low")) }
     low = without_files(SqlInterpolation.from_yaml("MinConfidence: Low"))
@@ -1076,7 +1076,7 @@ module Ameba::Rule::Security
       end
     end
 
-    describe "Sanitizers" do
+    describe "ExtraSanitizers" do
       it "allows the escape helpers of the database library" do
         expect_no_issues medium, <<-'CRYSTAL'
           db.query("select id from t where a = '#{Esc.escape_literal(a)}' and b = '#{escape_identifier(b)}'")

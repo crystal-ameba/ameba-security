@@ -11,7 +11,7 @@ module Ameba::Rule::Security
     medium = ResponseHeaderInjection.from_yaml("MinConfidence: Medium")
     low = ResponseHeaderInjection.from_yaml("MinConfidence: Low")
     custom_headers = ResponseHeaderInjection.from_yaml("Headers: [X-Download-Name]")
-    sanitizers = ResponseHeaderInjection.from_yaml("Sanitizers: [Names.clean]")
+    sanitizers = ResponseHeaderInjection.from_yaml("ExtraSanitizers: [Names.clean]")
     extra_sources = ResponseHeaderInjection.from_yaml("ExtraSources: [current_params]")
 
     describe "request data in a sensitive header" do
@@ -181,16 +181,10 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "keeps the MIME lookups for the content type next to a custom list" do
+      it "keeps the built-in encoders beside a custom one" do
         expect_no_issues sanitizers, <<-CRYSTAL
           response.content_type = MIME.from_filename(params["file"])
-          CRYSTAL
-      end
-
-      it "does not accept an encoder that the custom list leaves out, also for the content type" do
-        expect_issue sanitizers, <<-CRYSTAL, msg: high % "Content-Type"
           response.content_type = URI.encode_path(params["type"])
-                                # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
       end
 

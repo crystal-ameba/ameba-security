@@ -59,7 +59,7 @@ module Ameba::Security::Support::HtmlSafety
     properties do
       {{ block.body }}
       escape_helpers ["HTML.escape", "h", "escape_html"] of String, as: Array(String)
-      sanitizers Support::HtmlSafety::DEFAULT_SANITIZERS.dup, as: Array(String)
+      extra_sanitizers [] of String, as: Array(String)
       route_helper_suffixes ["_path", "_url"] of String, as: Array(String)
       safe_names ["id", "index", "idx", "_id", "token", "_token"] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
@@ -68,7 +68,7 @@ module Ameba::Security::Support::HtmlSafety
 
   RENDER_HELPERS        = %w[render rendered ecr content_for yield_content embed partial translate t]
   URL_ENCODERS          = %w[URI.encode_path URI.encode_path_segment URI.encode_www_form HTTP::Params.encode]
-  DEFAULT_SANITIZERS    = RENDER_HELPERS + URL_ENCODERS
+  SANITIZERS            = RENDER_HELPERS + URL_ENCODERS
   PASS_THROUGH          = %w[to_s not_nil! strip downcase upcase underscore gsub sub to_json to_pretty_json]
   STDLIB_RAW_MEMBERS    = %w[path query resource uri method]
   FRAMEWORK_RAW_MEMBERS = %w[full_path]
@@ -131,14 +131,14 @@ module Ameba::Security::Support::HtmlSafety
   end
 
   @[YAML::Field(ignore: true)]
-  private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(sanitizers) }
+  private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers) }
 
   @[YAML::Field(ignore: true)]
   private getter escape_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(escape_helpers) }
 
   @[YAML::Field(ignore: true)]
   private getter html_stops : Flow::CallPatternSet do
-    SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + sanitizers))
+    SanitizePolicy::PolicyAwareSet.new(Flow::CallPatternSet.from_config(escape_helpers + SANITIZERS + extra_sanitizers))
   end
 
   @[YAML::Field(ignore: true)]

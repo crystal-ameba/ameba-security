@@ -6,7 +6,7 @@ module Ameba::Rule::Security
     may_msg = ArchiveEntryPath::MSG_MAY
     subject = ArchiveEntryPath.new
     medium = ArchiveEntryPath.from_yaml("MinConfidence: Medium")
-    configured = ArchiveEntryPath.from_yaml("Sanitizers: [Names.clean]")
+    configured = ArchiveEntryPath.from_yaml("ExtraSanitizers: [Names.clean]")
 
     describe "zip readers" do
       it "flags an entry of an opened reader" do
