@@ -5,38 +5,19 @@ require "../../support/secret_names"
 module Ameba::Rule::Security
   # A rule that disallows comparing secrets with `==` or `!=`.
   #
-  # A plain comparison stops at the first different byte, so the time it
-  # takes depends on the secret.
+  # A plain comparison stops at the first different byte, so the time it takes
+  # depends on the secret.
   #
-  # The rule reports a keyed digest (`OpenSSL::HMAC`) or a request value
-  # compared with a secret as high confidence, a plain digest as medium
-  # confidence, and a comparison with a secret-like name as low confidence.
-  # A keyed digest compared with a member of a record that a lookup returned
-  # (`LookupMethods`, as in `key = ApiKey.find!(id)` and `key.digest`) is
-  # medium: the stored value is not chosen by the sender of the request.
-  # A digest counts in its hex and Base64 forms too (`hexstring`,
-  # `Base64.strict_encode`).
-  # A secret is a value read from `ENV`, a constant or value with a secret
-  # name, or the `Authorization` and `Proxy-Authorization` request headers
-  # (a constant that holds a text literal is reported one level lower);
-  # an instance variable alone is no evidence, and two request values
-  # compared with each other are not reported. Secrets are found by naming
-  # convention: `SecretNames` and `NotSecretNames` hold words that a project
-  # can change. Files whose path matches `IgnoredPathPattern` (by default
-  # lexers and parsers) are not checked at low confidence, and neither is a
-  # comparison of two values with the same name (`item.token == token`),
-  # which is a lookup far more often than a secret check. A
-  # `Crypto::Subtle.constant_time_compare` call exempts only the comparison
-  # of the same two values. A `Crypto::Bcrypt::Password` object on the left
-  # side is not reported: it is not compared as text, and its `verify` method
-  # is the right way to check a password. This covers a new object, a local
-  # that only holds such objects, and a method of the project that returns one,
-  # called on its type (`Vault.stored(hash)`) or without a receiver, when every
-  # method with that name returns one and no dependency has the name. A member
-  # like `user.password_hash` is reported, because the type of `user` is not
-  # known. Only `==` and `!=` are covered, not `===`, `eql?`, `case`/`when` or
-  # `includes?`. With default settings the rule reports the high confidence
-  # shapes.
+  # - High: a keyed digest (`OpenSSL::HMAC`) or a request value compared with a
+  #   secret.
+  # - Medium: a plain digest, or a keyed digest compared with a member of a
+  #   record that a lookup returned (`LookupMethods`).
+  # - Low: a comparison with a secret-like name.
+  #
+  # A secret is a value read from `ENV`, a constant or value with a secret name
+  # (`SecretNames`, `NotSecretNames`), or the `Authorization` request header. A
+  # `Crypto::Bcrypt::Password` on the left side is not reported. Only `==` and
+  # `!=` are covered.
   #
   # For example, this is considered invalid:
   #

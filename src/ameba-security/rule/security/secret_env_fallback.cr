@@ -3,26 +3,22 @@ require "../../support/secret_names"
 module Ameba::Rule::Security
   # A rule that disallows literal fallbacks for secrets read from the environment.
   #
-  # When the variable is missing, the literal becomes the real secret of
-  # every deployment that forgot to set it. A fallback under a condition on
-  # the environment is reported one level lower. Files named after a
-  # development or test environment are skipped. Secrets are found by naming
-  # convention: `SecretNames` and `NotSecretNames` hold words that a project
-  # can change, `NonProductionFileNames` and `EnvironmentPredicates` are
-  # conventions too. A `key` alone is not one of the words, because a key is
-  # often a name, such as the session key that names a cookie: add `key` when
-  # the keys of the project are secrets. A fallback such as `true`, `false`,
-  # `yes` or `off` is a switch and is not reported, and neither is a number or
-  # an empty text. A fallback added with `try` or after a `nil` branch is not
-  # covered. A variable whose name ends in one of the `ServiceCredentialNames`,
-  # such as `DB_PASSWORD` or `STRIPE_API_KEY`, is reported one level lower: the
-  # program presents it to another service, so a placeholder makes the call
-  # fail and guards nothing. So is a fallback whose variable is also read in a
-  # file of the same folder named after the production environment
-  # (`ProductionFileNames`), because the settings of that file replace it
-  # there. With default settings the rule reports a literal
-  # fallback of any other secret-named variable written directly after the
-  # read, such as a session or signing secret.
+  # When the variable is missing, the literal becomes the real secret of every
+  # deployment that forgot to set it.
+  #
+  # - High: a literal fallback written directly after the read of a
+  #   secret-named variable, such as a session or signing secret.
+  #
+  # Reported one level lower: a fallback under a condition on the environment
+  # (`EnvironmentPredicates`), a name that ends in one of
+  # `ServiceCredentialNames` (`DB_PASSWORD`), and a variable that a file of the
+  # same folder named after the production environment (`ProductionFileNames`)
+  # also reads.
+  #
+  # Secrets are found by name (`SecretNames`, `NotSecretNames`); `key` alone is
+  # not one of the words. Files named after a development or test environment
+  # are skipped, and so is a fallback that is a switch (`true`, `off`), a
+  # number or an empty text.
   #
   # For example, this is considered invalid:
   #

@@ -4,31 +4,18 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows redirecting to a target that comes from request data.
   #
-  # A link to the trusted site can then send the visitor to any other site. A
-  # redirect to a request parameter has high confidence. A redirect to the
-  # request path (`path`, `resource`, `uri`) or to a request header has medium
-  # confidence: a path that starts with two slashes leaves the site, and a link
-  # on another site cannot set a header (`Referer` and `Origin` only name the
-  # page the visitor came from). Request data that follows a fixed start is not
-  # reported: a local path (`/items/`), a host followed by a slash, a target
-  # that starts with `?` or `#`, or an unknown value followed by `&`, which
-  # already has a query. A value extended with `+=` is read together with each
-  # value assigned before it. A redirect to a value that went through a call the
-  # rule cannot see into, such as a project helper, has one level less, and so
-  # has a value that the method checks before the call, or in the call when the
-  # other side is a literal or a constant (`back.starts_with?("/") ? back : "/"`).
-  # A value read with `query_one`, `query_all` or `scalar` of crystal-db is not
-  # request data. With default settings only the high findings are reported;
-  # `MinConfidence: Medium` and `MinConfidence: Low` show the audit findings. A
-  # redirect call is a sink when it has no receiver, `self`, a context or a
-  # response as receiver (`HTTP::Server::Response#redirect`, and the redirect
-  # helpers of Kemal, Lucky, Amber, Marten, Athena and Grip), or when it writes
-  # the `Location` header. Redirect helpers of other libraries are not known:
-  # list them in `ExtraSinks`. The route methods of a Lucky action class
-  # (`with`, `path`, `url`, `route`) build local addresses. Names ending in
-  # `_path` or `_url` are taken as route helpers by naming convention when they
-  # have no receiver and no request data in their arguments; a project can
-  # change that list.
+  # A link to the trusted site can then send the visitor to any other site.
+  #
+  # - High: a redirect to a request parameter.
+  # - Medium: a redirect to the request path (`path`, `resource`, `uri`) or to
+  #   a request header.
+  #
+  # A value that went through a call the rule cannot see into, or that the
+  # method checks before the call, is reported one level lower. Request data
+  # after a fixed start, such as `/items/` or a host followed by a slash, is
+  # not reported. The redirect helpers of Kemal, Lucky, Amber, Marten, Athena
+  # and Grip and writes of the `Location` header are checked; add other helpers
+  # to `ExtraSinks`.
   #
   # For example, this is considered invalid:
   #

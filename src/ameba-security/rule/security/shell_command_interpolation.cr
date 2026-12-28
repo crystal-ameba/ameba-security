@@ -3,22 +3,16 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows interpolating values into shell commands.
   #
-  # A command string runs through a shell when it is passed to backticks,
-  # `system`, `Process.run` (also `new` and `exec`) with `shell: true`, or
-  # when a shell is started with a script option (`sh -c`, `bash -lc`) by
-  # `Process.run`, `run?`, `new`, `exec`, `capture`, `capture?`,
-  # `capture_result` or `capture_result?`, with the arguments in an array
-  # or listed one by one. Interpolated values can then inject extra commands.
+  # A command string runs through a shell in backticks, `system`, `Process.run`
+  # with `shell: true`, or when a shell from `Shells` is started with a script
+  # option (`sh -c`). Interpolated values can then inject extra commands.
   #
-  # With default settings only commands that contain request data are
-  # reported. A command with any other interpolated value has medium
-  # confidence, and one that only reads `ENV` has low confidence, so
-  # `MinConfidence: Medium` reports every interpolated command. Strings built
-  # with `+`, `+=`, `%`, `sprintf` and `join` on an array literal are followed;
-  # `String.build` and an args array held in a variable are not.
+  # - High: the command contains request data.
+  # - Medium: the command contains any other interpolated value.
+  # - Low: the command only interpolates values read from `ENV`.
   #
-  # `Shells` lists the program names that count as shells. A project can
-  # change the list.
+  # Strings built with `+`, `+=`, `%`, `sprintf` and `join` on an array literal
+  # are followed; `String.build` and an args array held in a variable are not.
   #
   # For example, this is considered invalid:
   #

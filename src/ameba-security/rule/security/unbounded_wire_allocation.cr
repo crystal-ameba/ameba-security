@@ -3,22 +3,19 @@ module Ameba::Rule::Security
   # that has no upper bound.
   #
   # A parser that trusts a length field lets a few bytes of input ask for
-  # gigabytes of memory. The rule flags `Bytes.new`, `Slice.new`, `String.new`,
-  # `Array.new`, `Pointer.malloc` and `read_string` when the size is read from
-  # the input in the same method (`IO#read_bytes`, `IO::ByteFormat#decode`,
-  # `Int.from_io`, a number parsed from a line read with `gets` or
-  # `read_line`, or a method from `ReadMethods`), or when the buffer is filled
-  # right after the allocation with the same size. A comparison with the size
-  # that is not against the literal 0 or 1 (or an open range), `in?`, a
-  # `Math.min` or `clamp` call, or a comparison with a name from `BoundNames`
-  # counts as a bound when it comes before the allocation.
+  # gigabytes of memory.
   #
-  # This is an audit rule for libraries that decode data from outside and for
-  # servers: it cannot see who controls the stream, so it is disabled by
-  # default. A buffer that is filled right after the allocation has medium
-  # confidence, every other shape low confidence. The names in `ReadMethods`
-  # and `BoundNames` are common names of decoder helpers and bounds, not
-  # standard library methods, and a project can change them.
+  # - Medium: the buffer is filled from the input right after the allocation
+  #   with the same size.
+  # - Low: any other allocation whose size is read from the input in the same
+  #   method.
+  #
+  # The allocations are `Bytes.new`, `Slice.new`, `String.new`, `Array.new`,
+  # `Pointer.malloc` and `read_string`. A comparison of the size before the
+  # allocation, `Math.min`, `clamp` or a name from `BoundNames` counts as a
+  # bound. `ReadMethods` lists the names of decoder helpers.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

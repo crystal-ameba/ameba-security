@@ -3,28 +3,18 @@ require "../../support/text_fields"
 module Ameba::Rule::Security
   # A rule that disallows writing unescaped values into the page with a raw output.
   #
-  # HTML builders escape what they print, but some outputs write their
-  # argument as it is: Lucky's `raw` ("Adds string directly to the rendered
-  # HTML with no escaping") and `Marten::Template::SafeString.new` (a string
-  # that "should not be automatically escaped at rendering time"). A value that
-  # holds markup breaks out of the page text, so it has to be escaped or
-  # sanitized before it is passed to one of them.
+  # Lucky's `raw` and `Marten::Template::SafeString.new` write their argument
+  # as it is, so a value that holds markup breaks out of the page text.
   #
-  # With default settings the rule reports request data only. A common text
-  # field such as `name` or `bio` is medium, and any other value that is not
-  # known to be safe HTML is low. The raw path, query and method and the `Host`
-  # and `User-Agent` headers of the visitor's own request, and request data that
-  # went through a method the rule cannot see into, are one level lower than
-  # other request data. `to_json` is not an HTML escape, so it has the level of
-  # the value it is called on.
+  # - High: request data.
+  # - Medium: request data that went through a method the rule cannot see into,
+  #   the raw path, query, method, `Host` and `User-Agent` of the request, and
+  #   a value named like a text field (`TextFieldNames`).
+  # - Low: any other value that is not known to be safe HTML.
   #
-  # `RawHelpers` holds Lucky's `raw`, and a project can add its own raw
-  # helpers. The names in `EscapeHelpers`, `RouteHelperSuffixes`,
-  # `SafeNames` and `TextFieldNames` are common naming conventions that a
-  # project can change.
-  # A value that passes through a policy of the Sanitize library
-  # (`Sanitize::Policy::HTMLSanitizer.common.process(html)`) is safe. Other
-  # unescaped outputs, such as `view <<`, are not covered.
+  # A value that passes through a policy of the Sanitize library is safe.
+  # `to_json` is not an HTML escape. Other unescaped outputs, such as `view
+  # <<`, are not covered.
   #
   # For example, this is considered invalid:
   #

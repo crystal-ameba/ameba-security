@@ -4,23 +4,17 @@ module Ameba::Rule::Security
   # A rule that disallows sending exception details to the client.
   #
   # A backtrace in a response shows file paths, library versions and code
-  # structure to anyone who can cause an error. A backtrace of a rescued
-  # exception that reaches a response call has high confidence. A backtrace in a
-  # hash or named tuple that is only serialised with `to_json`, or in a call with a
-  # `backtrace:` argument, has medium confidence, because the rule does not see
-  # where the text goes. The same holds for a write that stands under a condition
-  # that involves neither the rescued exception nor request data: the program
-  # decides when to send details and the rule cannot know what the switch means.
-  # The message, `inspect` or `cause` of an exception caught by a catch-all
-  # `rescue` has low confidence. Medium and low findings are reported only when
-  # `MinConfidence` is lowered; with default settings only an unconditional
-  # backtrace in a response is reported. Calls on `Log` (or a value from `Log.for`),
-  # calls inside their blocks and writes to `STDERR` and `STDOUT` are logging and
-  # are not reported. The response is found by type, position or name; the
-  # response helpers of Kemal, Lucky, Amber, Marten, action-controller and Grip
-  # are known, and project helpers go to `ExtraSinks`. The names in
-  # `LoggerNames` are naming conventions that a project can change. The message
-  # of a specific rescued error class is taken as written for the user by convention.
+  # structure to anyone who can cause an error.
+  #
+  # - High: the backtrace of a rescued exception reaches a response call.
+  # - Medium: the backtrace is only serialised with `to_json`, is passed as a
+  #   `backtrace:` argument, or is written under a condition that involves
+  #   neither the exception nor request data.
+  # - Low: the message, `inspect` or `cause` of an exception caught by a
+  #   catch-all `rescue`.
+  #
+  # Logging (`Log`, `LoggerNames`, `STDERR`, `STDOUT`) is not reported. Add
+  # project response helpers to `ExtraSinks`.
   #
   # For example, this is considered invalid:
   #

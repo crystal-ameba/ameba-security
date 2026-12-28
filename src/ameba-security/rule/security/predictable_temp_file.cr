@@ -4,18 +4,16 @@ module Ameba::Rule::Security
   # A rule that disallows creating files at a guessable path in a shared
   # temporary folder.
   #
-  # `File.tempname` only invents a name and creates nothing, so the file is
-  # written later without a check that the path is new. A fixed path under
-  # `/tmp`, `/var/tmp` or `Dir.tempdir` can be known in advance. Another local
-  # user who creates the path first, as a file or as a link, makes the program
-  # write where that user chose. A folder made with `Dir.mkdir` and a literal
-  # mode that gives nothing to group and others is private. A `dir:` argument
-  # decides nothing by itself: the name is placed in that folder, so it counts
-  # only when the folder is a shared one. A path with a part from
-  # `Random::Secure` or from `UUID.random` with its default generator cannot be
-  # guessed and is not reported.
-  # This is an audit rule and is disabled by default. Both shapes have low
-  # confidence, and an enabled rule shows them.
+  # Another local user who creates the path first, as a file or as a link,
+  # makes the program write where that user chose.
+  #
+  # - Low: a name from `File.tempname`, which reserves nothing, and a fixed
+  #   path under `/tmp`, `/var/tmp` or `Dir.tempdir`.
+  #
+  # A path inside a folder made with `Dir.mkdir` and a private mode, or with a
+  # part from `Random::Secure` or `UUID.random`, is not reported.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

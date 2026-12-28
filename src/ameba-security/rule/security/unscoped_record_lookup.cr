@@ -4,27 +4,18 @@ module Ameba::Rule::Security
   # A rule that disallows loading a record by an id from the request through a lookup on the whole table.
   #
   # When nothing ties the record to the current user, another user's id gives
-  # another user's record. A lookup on a type name, with a key that derives
-  # from request data, is reported. `LookupMethods` holds the lookup names: by
-  # default `find`, `find!`, `find_by` and `find_by!` of Granite (Jennifer and
-  # Clear have the first two, Avram has `find`). A number conversion of the key
-  # (`to_i64`) does not hide it. A chain is scoped when one of its calls takes
-  # a value of the current user (a call, variable or instance variable whose
-  # name starts with one of `CurrentPrefixes`); arguments that are only
-  # literals do not scope. A record that is passed to an authorization call,
-  # or whose owner is compared with the current user, is reported at low
-  # confidence only. A call counts as one when a word of its name, or of the
-  # name of its receiver, is in `AuthorizationNames`. A constant in constant
-  # case (`ITEMS.find`) is a value, not a record class. Query chains such as
-  # `where(...).first` and `find?` are not covered.
+  # another user's record.
   #
-  # `AuthorizationNames`, `CurrentPrefixes` and `KeyNames` (the criteria that
-  # name the record key for `find_by`) are naming conventions that a project
-  # can change.
+  # - Medium: a lookup (`LookupMethods`) on a type name by a key from request
+  #   data, in a handler that changes data.
+  # - Low: the same in any other handler, or when the record is passed to an
+  #   authorization call or its owner is compared with the current user.
   #
-  # This is an audit rule and is disabled by default. Once enabled it reports
-  # lookups in a handler that changes data, and `MinConfidence: Low` shows
-  # every other lookup of this kind.
+  # A chain is scoped when one of its calls takes a value of the current user
+  # (`CurrentPrefixes`). Query chains such as `where(...).first` and `find?`
+  # are not covered.
+  #
+  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #

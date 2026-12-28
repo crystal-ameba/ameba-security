@@ -4,19 +4,18 @@ require "../../support/path_checks"
 module Ameba::Rule::Security
   # A rule that disallows writing files under names taken from archive entries.
   #
-  # An archive entry name can hold `..` segments or an absolute path, so
-  # extracting it under a target folder can write outside that folder. With
-  # default settings the rule reports an entry name that reaches a write, copy,
-  # move or link call when the name comes from a reader the method creates or
-  # receives as a typed parameter and the expanded path is not checked before
-  # the call. An entry loop on a value of unknown type is reported with medium
-  # confidence, and so is a name that only passed through a method the rule
-  # cannot see into. The entries are the ones of `Compress::Zip::Reader`
-  # (`each_entry`, `next_entry`), `Compress::Zip::File#entries` and the tar
-  # reader of Crystar; the name is `filename` for zip and `name` for tar.
-  # A base name is accepted for a call that acts on one file. It is not for a
-  # call that also acts on folders, such as `FileUtils.cp_r`: the base name of
-  # an entry can be `..`.
+  # An entry name can hold `..` segments or an absolute path, so extracting it
+  # under a target folder can write outside that folder.
+  #
+  # - High: the name reaches a write, copy, move or link call without a check
+  #   of the expanded path, and the reader is created in the method or is a
+  #   typed parameter.
+  # - Medium: the entries come from a value of unknown type, or the name went
+  #   through a method the rule cannot see into.
+  #
+  # A base name is accepted only for a call that acts on one file. The readers
+  # are `Compress::Zip::Reader`, `Compress::Zip::File` and the tar reader of
+  # Crystar.
   #
   # The rule is disabled by default, see Accuracy in the README.
   #

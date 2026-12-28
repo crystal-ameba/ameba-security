@@ -4,21 +4,21 @@ require "../../support/request_data"
 module Ameba::Rule::Security
   # A rule that disallows writing request data into response headers that decide how the response is handled.
   #
-  # The standard library rejects line breaks in header values, so such a value
-  # makes the response fail, but it keeps quotes and semicolons. A client can
-  # then change the parameters of `Content-Disposition` or the type of the
-  # content. Only request data in a sensitive header (`Content-Type`,
-  # `Refresh`, `X-Accel-Redirect`, `X-Sendfile`, `Set-Cookie`) is reported by
-  # default. Request data in `Content-Disposition` has medium confidence,
-  # because it changes only the name of the download that the client asked
-  # for, and so has a file name in it that is not encoded. Request data in any
-  # other header has low confidence. A cookie written with
-  # `HTTP::Cookie#to_set_cookie_header` is not reported: the cookie rejects a
-  # value that would change the header. A value that went through a call the
-  # rule cannot see into has one level less, and so has a value that the method
-  # checks before the write. `Location` and `Access-Control-*` headers are left to
-  # other rules, and so are cookies set through `response.cookies`. With
-  # default settings only request data in a sensitive header is reported.
+  # The standard library rejects line breaks in header values but keeps quotes
+  # and semicolons, so a client can change the parameters of
+  # `Content-Disposition` or the type of the content.
+  #
+  # - High: request data in a header from `Headers` other than
+  #   `Content-Disposition`.
+  # - Medium: request data in `Content-Disposition`, or a file name in it that
+  #   is not encoded.
+  # - Low: request data in any other header.
+  #
+  # A value that went through a call the rule cannot see into, or that the
+  # method checks before the write, is reported one level lower. A cookie
+  # written with `HTTP::Cookie#to_set_cookie_header` is not reported.
+  # `Location` and `Access-Control-*` headers and `response.cookies` are left
+  # to other rules.
   #
   # For example, this is considered invalid:
   #
