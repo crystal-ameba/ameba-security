@@ -918,6 +918,43 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "the request line of a forward proxy" do
+      it "reports the parsed request line at medium confidence" do
+        code = <<-CRYSTAL
+          def call(context)
+            uri = URI.parse(context.request.resource)
+            client = HTTP::Client.new(uri)
+            client.exec(context.request)
+          end
+          CRYSTAL
+        expect_no_issues subject, code
+        medium.catch(Ameba::Source.new(code, "src/proxy.cr")).issues.map(&.message).should eq [msg]
+      end
+
+      it "reads the request line through a local and an instance variable" do
+        expect_no_issues subject, <<-CRYSTAL
+          def call(context)
+            target = context.request.resource
+            HTTP::Client.new(URI.parse(target))
+          end
+
+          def perform
+            HTTP::Client.new URI.parse(@request.resource)
+          end
+          CRYSTAL
+      end
+
+      it "flags another part of the request" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def call(context)
+            uri = URI.parse(context.request.query_params["target"])
+            HTTP::Client.new(uri)
+                           # ^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
     describe "properties" do
       it "flags extra sinks" do
         expect_issue extra, <<-CRYSTAL, msg: msg

@@ -7,7 +7,9 @@ module Ameba::Rule::Security
   # internal services.
   #
   # - High: request data reaches the address.
-  # - Medium: the value went through a project method or a `gsub` replacement.
+  # - Medium: the value went through a project method or a `gsub` replacement,
+  #   or the address is the request line itself (`URI.parse(request.resource)`),
+  #   as in a forward proxy.
   #
   # A value or host that the method checks before the call is reported one
   # level lower. Request data after a fixed host is not reported. Class-level
@@ -77,8 +79,10 @@ module Ameba::Rule::Security
 
     ADDRESS_NAMES = %w[url uri endpoint]
 
-    HOST_METHOD = "host"
-    PARSE_CALL  = "URI.parse"
+    HOST_METHOD     = "host"
+    PARSE_CALL      = "URI.parse"
+    URI_PARSE       = Flow::CallPattern.parse(PARSE_CALL)
+    RESOURCE_METHOD = "resource"
 
     STRING_CONVERSION = "to_s"
 
@@ -108,7 +112,7 @@ module Ameba::Rule::Security
       return if fixed_host?(address, frame, 0)
       return unless reach = address_reach(address, frame)
 
-      confidence = reach.direct ? Confidence::High : Confidence::Medium
+      confidence = reach.direct && !request_target?(address, frame) ? Confidence::High : Confidence::Medium
       if host_checked?(address, frame, node)
         report(source, address, MSG_CHECKED, confidence.lower || Confidence::Low)
       else
@@ -176,6 +180,28 @@ module Ameba::Rule::Security
       return [{node, frame}] if assignments.empty?
 
       assignments.flat_map { |assignment| traced_nodes(assignment.value, assignment.frame, depth + 1) }
+    end
+
+    # A forward proxy fetches the address in its own request line: `URI.parse(request.resource)`.
+    private def request_target?(address : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      traced_nodes(address, frame, 0).any? { |node, node_frame| target_read?(node, node_frame, 0) }
+    end
+
+    private def target_read?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+      return false if depth > MAX_DEPTH
+
+      case node
+      when Crystal::Var
+        frame.assignments(node.name).any? { |assignment| target_read?(assignment.value, assignment.frame, depth + 1) }
+      when Crystal::Call
+        argument = node.args.first?
+        return target_read?(argument, frame, depth + 1) if argument && URI_PARSE.matches?(node, frame)
+
+        receiver = node.obj
+        node.name == RESOURCE_METHOD && node.args.empty? && !receiver.nil? && Flow::Roots.request?(receiver, frame)
+      else
+        false
+      end
     end
 
     private def uri_host_parts(call : Crystal::Call) : Array(Crystal::ASTNode)
