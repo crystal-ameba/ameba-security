@@ -9,7 +9,8 @@ module Ameba::Rule::Security
   #
   # - High: the origin comes from the request without a check.
   # - Medium: the origin went through a call the rule cannot see into, or the
-  #   method checks it.
+  #   method checks it, also with a predicate of the project
+  #   (`allowed?(origin)`).
   # - Low: the literal `"*"`, which browsers reject together with credentials.
   #
   # A method or block that sets both headers is checked, on `response.headers`
@@ -62,6 +63,7 @@ module Ameba::Rule::Security
     CREDENTIALS_ON     = "true"
     WILDCARD           = "*"
     TO_S               = "to_s"
+    PREDICATE_SUFFIX   = '?'
 
     record HeaderSet, node : Crystal::ASTNode, name : String, value : Crystal::ASTNode
 
@@ -114,7 +116,7 @@ module Ameba::Rule::Security
 
     private def report_reach(source : Source, header : HeaderSet, reach : Flow::Tracer::Reach, value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode) : Nil
       level = reach.direct ? Confidence::High : Confidence::Medium
-      level = level.lower || Confidence::Low if checked?(value, frame, scope, header.node)
+      level = level.lower || Confidence::Low if checked?(value, frame, scope, header.node) || allow_listed?(value, frame, scope, header.node)
       report(source, header.node, reach.direct ? MSG : MSG_INDIRECT, level)
     end
 
@@ -179,6 +181,31 @@ module Ameba::Rule::Security
     private def checked?(value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode, before : Crystal::ASTNode) : Bool
       checks = Flow::ValueChecks.new(scope)
       checks.checked?(checks.seeds(value, frame), before)
+    end
+
+    # `allowed?(origin) ? origin : ""` and `return unless origin_allowed?(origin)`:
+    # a predicate of the project decides which origins are answered.
+    private def allow_listed?(value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode, write : Crystal::ASTNode) : Bool
+      checks = Flow::ValueChecks.new(scope)
+      forms = branches(value).flat_map { |branch| checks.seeds(branch, frame).to_a }.to_set
+      return true if Flow::NodeFinder.found_in?(value) { |node| predicate_on?(node, forms) }
+
+      Flow::NodeFinder.found_in?(scope) { |node| predicate_on?(node, forms) && written_before?(node, write.location) }
+    end
+
+    private def branches(node : Crystal::ASTNode) : Array(Crystal::ASTNode)
+      node.is_a?(Crystal::If) ? branches(node.then) + branches(node.else) : [node]
+    end
+
+    private def predicate_on?(node : Crystal::ASTNode, forms : Set(String)) : Bool
+      node.is_a?(Crystal::Call) && node.name.ends_with?(PREDICATE_SUFFIX) && node.args.any? { |argument| forms.includes?(argument.to_s) }
+    end
+
+    private def written_before?(node : Crystal::ASTNode, limit : Crystal::Location?) : Bool
+      location = node.location
+      return true unless limit && location
+
+      Flow.position(location) < Flow.position(limit)
     end
   end
 end
