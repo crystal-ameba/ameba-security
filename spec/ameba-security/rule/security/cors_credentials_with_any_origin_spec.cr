@@ -229,6 +229,64 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "does not flag an origin checked with a predicate of the project" do
+        expect_no_issues subject, <<-CRYSTAL
+          def call(context)
+            origin = context.request.headers["Origin"]
+            return unless origin_allowed?(origin)
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+            context.response.headers["Access-Control-Allow-Origin"] = origin
+          end
+          CRYSTAL
+      end
+
+      it "does not flag an origin that a predicate picks in the same expression" do
+        expect_no_issues subject, <<-CRYSTAL
+          def call(context)
+            request_origin = context.request.headers["Origin"]
+            context.response.headers["Access-Control-Allow-Origin"] = allowed_origin?(request_origin) ? request_origin : ""
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+          end
+          CRYSTAL
+      end
+
+      it "reports an origin checked with a predicate at medium" do
+        expect_issue medium, <<-CRYSTAL, msg: msg
+          def call(context)
+            origin = context.request.headers["Origin"]
+            return unless @policy.allows?(origin)
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+            context.response.headers["Access-Control-Allow-Origin"] = origin
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags an origin when the predicate is about another value" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def call(context)
+            origin = context.request.headers["Origin"]
+            return unless method_allowed?(context.request.method)
+            return if origin.empty?
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+            context.response.headers["Access-Control-Allow-Origin"] = origin
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags an origin when the predicate comes after the write" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          def call(context)
+            origin = context.request.headers["Origin"]
+            context.response.headers["Access-Control-Allow-Credentials"] = "true"
+            context.response.headers["Access-Control-Allow-Origin"] = origin
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            log_origin if origin_allowed?(origin)
+          end
+          CRYSTAL
+      end
+
       it "does not flag an origin checked after a copy" do
         expect_no_issues subject, <<-CRYSTAL
           def call(context)
