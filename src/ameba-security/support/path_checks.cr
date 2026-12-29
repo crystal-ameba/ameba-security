@@ -20,7 +20,7 @@ module Ameba::Security::Support::PathChecks
 
   BASE_NAMES = %w[File.basename basename stem]
   # The file that Kemal, Lucky and Marten write an upload to: the server chooses its path.
-  UPLOAD_MEMBERS     = %w[tempfile io]
+  UPLOAD_MEMBERS     = %w[tempfile tmpfile io]
   SANITIZERS         = %w[File.extname extension UUID.new UUID.parse?] + UPLOAD_MEMBERS + BASE_NAMES
   BASE_NAME_PATTERNS = Flow::CallPatternSet.from_config(BASE_NAMES)
 

@@ -298,6 +298,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "allows the temp file of an upload under its older name" do
+        expect_no_issues low_subject, <<-CRYSTAL
+          upload = env.params.files["data"]
+          File.delete(upload.tmpfile.path)
+          CRYSTAL
+      end
+
       it "allows the io of an upload" do
         expect_no_issues low_subject, <<-CRYSTAL
           upload = env.params.files["data"]
