@@ -97,7 +97,7 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 321 of 480 (67%) are.
 
-- Measured on all public Crystal projects on GitHub that are not forks: 5,545 with a commit since 2025 and 7,517 older ones. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
+- Measured on about 13,000 public Crystal projects on GitHub, excluding forks. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
 - The reviewers read 2,549 findings, some of them of earlier versions. The table counts the ones that this version still shows. Copies of the same code in several projects count once.
 - A rule that is off is counted at the confidence that it reports once it is turned on.
