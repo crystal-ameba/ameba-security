@@ -69,7 +69,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `ShellCommandInterpolation` | Values interpolated into shell commands | on | 0 of 1 |
 | `SqlInterpolation` | Values interpolated into SQL strings | on | 0 of 3 |
 | `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 0 of 3 |
-| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 29 of 43 |
+| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 28 of 38 |
 | `TlsVerificationDisabled` | TLS certificate verification turned off | on | 33 of 40 |
 | `UnboundedRequestBodyRead` | Request body read without a size limit | off | 129 of 282 |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off | 23 of 170 |
@@ -95,7 +95,7 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 128 of 188 (68%) are.
+The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 127 of 183 (69%) are.
 
 - Measured on 5,545 open-source Crystal projects with a commit since 2025. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.

@@ -10,8 +10,9 @@ module Ameba::Rule::Security
   #
   # - High: a keyed digest (`OpenSSL::HMAC`) or a request value compared with a
   #   secret.
-  # - Medium: a plain digest, or a keyed digest compared with a member of a
-  #   record that a lookup returned (`LookupMethods`).
+  # - Medium: a plain digest, a keyed digest compared with a member of a
+  #   record that a lookup returned (`LookupMethods`), or a CSRF token check
+  #   (`CsrfNames`, in the names of the values or of the file).
   # - Low: a comparison with a secret-like name.
   #
   # A secret is a value read from `ENV`, a constant or value with a secret name
@@ -47,6 +48,7 @@ module Ameba::Rule::Security
   #   ChecksumNames: [checksum, sum, etag, e_tag, hsh, md5, sha1, sha256, sha512, fingerprint]
   #   IgnoredPathPattern: lexer|parser|scanner|syntax
   #   LookupMethods: [find, find?, find!, find_by, find_by?, find_by!]
+  #   CsrfNames: [csrf, xsrf, authenticity]
   #   ExtraSources: []
   # ```
   #
@@ -65,6 +67,7 @@ module Ameba::Rule::Security
       checksum_names %w[checksum sum etag e_tag hsh md5 sha1 sha256 sha512 fingerprint], as: Array(String)
       ignored_path_pattern "lexer|parser|scanner|syntax"
       lookup_methods %w[find find? find! find_by find_by? find_by!], as: Array(String)
+      csrf_names %w[csrf xsrf authenticity], as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
@@ -109,9 +112,22 @@ module Ameba::Rule::Security
       return if safely_compared?(left, right, frame)
 
       confidence = confidence_for(source, left, right, frame)
+      confidence = Confidence::Medium if confidence.try(&.high?) && csrf_check?(source, left, right, frame)
       return if confidence.nil? || confidence < min_confidence || Support::BcryptPassword.value?(left, frame, declarations(source))
 
       report(source, node, confidence.high? ? MSG_HIGH : MSG, confidence)
+    end
+
+    # The holder of the session already has its CSRF token, so the timing tells them nothing new.
+    private def csrf_check?(source, left : Crystal::ASTNode, right : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      csrf_named?(left, frame) || csrf_named?(right, frame) || matcher.named?(source.path.to_s, csrf_names)
+    end
+
+    private def csrf_named?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      through_assignments(node, frame) do |value, _|
+        name = final_name(value)
+        !name.nil? && matcher.named?(name, csrf_names)
+      end
     end
 
     private def comparison?(node : Crystal::Call) : Bool
