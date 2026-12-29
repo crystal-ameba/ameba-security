@@ -85,7 +85,7 @@ module Ameba::Rule::Security
 
   describe "rules with no shape above the accuracy bar" do
     it "turns them off by default and reports them from high" do
-      [ArchiveEntryPath, ResponseHeaderInjection, WeakCipher].each do |rule|
+      [ArchiveEntryPath, RawHtmlOutput, ResponseHeaderInjection, WeakCipher].each do |rule|
         default = rule.new
         default.enabled?.should be_false
         default.min_confidence.should eq Ameba::Security::Confidence::High
