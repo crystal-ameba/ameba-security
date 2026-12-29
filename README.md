@@ -56,7 +56,6 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on | 9 of 12 |
 | `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | 2 of 2 |
 | `HtmlStringInterpolation` | Unescaped values put into HTML strings | on | 1 of 4 |
-| `HttpClientWithoutTimeouts` | HTTP clients that can wait forever | off | 2 of 100 |
 | `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on | 1 of 2 |
 | `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on | 0 of 1 |
 | `OpenRedirect` | Redirects to a target that comes from request data | on | 8 of 11 |
@@ -80,7 +79,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 |
 
-Nine rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Eight rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: what each confidence level reports, an unsafe example, the safe replacement, its options and a CWE reference.
 
@@ -104,7 +103,6 @@ The rules table says how often a finding of a rule is worth acting on. Of the fi
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
 - The reviewers read the 422 findings of an earlier version, and 983 findings of the rules that are off. The table counts the ones that this version still shows.
 - A rule that is off is counted at the confidence that it reports once it is turned on.
-- `HttpClientWithoutTimeouts` has 1,132 findings. The reviewers read a random 100 of them.
 - A rule with fewer than 5 findings has too few to judge.
 - 30 of the 33 `TlsVerificationDisabled` findings are in one project.
 - Not measured: how many weaknesses the rules miss.
