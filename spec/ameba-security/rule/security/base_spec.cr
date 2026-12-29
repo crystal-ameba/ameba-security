@@ -99,7 +99,7 @@ module Ameba::Rule::Security
         RegexInterpolation, StaticFileHandlerListing, UnanchoredHostRegex,
         UnboundedRequestBodyRead, UnboundedWireAllocation, UnscopedRecordLookup,
       ],
-      Ameba::Security::Confidence::Low => [HttpClientWithoutTimeouts, PredictableTempFile, SecretFileDefaultPermissions],
+      Ameba::Security::Confidence::Low => [PredictableTempFile, SecretFileDefaultPermissions],
     }.each do |level, rules|
       it "turns off #{rules.join(", ", &.rule_name)} by default and reports them from #{level}" do
         rules.each do |rule|
