@@ -4,17 +4,17 @@ module Ameba::Rule::Security
   # Without `http_only` a script on the page can read the cookie. Without
   # `secure` the browser also sends it over plain HTTP.
   #
-  # - Medium: a cookie whose name is a literal with a word from
+  # - High: a cookie whose name is a literal with a word from
   #   `SensitiveNames`. A word of up to three letters has to end a word of the
   #   name: `sid` matches `connect.sid`, not `sidebar`.
+  # - Medium: such a name in `response.cookies["name"] = value` when the value
+  #   is not a string literal, because it may be a cookie object.
   # - Low: any other cookie.
   #
   # `HTTP::Cookie.new` and `response.cookies["name"] = "value"` are checked. A
   # flag given as a variable or a call counts as set. A cookie with an empty
   # value, a cookie that a client puts in its own request and a raw
   # `Set-Cookie` header are not reported.
-  #
-  # This is an audit rule and is disabled by default.
   #
   # For example, this is considered invalid:
   #
@@ -34,7 +34,6 @@ module Ameba::Rule::Security
   #
   # ```
   # Security/CookieWithoutSecurityFlags:
-  #   Enabled: true
   #   MinConfidence: Low
   #   SensitiveNames: [session, sid, token, auth, remember, jwt]
   # ```
@@ -46,8 +45,7 @@ module Ameba::Rule::Security
     properties do
       since_version "0.1.0"
       description "Disallows cookies that are created without secure or http_only"
-      min_confidence :medium, as: Confidence
-      enabled false
+      min_confidence :high, as: Confidence
       sensitive_names %w[session sid token auth remember jwt], as: Array(String)
     end
 
@@ -90,14 +88,15 @@ module Ameba::Rule::Security
       value = call.args[1]
       return if empty_text?(value) || cookie_object?(value, frame, 0)
 
-      report_missing(source, call, FLAG_POSITIONS.keys, call.args[0], frame)
+      level = text?(value) ? Confidence::High : Confidence::Medium
+      report_missing(source, call, FLAG_POSITIONS.keys, call.args[0], frame, level)
     end
 
-    private def report_missing(source : Source, call : Crystal::Call, missing : Array(String), name : Crystal::ASTNode?, frame : Flow::Frame) : Nil
+    private def report_missing(source : Source, call : Crystal::Call, missing : Array(String), name : Crystal::ASTNode?, frame : Flow::Frame, level = Confidence::High) : Nil
       return if missing.empty?
 
       if sensitive?(name, frame)
-        report(source, call, MSG_SENSITIVE % flag_list(missing), Confidence::Medium)
+        report(source, call, MSG_SENSITIVE % flag_list(missing), level)
       else
         report(source, call, MSG_OTHER % flag_list(missing), Confidence::Low)
       end
@@ -166,6 +165,10 @@ module Ameba::Rule::Security
 
     private def clearing?(call : Crystal::Call) : Bool
       empty_text?(argument(call, VALUE_ARGUMENT, VALUE_POSITION))
+    end
+
+    private def text?(value : Crystal::ASTNode) : Bool
+      value.is_a?(Crystal::StringLiteral) || value.is_a?(Crystal::StringInterpolation)
     end
 
     private def empty_text?(value : Crystal::ASTNode?) : Bool

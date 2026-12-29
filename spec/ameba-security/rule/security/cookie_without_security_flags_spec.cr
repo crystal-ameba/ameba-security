@@ -11,39 +11,43 @@ module Ameba::Rule::Security
 
     both = "`secure` and `http_only`"
 
-    describe "high level" do
-      it "reports nothing" do
-        expect_no_issues high, <<-CRYSTAL
+    describe "default" do
+      it "is on and reports only sensitive names" do
+        rule = CookieWithoutSecurityFlags.new
+        rule.enabled?.should be_true
+        rule.min_confidence.should eq Ameba::Security::Confidence::High
+        expect_issue rule, <<-CRYSTAL, msg: template % both
           x = HTTP::Cookie.new("session_id", value)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           y = HTTP::Cookie.new("theme", value)
           CRYSTAL
       end
     end
 
-    describe "sensitive names at medium" do
+    describe "sensitive names at high" do
       it "flags a session cookie without any flag" do
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           x = HTTP::Cookie.new("session_id", value)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
           CRYSTAL
       end
 
       it "names only the missing flag" do
-        expect_issue medium, <<-CRYSTAL, msg: template % "`http_only`"
+        expect_issue high, <<-CRYSTAL, msg: template % "`http_only`"
           x = HTTP::Cookie.new("auth_token", value, secure: true)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `http_only`; pass `secure: true` and `http_only: true`
           CRYSTAL
       end
 
       it "flags a literal false" do
-        expect_issue medium, <<-CRYSTAL, msg: template % "`secure`"
+        expect_issue high, <<-CRYSTAL, msg: template % "`secure`"
           x = HTTP::Cookie.new("sid", value, secure: false, http_only: true)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure`; pass `secure: true` and `http_only: true`
           CRYSTAL
       end
 
       it "matches names without regard to case" do
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           x = HTTP::Cookie.new("RememberMe", value)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
           CRYSTAL
@@ -55,7 +59,7 @@ module Ameba::Rule::Security
           response.cookies["sidebar_collapsed"] = value
           CRYSTAL
         %w[sid connect.sid PHPSESSID app_sid sessionid JSESSIONID csrftoken].each do |name|
-          expect_issue medium, <<-CRYSTAL, name: name, msg: template % both
+          expect_issue high, <<-CRYSTAL, name: name, msg: template % both
             x = HTTP::Cookie.new("%{name}", value)
               # ^^^^^^^^^^^^^^^^^^^{name}^^^^^^^^^ error: %{msg}
             CRYSTAL
@@ -63,14 +67,14 @@ module Ameba::Rule::Security
       end
 
       it "reads a named name argument" do
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           x = HTTP::Cookie.new(name: "jwt", value: value)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
           CRYSTAL
       end
 
       it "reads the positional flags" do
-        expect_issue medium, <<-CRYSTAL, msg: template % "`http_only`"
+        expect_issue high, <<-CRYSTAL, msg: template % "`http_only`"
           x = HTTP::Cookie.new("session", value, "/", nil, nil, true)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `http_only`; pass `secure: true` and `http_only: true`
           CRYSTAL
@@ -110,10 +114,23 @@ module Ameba::Rule::Security
     end
 
     describe "the cookie shortcut of the response" do
-      it "flags a string value at medium for a sensitive name" do
+      it "flags a string literal at high for a sensitive name" do
+        expect_issue high, <<-'CRYSTAL', msg: template % both
+          response.cookies["session_id"] = "#{user.id}-#{nonce}"
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+      end
+
+      it "flags a value that may be a cookie object at medium for a sensitive name" do
         expect_issue medium, <<-CRYSTAL, msg: template % both
           response.cookies["session_id"] = id
-          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          response.cookies["SID"] = Cookies.sid(domain, sid)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          CRYSTAL
+        expect_no_issues high, <<-CRYSTAL
+          response.cookies["session_id"] = id
+          response.cookies["SID"] = Cookies.sid(domain, sid)
           CRYSTAL
       end
 
@@ -165,7 +182,7 @@ module Ameba::Rule::Security
       end
 
       it "flags a cookie that also goes to the response" do
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           def set(ctx, key)
             cookie = HTTP::Cookie.new("session", key)
                    # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
@@ -176,11 +193,11 @@ module Ameba::Rule::Security
       end
 
       it "flags a cookie added to the response and one in a response jar" do
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           context.response.cookies << HTTP::Cookie.new("session", key)
                                     # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           CRYSTAL
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           cookies = HTTP::Cookies{HTTP::Cookie.new("session", key)}
                                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
           cookies.add_response_headers(headers)
@@ -198,7 +215,7 @@ module Ameba::Rule::Security
       end
 
       it "names the flag that is still missing" do
-        expect_issue medium, <<-CRYSTAL, msg: template % "`http_only`"
+        expect_issue high, <<-CRYSTAL, msg: template % "`http_only`"
           cookie = HTTP::Cookie.new("session", value)
                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `http_only`; pass `secure: true` and `http_only: true`
           cookie.secure = true
@@ -206,7 +223,7 @@ module Ameba::Rule::Security
       end
 
       it "does not count a setter of another variable or a false value" do
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           cookie = HTTP::Cookie.new("session", value)
                  # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
           other.secure = true
@@ -217,7 +234,7 @@ module Ameba::Rule::Security
 
     describe "names held in constants" do
       it "resolves a constant of the file" do
-        expect_issue medium, <<-CRYSTAL, msg: template % both
+        expect_issue high, <<-CRYSTAL, msg: template % both
           COOKIE_NAME = "session_id"
           x = HTTP::Cookie.new(COOKIE_NAME, value)
             # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: Session cookie is created without `secure` and `http_only`; pass `secure: true` and `http_only: true`
