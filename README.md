@@ -62,7 +62,6 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `PathTraversal` | File paths built from request data | on | 6 of 16 |
 | `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 21 of 242 |
 | `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on | no findings |
-| `RegexInterpolation` | Regular expressions built from an unescaped value | off | 0 of 1 |
 | `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on | 0 of 1 |
 | `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 16 of 22 |
 | `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 17 of 46 |
@@ -78,7 +77,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 |
 
-Seven rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Six rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: what each confidence level reports, an unsafe example, the safe replacement, its options and a CWE reference.
 

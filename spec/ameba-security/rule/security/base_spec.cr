@@ -96,8 +96,8 @@ module Ameba::Rule::Security
   describe "audit rules" do
     {
       Ameba::Security::Confidence::Medium => [
-        RegexInterpolation, StaticFileHandlerListing, UnboundedRequestBodyRead,
-        UnboundedWireAllocation, UnscopedRecordLookup,
+        StaticFileHandlerListing, UnboundedRequestBodyRead, UnboundedWireAllocation,
+        UnscopedRecordLookup,
       ],
       Ameba::Security::Confidence::Low => [PredictableTempFile, SecretFileDefaultPermissions],
     }.each do |level, rules|
@@ -111,7 +111,7 @@ module Ameba::Rule::Security
     end
 
     it "takes the enabled state and the level from the configuration" do
-      rule = RegexInterpolation.from_yaml("Enabled: true\nMinConfidence: High")
+      rule = StaticFileHandlerListing.from_yaml("Enabled: true\nMinConfidence: High")
       rule.enabled?.should be_true
       rule.min_confidence.should eq Ameba::Security::Confidence::High
     end
