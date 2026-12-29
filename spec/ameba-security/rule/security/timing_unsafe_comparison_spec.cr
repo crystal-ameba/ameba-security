@@ -728,6 +728,50 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "CSRF token checks" do
+      it "reports a check of the session token at medium confidence" do
+        code = <<-CRYSTAL
+          post "/save" do |env|
+            halt env, 403 if env.session.string("csrf") != env.params.json["authenticity_token"].as(String)
+          end
+          CRYSTAL
+        expect_no_issues subject, code
+        medium.catch(Ameba::Source.new(code, "src/app.cr")).issues.map(&.message).should eq [msg]
+      end
+
+      it "finds the name through an assignment" do
+        expect_no_issues subject, <<-CRYSTAL
+          post "/save" do |env|
+            submitted = env.params.body["token"]
+            expected = xsrf_token
+            halt env, 403 unless submitted == expected
+          end
+          CRYSTAL
+      end
+
+      it "finds the name in the path of the file" do
+        code = <<-CRYSTAL
+          def call(env)
+            submitted = env.params.body["token"]
+            halt env, 403 unless submitted == stored_secret
+            call_next(env)
+          end
+          CRYSTAL
+        expect_no_issues subject, code, path: "src/handlers/csrf.cr"
+        subject.catch(Ameba::Source.new(code, "src/handlers/auth.cr")).issues.size.should eq 1
+      end
+
+      it "takes the names from the configuration" do
+        code = <<-CRYSTAL
+          post "/save" do |env|
+            halt env, 403 unless env.params.body["token"] == form_guard_secret
+          end
+          CRYSTAL
+        expect_no_issues TimingUnsafeComparison.from_yaml("CsrfNames: [form_guard]"), code
+        subject.catch(Ameba::Source.new(code, "src/app.cr")).issues.size.should eq 1
+      end
+    end
+
     describe "bcrypt password objects" do
       reported = ->(level : String, code : String, files : Hash(String, String)) do
         source = Ameba::Source.new(code, "src/login.cr")
