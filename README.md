@@ -64,7 +64,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | off | no findings |
 | `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off | 0 of 1 |
 | `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 16 of 22 |
-| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 17 of 46 |
+| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 17 of 31 |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on | 2 of 3 |
 | `ShellCommandInterpolation` | Values interpolated into shell commands | on | 0 of 1 |
 | `SqlInterpolation` | Values interpolated into SQL strings | on | 0 of 3 |

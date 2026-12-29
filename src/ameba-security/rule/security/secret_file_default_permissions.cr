@@ -13,6 +13,9 @@ module Ameba::Rule::Security
   #
   # Secrets are found by name: `SecretNames` and `NotSecretNames` hold words
   # that a project can change. A path built in another method is not followed.
+  # A file that the same method passes to `File.chmod` with such a permission
+  # is not reported. In a name such as `"upload-#{token}.png"` the value after
+  # other text is not read as a secret word.
   #
   # This is an audit rule and is disabled by default.
   #
@@ -61,6 +64,8 @@ module Ameba::Rule::Security
       Sink.new(Flow::CallPattern.parse("Dir.mkdir_p"), "mode", 1, folder: true),
     ]
 
+    CHMOD            = Flow::CallPattern.parse("File.chmod")
+    CHMOD_POSITION   = 1
     MODE_ARG         = "mode"
     CREATING_MODE    = /\A[wa]/
     GROUP_AND_OTHERS = 0o077
@@ -102,6 +107,7 @@ module Ameba::Rule::Security
       return unless path = node.args.first?
       return unless permissive?(node, sink, frame)
       return unless secret_path?(path, matcher(sink), frame)
+      return if restricted_afterwards?(path, frame)
 
       report(source, node, MSG, Confidence::Low)
     end
@@ -121,6 +127,16 @@ module Ameba::Rule::Security
 
       bits = permission_bits(permission, frame)
       !bits.nil? && (bits & GROUP_AND_OTHERS) != 0
+    end
+
+    private def restricted_afterwards?(path : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      target = path.to_s
+      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
+        next false unless node.is_a?(Crystal::Call) && CHMOD.matches?(node, frame) && node.args.first?.to_s == target
+
+        bits = node.args[CHMOD_POSITION]?.try { |permission| permission_bits(permission, frame) }
+        !bits.nil? && (bits & GROUP_AND_OTHERS) == 0
+      end
     end
 
     private def named_argument(call : Crystal::Call, name : String) : Crystal::ASTNode?
@@ -193,8 +209,24 @@ module Ameba::Rule::Security
         collect_assigned_names(node, frame, names, depth)
       when Crystal::Call
         collect_call_names(node, frame, names, depth)
+      when Crystal::StringInterpolation
+        collect_interpolated_names(node, frame, names, depth)
       else
         Flow.pieces(node).each { |piece| collect_names(piece, frame, names, depth + 1) unless piece.same?(node) }
+      end
+    end
+
+    # A value after other text of the same path component only makes the name unique.
+    private def collect_interpolated_names(node : Crystal::StringInterpolation, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
+      leading = true
+      node.expressions.each do |piece|
+        if piece.is_a?(Crystal::StringLiteral)
+          names.concat(piece.value.split(PATH_SEPARATOR, remove_empty: true))
+          leading = piece.value.ends_with?(PATH_SEPARATOR)
+        else
+          collect_names(piece, frame, names, depth + 1) if leading
+          leading = false
+        end
       end
     end
 
