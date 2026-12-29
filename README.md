@@ -62,7 +62,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `PathTraversal` | File paths built from request data | on | 6 of 16 |
 | `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 21 of 242 |
 | `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | on | no findings |
-| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | on | 0 of 1 |
+| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off | 0 of 1 |
 | `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 16 of 22 |
 | `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 17 of 46 |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on | 2 of 3 |
@@ -77,7 +77,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 |
 
-Six rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Six rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath`, `ResponseHeaderInjection` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: what each confidence level reports, an unsafe example, the safe replacement, its options and a CWE reference.
 
@@ -95,7 +95,7 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 128 of 189 (68%) are.
+The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 128 of 188 (68%) are.
 
 - Measured on 5,545 open-source Crystal projects with a commit since 2025. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
