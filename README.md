@@ -60,7 +60,6 @@ Sorted by the number of findings worth acting on. Rules that are on come first.
 | `CookieWithoutSecurityFlags` | Session cookies created without `secure` or `http_only` | on | 22 of 33 |
 | `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 21 of 36 |
 | `OpenRedirect` | Redirects to a target that comes from request data | on | 20 of 29 |
-| `BidiControlCharacter` | Bidirectional control characters in source text | on | 11 of 11 |
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | 9 of 11 |
 | `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on | rare |
 | `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | rare |
@@ -97,7 +96,7 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 321 of 480 (67%) are.
+The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 310 of 469 (66%) are.
 
 - Measured on about 13,000 public Crystal projects on GitHub, excluding forks. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
@@ -135,7 +134,7 @@ Request data comes from the usual request objects, such as `params`, `cookies`, 
 A clean run does not prove that the code is safe. The rules skip:
 
 - Spec and `_test.cr` files, and test, example, sample, demo, script and benchmark folders.
-- Code inside macros. Only `BidiControlCharacter` looks there.
+- Code inside macros.
 - Values passed from one method or file to another. Only `SqlInterpolation` follows an argument into other methods of the project, and `ShellCommandInterpolation` into methods of the same file.
 - Migration folders (`SqlInterpolation`) and files named after a development or test environment, such as `development.cr` (`SecretEnvFallback`).
 - Dependencies in `lib`, which Ameba excludes by default.
