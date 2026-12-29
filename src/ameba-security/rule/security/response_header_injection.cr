@@ -54,6 +54,7 @@ module Ameba::Rule::Security
       since_version "0.1.0"
       description "Disallows writing request data into response headers that decide how the response is handled"
       min_confidence :high, as: Confidence
+      enabled false
       headers %w[Content-Type Content-Disposition Refresh X-Accel-Redirect X-Sendfile Set-Cookie], as: Array(String)
       extra_sanitizers [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
