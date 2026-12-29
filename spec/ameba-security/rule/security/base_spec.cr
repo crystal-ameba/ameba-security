@@ -96,8 +96,8 @@ module Ameba::Rule::Security
   describe "audit rules" do
     {
       Ameba::Security::Confidence::Medium => [
-        RegexInterpolation, StaticFileHandlerListing, UnanchoredHostRegex,
-        UnboundedRequestBodyRead, UnboundedWireAllocation, UnscopedRecordLookup,
+        RegexInterpolation, StaticFileHandlerListing, UnboundedRequestBodyRead,
+        UnboundedWireAllocation, UnscopedRecordLookup,
       ],
       Ameba::Security::Confidence::Low => [PredictableTempFile, SecretFileDefaultPermissions],
     }.each do |level, rules|

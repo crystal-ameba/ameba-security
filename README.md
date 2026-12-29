@@ -72,14 +72,13 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 0 of 3 |
 | `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 29 of 43 |
 | `TlsVerificationDisabled` | TLS certificate verification turned off | on | 33 of 40 |
-| `UnanchoredHostRegex` | Host checks with a pattern that is not anchored | off | 0 of 21 |
 | `UnboundedRequestBodyRead` | Request body read without a size limit | off | 129 of 282 |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off | 23 of 170 |
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | no findings |
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 |
 
-Eight rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Seven rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: what each confidence level reports, an unsafe example, the safe replacement, its options and a CWE reference.
 

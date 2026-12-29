@@ -275,12 +275,7 @@ module DocumentedApi
     methods_of(Rules::ShellCommandInterpolation::PROCESS_CALLS),
     methods_of(Rules::ShellCommandInterpolation::SANITIZERS),
     methods_of(Rules::ShellCommandInterpolation::ENV_READERS, "ENV", false),
-    methods_of(Rules::UnanchoredHostRegex::MATCH_CALLS),
-    methods_of(Rules::UnanchoredHostRegex::HOST_ACCESSORS),
     methods_of(Support::RequestData::HEADER_LOOKUPS, "HTTP::Headers"),
-    methods_of(Rules::UnanchoredHostRegex::INDEX_CALLS),
-    methods_of(Rules::UnanchoredHostRegex::NON_HOST_MEMBERS, "HTTP::Request"),
-    methods_of(Rules::UnanchoredHostRegex::PASS_THROUGH),
     methods_of(Rules::RegexInterpolation::SAFE_CALLS),
     methods_of(Rules::RegexInterpolation::ESCAPE_CALLS),
     methods_of(Rules::RegexInterpolation::PASS_THROUGH),
@@ -430,7 +425,6 @@ module DocumentedApi
     types_of(Rules::UnboundedWireAllocation::STRING_TYPE),
     types_of(Rules::UnboundedWireAllocation::ARRAY_TYPE),
     types_of(Rules::UnboundedWireAllocation::POINTER_TYPE),
-    types_of(Rules::UnanchoredHostRegex::REGEX_CLASS),
     types_of(Rules::RegexInterpolation::REGEX_CLASS),
     types_of(Rules::OpenRedirect::PASS_THROUGH_CONSTANTS),
     types_of(Rules::SecretFileDefaultPermissions::PERMISSIONS_TYPE),
@@ -540,7 +534,6 @@ module DocumentedApi
       enum_problem("SecretFileDefaultPermissions::PERMISSION_BITS", "File::Permissions", member, value.to_i64)
     end
     permission_bits + [
-      enum_problem("UnanchoredHostRegex::MULTILINE_OPTION", "Regex::Options", Rules::UnanchoredHostRegex::MULTILINE_OPTION),
       enum_problem("TlsVerificationDisabled::VERIFY_NONE", "OpenSSL::SSL::VerifyMode", Rules::TlsVerificationDisabled::VERIFY_NONE.split("::").last),
     ].compact
   end
