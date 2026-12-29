@@ -47,35 +47,37 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 ## Rules
 
+Sorted by the number of findings worth acting on. Rules that are on come first.
+
 | Rule | What it flags | Default | [Worth acting on](#accuracy) |
 |---|---|---|---|
-| `ArchiveEntryPath` | Files written under names taken from archive entries | off | 5 of 36 |
-| `BidiControlCharacter` | Bidirectional control characters in source text | on | 11 of 11 |
-| `CookieWithoutSecurityFlags` | Session cookies created without `secure` or `http_only` | on | 22 of 33 |
-| `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on | rare |
+| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 60 of 85 |
+| `TlsVerificationDisabled` | TLS certificate verification turned off | on | 49 of 69 |
+| `PathTraversal` | File paths built from request data | on | 48 of 82 |
+| `SqlInterpolation` | Values interpolated into SQL strings | on | 23 of 31 |
 | `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on | 23 of 43 |
+| `ShellCommandInterpolation` | Values interpolated into shell commands | on | 22 of 23 |
+| `CookieWithoutSecurityFlags` | Session cookies created without `secure` or `http_only` | on | 22 of 33 |
+| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 21 of 36 |
+| `OpenRedirect` | Redirects to a target that comes from request data | on | 20 of 29 |
+| `BidiControlCharacter` | Bidirectional control characters in source text | on | 11 of 11 |
+| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | 9 of 11 |
+| `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on | rare |
 | `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | rare |
 | `HtmlStringInterpolation` | Unescaped values put into HTML strings | on | rare |
 | `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on | rare |
 | `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on | rare |
-| `OpenRedirect` | Redirects to a target that comes from request data | on | 20 of 29 |
-| `PathTraversal` | File paths built from request data | on | 48 of 82 |
-| `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 33 of 284 |
-| `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | off | rare |
-| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off | rare |
-| `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 21 of 36 |
-| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 24 of 55 |
 | `ServerSideRequestForgery` | Request data used as the address of an outbound HTTP request | on | rare |
-| `ShellCommandInterpolation` | Values interpolated into shell commands | on | 22 of 23 |
-| `SqlInterpolation` | Values interpolated into SQL strings | on | 23 of 31 |
-| `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 5 of 40 |
-| `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 60 of 85 |
-| `TlsVerificationDisabled` | TLS certificate verification turned off | on | 49 of 69 |
 | `UnboundedRequestBodyRead` | Request body read without a size limit | off | 262 of 477 |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off | 39 of 241 |
-| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | 9 of 11 |
+| `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 33 of 284 |
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 28 of 202 |
+| `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 24 of 55 |
+| `ArchiveEntryPath` | Files written under names taken from archive entries | off | 5 of 36 |
+| `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 5 of 40 |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 2 of 20 |
+| `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | off | rare |
+| `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off | rare |
 
 Six rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath`, `RawHtmlOutput`, `ResponseHeaderInjection` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
