@@ -7,7 +7,8 @@ module Ameba::Rule::Security
   # - High: an embedding, override or isolate character (U+202A to U+202E,
   #   U+2066 to U+2069).
   #
-  # The marks U+200E, U+200F and U+061C are not reported.
+  # The marks U+200E, U+200F and U+061C are not reported. A character with no
+  # text after it on its line is not reported either: it has nothing to reorder.
   #
   # For example, this is considered invalid, where `<U+202E>` stands for the character itself:
   #
@@ -45,10 +46,16 @@ module Ameba::Rule::Security
       return if source.code.ascii_only?
 
       source.code.each_line.with_index do |line, index|
-        next unless column = line.each_char.index { |char| control?(char) }
+        next unless column = reordering_column(line)
 
         report(source, {index + 1, column + 1}, MSG, Confidence::High)
       end
+    end
+
+    # The first control character of the line, when text follows that it can reorder.
+    private def reordering_column(line : String) : Int32?
+      column = line.each_char.index { |char| control?(char) }
+      column if column && line.each_char.skip(column).any? { |char| !control?(char) && !char.whitespace? }
     end
 
     private def control?(char : Char) : Bool

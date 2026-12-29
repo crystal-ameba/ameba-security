@@ -100,6 +100,13 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
+      it "flags a character with text after a space" do
+        expect_issue subject, <<-CRYSTAL, msg: msg
+          x = 1 # a#{override} b
+                 # ^ error: %{msg}
+          CRYSTAL
+      end
+
       it "does not flag other invisible characters" do
         expect_no_issues subject, %(x = "a\u{200B}b\u{202F}c\u{2060}d")
       end
@@ -108,6 +115,14 @@ module Ameba::Rule::Security
     describe "safe code" do
       it "does not flag an escape" do
         expect_no_issues subject, %q(x = "a\u{202E}b")
+      end
+
+      it "does not flag a character that ends its line" do
+        expect_no_issues subject, "x = 1 # #{override}\ny = 2"
+      end
+
+      it "does not flag characters with only spaces after them" do
+        expect_no_issues subject, "x = 1 # #{isolate}#{pop_isolate}  "
       end
 
       it "does not flag plain text" do
