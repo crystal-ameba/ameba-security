@@ -58,12 +58,11 @@ module Ameba::Rule::Security
     MSG_MAY     = "Request data may be used as the address of an outbound request; check the host against an allow-list first"
     MSG_CHECKED = "Request data may reach the address of an outbound request; make sure the host check also rejects private addresses"
 
-    STDLIB_VERBS   = %w[get post put patch delete head options]
-    CREST_VERBS    = %w[get delete post put patch options head]
-    HALITE_VERBS   = %w[get head put post patch delete options]
-    HALITE         = "Halite"
-    HALITE_REQUEST = "Halite.request"
-    ENDPOINT_NAME  = "endpoint"
+    STDLIB_VERBS  = %w[get post put patch delete head options]
+    CREST_VERBS   = %w[get delete post put patch options head]
+    HALITE_VERBS  = %w[get head put post patch delete options]
+    HALITE        = "Halite"
+    ENDPOINT_NAME = "endpoint"
 
     ADDRESS_FIRST = Flow::CallPatternSet.new(
       STDLIB_VERBS.map { |verb| "HTTP::Client.#{verb}" } +
