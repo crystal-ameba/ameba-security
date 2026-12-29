@@ -56,7 +56,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on | 9 of 12 |
 | `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | 2 of 2 |
 | `HtmlStringInterpolation` | Unescaped values put into HTML strings | on | 1 of 4 |
-| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on | 1 of 2 |
+| `JwtUnverifiedDecode` | Tokens decoded without a pinned algorithm, or with verification off | on | 1 of 1 |
 | `LowBcryptCost` | A bcrypt cost that is too low for password hashing | on | 0 of 1 |
 | `OpenRedirect` | Redirects to a target that comes from request data | on | 8 of 11 |
 | `PathTraversal` | File paths built from request data | on | 6 of 16 |
@@ -95,7 +95,7 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 133 of 187 (71%) are.
+The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 133 of 186 (72%) are.
 
 - Measured on 5,545 open-source Crystal projects with a commit since 2025. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.

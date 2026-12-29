@@ -627,6 +627,49 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "an ID token from the provider" do
+      it "reports a token read from the token response at medium confidence" do
+        code = <<-CRYSTAL
+          def callback(code)
+            response = Provider.exchange_code(code)
+            email = JWT.decode(response["id_token"].to_s, verify: false, validate: false).first["email"]
+          end
+          CRYSTAL
+        expect_no_issues subject, code
+        medium.catch(Ameba::Source.new(code, "src/login.cr")).issues.map(&.message).should eq [no_verify]
+      end
+
+      it "finds the name in a member, a property and a local" do
+        expect_no_issues subject, <<-CRYSTAL
+          def user(token)
+            JWT.decode(token.id_token, verify: false)
+            JWT.decode(id_token, verify: false, validate: false)
+            raw = @id_token
+            JWT.decode(raw, verify: false)
+          end
+          CRYSTAL
+      end
+
+      it "flags an ID token that arrives in the request" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          post "/login" do |env|
+            JWT.decode(env.params.body["id_token"], verify: false)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags another token of the response" do
+        expect_issue subject, <<-CRYSTAL, msg: no_verify
+          def callback(code)
+            response = Provider.exchange_code(code)
+            JWT.decode(response["access_token"].to_s, verify: false)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
     describe "a decoder of the project" do
       reported = ->(code : String, files : Hash(String, String)) do
         source = Ameba::Source.new(code, "src/login.cr")

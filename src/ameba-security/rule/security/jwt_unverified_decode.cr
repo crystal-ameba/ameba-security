@@ -1,3 +1,5 @@
+require "../../support/request_data"
+
 module Ameba::Rule::Security
   # A rule that disallows decoding tokens without pinning the algorithm or
   # with verification turned off.
@@ -6,9 +8,10 @@ module Ameba::Rule::Security
   # token that carries no signature.
   #
   # - High: no algorithm, `JWT::Algorithm::None` or a literal `verify: false`.
-  # - Medium: the call keeps only the header (`JWT.decode(...)[1]`), or another
+  # - Medium: the call keeps only the header (`JWT.decode(...)[1]`), another
   #   `JWT.decode` of the same class, struct or module verifies and names its
-  #   algorithm.
+  #   algorithm, or the token is an `id_token` that did not arrive in the
+  #   request.
   # - Low: the same token is also verified in the same method, the call has a
   #   splat, `verify` is not a literal, or `validate` is turned off.
   #
@@ -34,15 +37,19 @@ module Ameba::Rule::Security
   #   Enabled: true
   #   MinConfidence: High
   #   Receivers: [JWT]
+  #   ExtraSources: []
   # ```
   #
   # Reference: [CWE-347](https://cwe.mitre.org/data/definitions/347.html)
   class JwtUnverifiedDecode < Base
+    include Support::RequestData
+
     properties do
       since_version "0.1.0"
       description "Disallows decoding tokens without a pinned algorithm or with verification off"
       min_confidence :high, as: Confidence
       receivers ["JWT"] of String, as: Array(String)
+      extra_sources [] of String, as: Array(String)
     end
 
     MSG_NO_ALGORITHM = "Token is decoded without a pinned algorithm; pass the expected algorithm"
@@ -64,6 +71,13 @@ module Ameba::Rule::Security
     KEY_SET_VALIDATE           = "validate"
     HEADER_INDEX               = "1"
     UNUSED_PREFIX              = "_"
+    ID_TOKEN                   = "id_token"
+    INDEX_METHODS              = %w[[] []? fetch]
+    CONVERSIONS                = %w[to_s as_s not_nil!]
+    MAX_DEPTH                  = 8
+
+    @[YAML::Field(ignore: true)]
+    private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       return unless decode?(node, frame)
@@ -140,12 +154,41 @@ module Ameba::Rule::Security
       case
       when sibling_verifies?(source, call, frame) then Confidence::Low
       when header_only?(call, frame)              then Confidence::Medium
+      when provider_id_token?(call, frame)        then Confidence::Medium
       when type_verifies?(source, call, frame)    then Confidence::Medium
       else                                             Confidence::High
       end
     end
 
     # The claims are dropped, so nothing can trust them.
+    # An `id_token` that did not arrive in the request came from the provider's
+    # token endpoint, over a connection to the issuer itself.
+    private def provider_id_token?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      token = token_argument(call) || return false
+      id_token?(token, frame, 0) && tracer.reach(token, frame).try(&.direct) != true
+    end
+
+    private def id_token?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+      return false if depth > MAX_DEPTH
+
+      case node
+      when Crystal::InstanceVar then node.name.lchop('@') == ID_TOKEN
+      when Crystal::Var
+        node.name == ID_TOKEN || frame.assignments(node.name).any? { |assignment| id_token?(assignment.value, assignment.frame, depth + 1) }
+      when Crystal::Call then id_token_read?(node, frame, depth)
+      else                    false
+      end
+    end
+
+    private def id_token_read?(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Bool
+      receiver = call.obj
+      return id_token?(receiver, frame, depth + 1) if receiver && call.name.in?(CONVERSIONS)
+      return call.name == ID_TOKEN unless call.name.in?(INDEX_METHODS)
+
+      key = call.args.first?
+      (key.is_a?(Crystal::StringLiteral) || key.is_a?(Crystal::SymbolLiteral)) && key.value == ID_TOKEN
+    end
+
     private def header_only?(call : Crystal::Call, frame : Flow::Frame) : Bool
       Flow::NodeFinder.found_in?(frame.unit.node) do |node|
         case node
