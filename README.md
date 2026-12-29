@@ -73,7 +73,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 | `TlsVerificationDisabled` | TLS certificate verification turned off | on | 33 of 40 |
 | `UnboundedRequestBodyRead` | Request body read without a size limit | off | 129 of 282 |
 | `UnboundedWireAllocation` | Memory allocated with a size read from the input, with no upper bound | off | 23 of 170 |
-| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | no findings |
+| `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | 6 of 6 |
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 12 of 100 |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 0 of 12 |
 
@@ -95,7 +95,7 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 127 of 183 (69%) are.
+The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 133 of 189 (70%) are.
 
 - Measured on 5,545 open-source Crystal projects with a commit since 2025. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
@@ -103,6 +103,7 @@ The rules table says how often a finding of a rule is worth acting on. Of the fi
 - A rule that is off is counted at the confidence that it reports once it is turned on.
 - A rule with fewer than 5 findings has too few to judge.
 - 30 of the 33 `TlsVerificationDisabled` findings are in one project.
+- The 6 `UnsanitizedMarkdown` findings are in one project.
 - Not measured: how many weaknesses the rules miss.
 - Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
 
