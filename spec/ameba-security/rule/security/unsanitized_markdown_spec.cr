@@ -88,6 +88,67 @@ module Ameba::Rule::Security
       end
     end
 
+    describe "a record field rendered into the page" do
+      field = UnsanitizedMarkdown::MSG_FIELD
+
+      it "flags a field inside a raw helper" do
+        expect_issue subject, <<-CRYSTAL, msg: field
+          def content
+            raw Markd.to_html(post.body)
+              # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+            raw Markd.to_html @post.body
+              # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a field inside an output tag of a template" do
+        expect_issue subject, <<-ECR, path: "views/show.html.ecr", msg: field
+          <div><%= Markd.to_html(@issue.description) %></div>
+                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          ECR
+      end
+
+      it "keeps a field that is not written into the page at medium confidence" do
+        code = <<-CRYSTAL
+          def render(post)
+            html = Markd.to_html(post.body)
+            text Markd.to_html(post.body)
+          end
+          CRYSTAL
+        expect_no_issues subject, code
+        medium.catch(Ameba::Source.new(code, "src/page.cr")).issues.map(&.message).should eq [soft, soft]
+      end
+
+      it "keeps a value that is not a field at medium confidence" do
+        expect_no_issues subject, <<-CRYSTAL
+          def content
+            raw Markd.to_html(render_template(post))
+            raw Markd.to_html(source)
+          end
+          CRYSTAL
+      end
+
+      it "allows a sanitised or safely rendered field" do
+        expect_no_issues subject, <<-CRYSTAL
+          def content
+            raw Markd.to_html(post.body, Markd::Options.new(safe: true))
+            raw HTML.escape(Markd.to_html(post.body))
+          end
+          CRYSTAL
+      end
+
+      it "takes the helper names from the configuration" do
+        rule = UnsanitizedMarkdown.from_yaml("RawHelpers: [unsafe_html]")
+        expect_issue rule, <<-CRYSTAL, msg: field
+          def content
+            unsafe_html Markd.to_html(post.body)
+                      # ^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
     describe "safe rendering" do
       it "ignores safe options written inline" do
         expect_no_issues medium, <<-CRYSTAL

@@ -6,7 +6,9 @@ module Ameba::Rule::Security
   # The renderer lets raw HTML through by default, so rendered user text can
   # run script in the browser of the reader.
   #
-  # - High: request data reaches the renderer.
+  # - High: request data reaches the renderer, or a field of a record is
+  #   rendered straight into the page (`raw Markd.to_html(post.body)`,
+  #   `<%= Markd.to_html(post.body) %>`).
   # - Medium: request data that went through a method the rule cannot see into,
   #   and any other source that is not a literal or a constant.
   # - Low: Markdown read with `File.read`.
@@ -37,6 +39,7 @@ module Ameba::Rule::Security
   #   MinConfidence: High
   #   Renderers:
   #     - Markd.to_html
+  #   RawHelpers: [raw]
   #   ExtraSanitizers: []
   #   ExtraSources: []
   # ```
@@ -50,12 +53,14 @@ module Ameba::Rule::Security
       description "Disallows rendering Markdown to HTML without sanitising it"
       min_confidence :high, as: Confidence
       renderers %w[Markd.to_html], as: Array(String)
+      raw_helpers %w[raw], as: Array(String)
       extra_sanitizers [] of String, as: Array(String)
       extra_sources [] of String, as: Array(String)
     end
 
     MSG           = "Markdown from request data is rendered without sanitising; pass the HTML through a sanitizer"
     MSG_MAY       = "Markdown may come from request data and is rendered without sanitising; pass the HTML through a sanitizer"
+    MSG_FIELD     = "Markdown from a stored field is rendered into the page without sanitising; pass the HTML through a sanitizer or render with `safe: true`"
     MSG_SOURCE    = "Rendered Markdown may hold raw HTML; pass it through a sanitizer or render with `safe: true`"
     MSG_FILE      = "Markdown read from a file may hold raw HTML; pass it through a sanitizer or render with `safe: true`"
     MSG_PROCESSED = "Rendered Markdown goes through `process` of a value that is not known to be a sanitizer; name the call in `ExtraSanitizers` if it is one"
@@ -67,6 +72,8 @@ module Ameba::Rule::Security
     SAFE_SETTER         = "safe="
     OPTIONS_ARGUMENT    = "options"
     MAX_DEPTH           = 8
+    ECR_OUTPUT_METHOD   = "to_s"
+    ECR_BUFFER          = "__str__"
 
     private enum SourceKind
       Trusted
@@ -121,8 +128,44 @@ module Ameba::Rule::Security
       case source_kind(markdown, frame, 0)
       in .trusted?    then nil
       in .local_file? then {Confidence::Low, MSG_FILE}
-      in .unknown?    then {Confidence::Medium, MSG_SOURCE}
+      in .unknown?    then page_field?(markdown, frame) ? {Confidence::High, MSG_FIELD} : {Confidence::Medium, MSG_SOURCE}
       end
+    end
+
+    # `raw Markd.to_html(post.body)` and `<%= Markd.to_html(post.body) %>`: the
+    # stored text of a record reaches the page as HTML.
+    private def page_field?(markdown : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      record_field?(markdown) && written_to_page?(frame)
+    end
+
+    private def record_field?(node : Crystal::ASTNode) : Bool
+      return false unless plain_read?(node)
+
+      case receiver = node.as(Crystal::Call).obj
+      when Crystal::Var, Crystal::InstanceVar then true
+      when Crystal::Call                      then receiver.obj.nil? && plain_read?(receiver)
+      else                                         false
+      end
+    end
+
+    private def plain_read?(node : Crystal::ASTNode) : Bool
+      node.is_a?(Crystal::Call) && node.args.empty? && node.named_args.nil? && node.block.nil?
+    end
+
+    private def written_to_page?(frame : Flow::Frame) : Bool
+      parent = frame.enclosing.reverse_each.find { |node| !node.is_a?(Crystal::Expressions) }
+      return false unless parent.is_a?(Crystal::Call)
+
+      raw_helper?(parent) || ecr_output?(parent)
+    end
+
+    private def raw_helper?(call : Crystal::Call) : Bool
+      call.name.in?(raw_helpers) && call.obj.nil? && call.args.size == 1
+    end
+
+    private def ecr_output?(call : Crystal::Call) : Bool
+      buffer = call.args.first?
+      call.name == ECR_OUTPUT_METHOD && buffer.is_a?(Crystal::Call) && buffer.name == ECR_BUFFER && buffer.obj.nil?
     end
 
     private def options_argument(call : Crystal::Call) : Crystal::ASTNode?
