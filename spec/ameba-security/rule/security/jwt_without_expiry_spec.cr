@@ -195,20 +195,7 @@ module Ameba::Rule::Security
           end
           CRYSTAL
         expect_no_issues subject, code
-        expect_issue medium, <<-CRYSTAL, msg: may
-          def access(user)
-            sign({"sub" => user.id, "exp" => 15.minutes.from_now.to_unix})
-          end
-
-          def refresh(user)
-            sign({"sub" => user.id})
-          end
-
-          def sign(payload)
-            JWT.encode(payload, secret, JWT::Algorithm::HS256)
-                     # ^^^^^^^ error: %{msg}
-          end
-          CRYSTAL
+        medium.catch(Ameba::Source.new(code, "src/login.cr")).issues.map(&.message).should eq [may]
       end
 
       it "does not flag a parameter with no caller in the file" do

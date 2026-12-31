@@ -53,7 +53,6 @@ module Ameba::Rule::Security
     ENCODE        = "encode"
     DECODE        = "decode"
     PAYLOAD       = "payload"
-    SELF_NAME     = "self"
     INDEX_ASSIGN  = "[]="
     MERGE_METHODS = %w[merge merge!]
     COPY_METHODS  = %w[to_h dup clone]
@@ -70,27 +69,24 @@ module Ameba::Rule::Security
       end
     end
 
-    # A token whose payload is a parameter of `definition`, at `position`.
-    private record Passed, payload : Crystal::Var, definition : Crystal::Def, position : Int32
+    # A token whose payload is a parameter of `definition`, at `position`, with the claims that the callers pass.
+    private record Passed, payload : Crystal::Var, definition : Crystal::Def, position : Int32,
+      found = Array(Claims?).new
 
     protected def examine(source : Source) : Nil
       return unless source.code.includes?(ENCODE)
 
-      creations = Creations.new(self, source)
+      known = declarations(source)
+      creations = Creations.new(self, source, known)
       Flow::Visitor.walk(source.ast, creations)
       return if creations.passed.empty?
 
-      callers = Callers.new(self, source, creations.passed)
-      Flow::Visitor.walk(source.ast, callers)
-      creations.passed.each { |passed| report_passed(source, passed, callers.claims_of(passed)) }
+      Flow::Visitor.walk(source.ast, Callers.new(self, known, creations.passed))
+      creations.passed.each { |passed| report_passed(source, passed) }
     end
 
     protected def encode?(call : Crystal::Call, frame : Flow::Frame) : Bool
       call.name == ENCODE && receivers.any? { |receiver| Flow.constant_named?(call.obj, receiver, frame) }
-    end
-
-    protected def own_encode?(source : Source, call : Crystal::Call, frame : Flow::Frame) : Bool
-      declarations(source).methods(call, frame).present?
     end
 
     protected def report_claims(source : Source, payload : Crystal::ASTNode, claims : Claims) : Nil
@@ -101,22 +97,22 @@ module Ameba::Rule::Security
       claims.keys.any?(&.in?(expiry_claims))
     end
 
-    protected def claims(source : Source, node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Claims?
+    protected def claims(known : Flow::Declarations, node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Claims?
       return if depth > MAX_DEPTH
 
       case node
       when Crystal::HashLiteral       then literal_claims(node.entries.map(&.key))
       when Crystal::NamedTupleLiteral then Claims.new(node.entries.to_set(&.key))
-      when Crystal::Var               then variable_claims(source, node, frame, depth)
-      when Crystal::Call              then call_claims(source, node, frame, depth)
+      when Crystal::Var               then variable_claims(known, node, frame, depth)
+      when Crystal::Call              then call_claims(known, node, frame, depth)
       end
     end
 
-    private def report_passed(source : Source, passed : Passed, found : Array(Claims?)) : Nil
-      missing = found.compact.reject { |claims| expiry?(claims) }
+    private def report_passed(source : Source, passed : Passed) : Nil
+      missing = passed.found.compact.reject { |claims| expiry?(claims) }
       return if missing.empty?
 
-      report_missing(source, passed.payload, certain: missing.size == found.size && missing.none?(&.open))
+      report_missing(source, passed.payload, certain: missing.size == passed.found.size && missing.none?(&.open))
     end
 
     private def report_missing(source : Source, payload : Crystal::ASTNode, certain : Bool) : Nil
@@ -143,48 +139,53 @@ module Ameba::Rule::Security
       key.value if key.is_a?(Crystal::StringLiteral) || key.is_a?(Crystal::SymbolLiteral)
     end
 
-    private def variable_claims(source : Source, variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Claims?
+    private def variable_claims(known : Flow::Declarations, variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Claims?
       binding = frame.lookup(variable.name) || return
       return if binding.kind.parameter? && !binding.overwritten_before?(variable)
 
       assignments = binding.assignments[binding.first_readable(variable)..]
       found = Array(Claims).new
-      assignments.each { |assignment| found << (claims(source, assignment.value, assignment.frame, depth + 1) || return) }
+      assignments.each { |assignment| found << (claims(known, assignment.value, assignment.frame, depth + 1) || return) }
       common(found).try(&.merge(assigned_claims(variable.name, frame)))
     end
 
-    private def call_claims(source : Source, call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Claims?
+    private def call_claims(known : Flow::Declarations, call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Claims?
       receiver = call.obj
-      return returned_claims(source, call, frame, depth) unless receiver && call.name.in?(COPY_METHODS + MERGE_METHODS)
-      return claims(source, receiver, frame, depth + 1) if call.name.in?(COPY_METHODS) && call.args.empty?
-      return unless call.name.in?(MERGE_METHODS) && call.args.size == 1
+      if receiver && call.name.in?(COPY_METHODS)
+        claims(known, receiver, frame, depth + 1) if call.args.empty?
+      elsif receiver && call.name.in?(MERGE_METHODS)
+        merged_claims(known, receiver, call.args, frame, depth)
+      else
+        returned_claims(known, call, frame, depth)
+      end
+    end
 
-      base = claims(source, receiver, frame, depth + 1) || return
-      base.merge(claims(source, call.args.first, frame, depth + 1) || Claims.new(Set(String).new, open: true))
+    private def merged_claims(known : Flow::Declarations, receiver : Crystal::ASTNode, args : Array(Crystal::ASTNode), frame : Flow::Frame, depth : Int32) : Claims?
+      return unless args.size == 1
+
+      base = claims(known, receiver, frame, depth + 1) || return
+      base.merge(claims(known, args.first, frame, depth + 1) || Claims.new(Set(String).new, open: true))
     end
 
     # The claims that the methods of the project that the call reaches return, when they agree about the expiry.
-    private def returned_claims(source : Source, call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Claims?
-      methods = declarations(source).methods(call, frame).select(&.accepts?(call))
+    private def returned_claims(known : Flow::Declarations, call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Claims?
+      methods = known.methods(call, frame).select(&.accepts?(call))
       found = Array(Claims).new
-      methods.each { |method| found << (result_claims(source, method.definition, depth) || return) }
+      methods.each { |method| found << (result_claims(known, method.definition, depth) || return) }
       common(found) if found.all? { |claims| expiry?(claims) } || found.none? { |claims| expiry?(claims) }
     end
 
     private def common(found : Array(Claims)) : Claims?
-      found.reduce { |all, other| all.common(other) } unless found.empty?
+      found.reduce? { |all, other| all.common(other) }
     end
 
     # The claims of the last expression of a method that has no `return`.
-    private def result_claims(source : Source, definition : Crystal::Def, depth : Int32) : Claims?
+    private def result_claims(known : Flow::Declarations, definition : Crystal::Def, depth : Int32) : Claims?
       return if Flow::NodeFinder.found_in?(definition.body, &.is_a?(Crystal::Return))
 
-      scopes = Array(Flow::Frame).new
-      Flow::Visitor.new(definition) { |_, frame| scopes << frame.root if frame.root.node.same?(definition) }
-      result = definition.body
-      result = result.expressions.last? if result.is_a?(Crystal::Expressions)
-      scope = scopes.last?
-      claims(source, result, scope, depth + 1) if result && scope
+      result = Flow.statements(definition.body).last?
+      scope = Flow::Visitor.frame_of(definition)
+      claims(known, result, scope, depth + 1) if result && scope
     end
 
     # The keys set with `name["key"] = value` anywhere in the method.
@@ -203,24 +204,20 @@ module Ameba::Rule::Security
 
       getter passed = Array(Passed).new
 
-      def initialize(@rule : JwtWithoutExpiry, @source : Source)
+      def initialize(@rule : JwtWithoutExpiry, @source : Source, @known : Flow::Declarations)
       end
 
       def on_node(node : Crystal::ASTNode, frame : Flow::Frame) : Nil
         return unless node.is_a?(Crystal::Call) && @rule.encode?(node, frame)
         return unless payload = payload_argument(node)
-        return unless keyed?(node)
-        return if @rule.own_encode?(@source, node, frame)
+        return unless Flow.argument_values(node).size > 1
+        return if @known.methods(node, frame).present?
 
-        if claims = @rule.claims(@source, payload, frame)
+        if claims = @rule.claims(@known, payload, frame)
           @rule.report_claims(@source, payload, claims)
         elsif payload.is_a?(Crystal::Var)
           parameter_payload(payload, frame).try { |found| @passed << found }
         end
-      end
-
-      private def keyed?(call : Crystal::Call) : Bool
-        call.args.size + (call.named_args.try(&.size) || 0) > 1
       end
 
       private def payload_argument(call : Crystal::Call) : Crystal::ASTNode?
@@ -241,13 +238,7 @@ module Ameba::Rule::Security
     private class Callers
       include Flow::Listener
 
-      @claims = Hash(Passed, Array(Claims?)).new
-
-      def initialize(@rule : JwtWithoutExpiry, @source : Source, @passed : Array(Passed))
-      end
-
-      def claims_of(passed : Passed) : Array(Claims?)
-        @claims[passed]? || Array(Claims?).new
+      def initialize(@rule : JwtWithoutExpiry, @known : Flow::Declarations, @passed : Array(Passed))
       end
 
       def on_node(node : Crystal::ASTNode, frame : Flow::Frame) : Nil
@@ -257,17 +248,16 @@ module Ameba::Rule::Security
           next unless node.name == passed.definition.name
           next unless argument = argument(node, passed)
 
-          (@claims[passed] ||= Array(Claims?).new) << @rule.claims(@source, argument, frame)
+          passed.found << @rule.claims(@known, argument, frame)
         end
       end
 
       private def own_receiver?(receiver : Crystal::ASTNode?) : Bool
-        receiver.nil? || receiver.is_a?(Crystal::Path) || (receiver.is_a?(Crystal::Var) && receiver.name == SELF_NAME)
+        receiver.nil? || receiver.is_a?(Crystal::Path) || Flow::MethodOwner.self_reference?(receiver)
       end
 
       private def argument(call : Crystal::Call, passed : Passed) : Crystal::ASTNode?
-        name = passed.definition.args[passed.position].name
-        named = call.named_args.try(&.find(&.name.== name)).try(&.value)
+        named = call.named_args.try(&.find(&.name.== passed.payload.name)).try(&.value)
         return named if named
         return if call.args.any? { |arg| arg.is_a?(Crystal::Splat | Crystal::DoubleSplat) }
 
