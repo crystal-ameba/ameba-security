@@ -73,13 +73,14 @@ Sorted by the number of findings worth acting on. Rules that are on come first.
 | `PredictableTempFile` | Files created at a guessable path in a shared temp folder | off | 33 of 284 |
 | `UnscopedRecordLookup` | Records loaded by an id from the request with no owner in the query | off | 28 of 202 |
 | `SecretFileDefaultPermissions` | Files that may hold a secret, created with default permissions | off | 24 of 55 |
+| `JwtWithoutExpiry` | Tokens created without an expiry | off | 9 of 16 |
 | `ArchiveEntryPath` | Files written under names taken from archive entries | off | 5 of 36 |
 | `StaticFileHandlerListing` | Static file handlers that list directory contents | off | 5 of 40 |
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 2 of 20 |
 | `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | off | rare |
 | `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off | rare |
 
-Six rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath`, `RawHtmlOutput`, `ResponseHeaderInjection` and `WeakCipher` are off because few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
+Six rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath`, `JwtWithoutExpiry`, `RawHtmlOutput`, `ResponseHeaderInjection` and `WeakCipher` are off because too few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
 `bin/ameba --describe Security/PathTraversal` explains a rule: what each confidence level reports, an unsafe example, the safe replacement, its options and a CWE reference.
 
@@ -101,7 +102,7 @@ The rules table says how often a finding of a rule is worth acting on. Of the fi
 
 - Measured on about 13,000 public Crystal projects on GitHub, excluding forks. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
-- The reviewers read 2,549 findings, some of them of earlier versions. The table counts the ones that this version still shows. Copies of the same code in several projects count once.
+- The reviewers read 2,590 findings, some of them of earlier versions. The table counts the ones that this version still shows. Copies of the same code in several projects count once.
 - A rule that is off is counted at the confidence that it reports once it is turned on.
 - `rare`: fewer than 10 findings in all projects, too few to judge.
 - 30 of the 49 `TlsVerificationDisabled` findings that are worth acting on are in one project, and so are 15 of the 22 of `ShellCommandInterpolation` and 6 of the 9 of `UnsanitizedMarkdown`.

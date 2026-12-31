@@ -442,6 +442,14 @@ module Ameba::Security::Flow
       end
     end
 
+    it "gives the frame of a method that is walked on its own" do
+      definition = Crystal::Parser.new("def token(user)\n  claims = {a: 1}\n  claims\nend").parse.as(Crystal::Def)
+      frame = Visitor.frame_of(definition).should_not be_nil
+      frame.lookup("user").should_not(be_nil).kind.parameter?.should be_true
+      frame.assignments("claims").map(&.value.to_s).should eq ["{a: 1}"]
+      Visitor.frame_of(Crystal::Parser.new("def empty(user)\nend").parse.as(Crystal::Def)).should_not be_nil
+    end
+
     it "passes the enclosing frame to calls" do
       frames = Array(Frame).new
       visit_flow("foo\n[1].each { bar }") do |node, frame|
