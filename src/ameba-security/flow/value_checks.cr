@@ -3,7 +3,10 @@ module Ameba::Security::Flow
     CHECK_METHODS = %w[in? includes? matches? match match! =~ !~ starts_with? ends_with? ==]
     MAX_ROUNDS    = 8
 
-    def initialize(@scope : Crystal::ASTNode, &@derive : String -> Array(String))
+    NO_CALLS = Array(Crystal::Call).new
+
+    # `ignored` lists calls that do not count as a check.
+    def initialize(@scope : Crystal::ASTNode, @ignored : Array(Crystal::Call) = NO_CALLS, &@derive : String -> Array(String))
     end
 
     def self.new(scope : Crystal::ASTNode) : ValueChecks
@@ -30,7 +33,7 @@ module Ameba::Security::Flow
 
     def checked?(seeds : Set(String), before : Crystal::Location? = nil) : Bool
       forms = grow(seeds.dup)
-      finder = CheckFinder.new(forms, before)
+      finder = CheckFinder.new(forms, before, @ignored)
       @scope.accept(finder)
       finder.found?
     end
@@ -72,11 +75,11 @@ module Ameba::Security::Flow
 
       @guarding = 0
 
-      def initialize(@forms : Set(String), @before : Crystal::Location? = nil)
+      def initialize(@forms : Set(String), @before : Crystal::Location?, @ignored : Array(Crystal::Call))
       end
 
       def visit(node : Crystal::Call)
-        @found = true if ValueChecks.check?(node, @forms) && preceding?(node)
+        @found = true if ValueChecks.check?(node, @forms) && preceding?(node) && !ignored?(node)
         true
       end
 
@@ -93,6 +96,10 @@ module Ameba::Security::Flow
 
       def visit(node : Crystal::ASTNode)
         true
+      end
+
+      private def ignored?(call : Crystal::Call) : Bool
+        @ignored.any?(&.same?(call))
       end
 
       private def preceding?(call : Crystal::Call) : Bool

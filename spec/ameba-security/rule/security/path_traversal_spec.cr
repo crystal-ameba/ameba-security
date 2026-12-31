@@ -8,6 +8,7 @@ module Ameba::Rule::Security
     may_msg = PathTraversal::MSG_MAY
     directory_msg = PathTraversal::MSG_DIRECTORY
     directory_may_msg = PathTraversal::MSG_DIRECTORY_MAY
+    open_msg = PathTraversal::MSG_OPEN_ROOT
     medium_subject = PathTraversal.from_yaml("MinConfidence: Medium")
     low_subject = PathTraversal.from_yaml("MinConfidence: Low")
     subject = PathTraversal.new
@@ -980,6 +981,151 @@ module Ameba::Rule::Security
             path = File.expand_path(env.request.path, "/")
             File.read(path)
           # ^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+    end
+
+    describe "path checks without a separator" do
+      it "flags an expanded path compared with an expanded root" do
+        expect_issue subject, <<-CRYSTAL, open_msg: open_msg
+          def inside?(path, dir)
+            root = File.expand_path(dir)
+            File.expand_path(path).starts_with?(root)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a check against an expansion" do
+        expect_issue subject, <<-CRYSTAL, open_msg: open_msg
+          def resolve(name)
+            path = File.real_path(File.join(@root, name))
+            raise "outside" unless path.starts_with?(File.real_path(@root))
+                                 # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+            path
+          end
+          CRYSTAL
+      end
+
+      it "flags an absolute literal root" do
+        expect_issue subject, <<-CRYSTAL, open_msg: open_msg
+          def resolve(name)
+            path = File.expand_path(name, "/srv/files")
+            return unless path.starts_with?("/srv/files")
+                        # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+            path
+          end
+          CRYSTAL
+      end
+
+      it "flags a root held in a constant" do
+        expect_issue subject, <<-CRYSTAL, open_msg: open_msg
+          ROOT = File.expand_path("public")
+
+          def resolve(name)
+            File.expand_path(name, ROOT).starts_with?(ROOT)
+          # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+          end
+          CRYSTAL
+      end
+
+      it "flags a root that another method of the type assigns" do
+        expect_issue subject, <<-CRYSTAL, open_msg: open_msg
+          class Policy
+            def initialize(dir : String)
+              @base = File.join(File.expand_path(dir), "files")
+            end
+
+            def allowed?(path : String) : Bool
+              File.expand_path(path).starts_with?(@base)
+            # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+            end
+          end
+          CRYSTAL
+      end
+
+      it "flags expanded paths compared as text" do
+        expect_issue subject, <<-CRYSTAL, open_msg: open_msg
+          def resolve(base, name)
+            root = Path[base].expand
+            path = Path[name].expand(base: root)
+            return unless path.to_s.starts_with?(root.to_s)
+                        # ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+            path
+          end
+          CRYSTAL
+      end
+
+      it "keeps request data that only such a check guards" do
+        expect_issue subject, <<-CRYSTAL, open_msg: open_msg, msg: msg
+          def serve(env)
+            root = File.expand_path("public")
+            path = File.expand_path(env.params.url["name"], root)
+            raise "bad path" unless path.starts_with?(root)
+                                  # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+            File.read(path)
+          # ^^^^^^^^^^^^^^^ error: %{msg}
+          end
+          CRYSTAL
+      end
+
+      it "reports a check combined with another condition at medium confidence" do
+        expect_issue medium_subject, <<-CRYSTAL, open_msg: open_msg
+          def resolve(dir, name)
+            root = File.expand_path(dir)
+            path = File.expand_path(name, root)
+            return unless path.starts_with?(root) && !name.includes?("..")
+                        # ^^^^^^^^^^^^^^^^^^^^^^^ error: %{open_msg}
+            path
+          end
+          CRYSTAL
+      end
+
+      it "does not show a check combined with another condition by default" do
+        expect_no_issues subject, <<-CRYSTAL
+          def resolve(dir, name)
+            root = File.expand_path(dir)
+            path = File.expand_path(name, root)
+            return unless path.starts_with?(root) && !name.includes?("..")
+            path
+          end
+          CRYSTAL
+      end
+
+      it "allows a root followed by a separator" do
+        expect_no_issues subject, <<-'CRYSTAL'
+          def resolve(dir, name)
+            root = File.expand_path(dir)
+            path = File.expand_path(name, root)
+            return unless path.starts_with?(root + File::SEPARATOR)
+            return unless path.starts_with?("#{root}/")
+            return unless path.starts_with?(File.join(root, ""))
+            return unless path.starts_with?("/srv/files/")
+            path
+          end
+          CRYSTAL
+      end
+
+      it "allows a root of unknown form" do
+        expect_no_issues subject, <<-CRYSTAL
+          def resolve(root, name)
+            path = File.expand_path(name, root)
+            return unless path.starts_with?(root)
+            return unless path.starts_with?(@root)
+            return unless path.starts_with?(Settings.root)
+            path
+          end
+          CRYSTAL
+      end
+
+      it "allows a prefix check on a value that is not an expanded path" do
+        expect_no_issues subject, <<-CRYSTAL
+          def resolve(name)
+            root = File.expand_path("public")
+            return unless name.starts_with?(root)
+            return unless normalize(name).starts_with?("/srv/files")
+            name
           end
           CRYSTAL
       end

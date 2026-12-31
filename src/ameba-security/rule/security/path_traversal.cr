@@ -19,6 +19,11 @@ module Ameba::Rule::Security
   # `..`, so it is accepted only for a call on a single file. Add project
   # helpers such as `sanitize_filename` to `ExtraSanitizers`.
   #
+  # `path.starts_with?(root)` is not a check when `root` has no trailing
+  # separator: `/srv/data-old` starts with `/srv/data`. Such a check on an
+  # expanded path is reported itself, with or without request data, and at
+  # medium when another condition is combined with it.
+  #
   # For example, this is considered invalid:
   #
   # ```
@@ -65,6 +70,7 @@ module Ameba::Rule::Security
     MSG_DIRECTORY     = "Request data reaches a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
     MSG_DIRECTORY_MAY = "Request data may reach a folder or tree call; check that the expanded path stays inside the base folder, a base name can still be `..`"
     MSG_MEDIUM        = "Request data is joined into a path; make sure the result cannot leave the base folder"
+    MSG_OPEN_ROOT     = "This path check also accepts a sibling folder that starts with the same name; compare with the base folder plus a separator"
     MSG_CHECK         = "Request data may reach a file existence or metadata check; use `File.basename` or check that the expanded path stays inside the base folder"
     SEND_FILE         = "send_file"
     JOIN_METHOD       = "join"
@@ -88,9 +94,10 @@ module Ameba::Rule::Security
 
     def test(source, node : Crystal::Call, frame : Flow::Frame)
       target = target_of(node, frame)
-      return report_builder(source, node, frame) unless target
+      return report_sink(source, node, target, frame) if target
+      return report_open_check(source, node, frame) if Support::PathChecks.open_check?(node, frame)
 
-      report_sink(source, node, target, frame)
+      report_builder(source, node, frame)
     end
 
     private def report_sink(source : Source, node : Crystal::Call, target : Target, frame : Flow::Frame) : Nil
@@ -100,6 +107,22 @@ module Ameba::Rule::Security
       return unless found
 
       report(source, node, message(target, found), found.confidence)
+    end
+
+    private def report_open_check(source : Source, node : Crystal::Call, frame : Flow::Frame) : Nil
+      report(source, node, MSG_OPEN_ROOT, combined?(frame) ? Confidence::Medium : Confidence::High)
+    end
+
+    # Another condition of the same test can reject the sibling folder.
+    private def combined?(frame : Flow::Frame) : Bool
+      frame.enclosing.reverse_each do |outer|
+        case outer
+        when Crystal::And, Crystal::Or          then return true
+        when Crystal::Not, Crystal::Expressions then next
+        else                                         return false
+        end
+      end
+      false
     end
 
     private def report_builder(source : Source, node : Crystal::Call, frame : Flow::Frame) : Nil

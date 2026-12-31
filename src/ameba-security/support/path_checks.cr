@@ -10,6 +10,8 @@ module Ameba::Security::Support::PathChecks
   EXPANDERS      = %w[expand_path expand realpath real_path normalize]
   ROOT_EXPANDERS = %w[expand_path expand]
   ROOT_FOLDER    = "/"
+  PREFIX_CHECK   = "starts_with?"
+  APPEND         = "+"
   MAX_DEPTH      = 6
   PASS_THROUGH   = %w[to_s not_nil!]
 
@@ -36,7 +38,7 @@ module Ameba::Security::Support::PathChecks
     traced = Array(Traced).new
     collect(tracer, argument, frame, traced, Set(UInt64).new, 0)
     return Guard::Rooted if rooted?(argument, frame, traced)
-    return Guard::Checked if checked?(traced, call, frame.unit)
+    return Guard::Checked if checked?(traced, call, frame.unit, open_checks(frame))
 
     Guard::None
   end
@@ -84,9 +86,9 @@ module Ameba::Security::Support::PathChecks
     collector.nodes
   end
 
-  private def checked?(traced : Array(Traced), call : Crystal::Call?, scope : Flow::Frame) : Bool
+  private def checked?(traced : Array(Traced), call : Crystal::Call?, scope : Flow::Frame, open : Array(Crystal::Call)) : Bool
     expansions = expansions(scope.node)
-    checks = Flow::ValueChecks.new(scope.node) { |form| expansions[form]? || Array(String).new }
+    checks = Flow::ValueChecks.new(scope.node, ignored: open) { |form| expansions[form]? || Array(String).new }
     seeds = Set(String).new
     traced.each { |entry| seeds.concat(checks.seeds(entry.node, entry.frame)) }
     call ? checks.checked?(seeds, call) : checks.checked?(seeds)
@@ -100,6 +102,102 @@ module Ameba::Security::Support::PathChecks
       ([node.obj] + node.args).compact.each { |part| found[part.to_s] << node.to_s }
     end
     found
+  end
+
+  # `"/srv/data-old".starts_with?("/srv/data")` is true: an expanded path compared with a root that has no
+  # trailing separator also accepts a sibling folder.
+  private def open_checks(frame : Flow::Frame) : Array(Crystal::Call)
+    gather(frame.unit.node).compact_map do |node|
+      node if node.is_a?(Crystal::Call) && open_check?(node, frame)
+    end
+  end
+
+  def open_check?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    path = call.obj
+    root = call.args.first?
+    return false unless call.name == PREFIX_CHECK && path && root && call.args.size == 1
+
+    expanded?(path, frame, 0) && open_root?(root, frame, 0)
+  end
+
+  private def expanded?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    return false if depth > MAX_DEPTH
+
+    case node
+    when Crystal::Var, Crystal::InstanceVar
+      assigned_all?(node.name, frame) { |assignment| expanded?(assignment.value, assignment.frame, depth + 1) }
+    when Crystal::Call
+      expander?(node) || (pass_through?(node) && !!node.obj.try { |obj| expanded?(obj, frame, depth + 1) })
+    else
+      false
+    end
+  end
+
+  private def open_root?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    return false if depth > MAX_DEPTH
+
+    case node
+    when Crystal::StringLiteral       then open_text?(node.value)
+    when Crystal::StringInterpolation then !!node.expressions.last?.try { |last| open_tail?(last, frame, depth + 1) }
+    when Crystal::Path
+      value = frame.constants.resolve(node)
+      !value.same?(node) && open_root?(value, frame, depth + 1)
+    when Crystal::Var
+      assigned_all?(node.name, frame) { |assignment| open_root?(assignment.value, assignment.frame, depth + 1) }
+    when Crystal::InstanceVar
+      assigned_all?(node.name, frame) { |assignment| open_root?(assignment.value, assignment.frame, depth + 1) } ||
+        member_all?(node.name, frame) { |value| open_root?(value, frame.root, depth + 1) }
+    when Crystal::Call
+      open_call?(node, frame, depth)
+    else
+      false
+    end
+  end
+
+  private def open_call?(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Bool
+    return true if expander?(call)
+
+    last = call.args.last?
+    case
+    when call.name == APPEND || BUILDERS.matches?(call, frame) then !last.nil? && open_tail?(last, frame, depth + 1)
+    when pass_through?(call)                                   then !!call.obj.try { |obj| open_root?(obj, frame, depth + 1) }
+    else                                                            false
+    end
+  end
+
+  # The last piece of a joined path needs no leading separator.
+  private def open_tail?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    return !node.value.empty? && !node.value.ends_with?(ROOT_FOLDER) if node.is_a?(Crystal::StringLiteral)
+
+    open_root?(node, frame, depth)
+  end
+
+  private def open_text?(text : String) : Bool
+    text.starts_with?(ROOT_FOLDER) && !text.ends_with?(ROOT_FOLDER)
+  end
+
+  private def expander?(call : Crystal::Call) : Bool
+    !call.obj.nil? && call.name.in?(EXPANDERS)
+  end
+
+  private def pass_through?(call : Crystal::Call) : Bool
+    call.args.empty? && call.name.in?(PASS_THROUGH)
+  end
+
+  private def assigned_all?(name : String, frame : Flow::Frame, & : Flow::Assignment -> Bool) : Bool
+    assignments = frame.assignments(name)
+    !assignments.empty? && assignments.all? { |assignment| yield assignment }
+  end
+
+  # The values that the methods of the enclosing type assign to an instance variable.
+  private def member_all?(name : String, frame : Flow::Frame, & : Crystal::ASTNode -> Bool) : Bool
+    type = frame.type_definition
+    return false unless type
+
+    values = gather(type.node).compact_map do |node|
+      node.value if node.is_a?(Crystal::Assign) && (target = node.target).is_a?(Crystal::InstanceVar) && target.name == name
+    end
+    !values.empty? && values.all? { |value| yield value }
   end
 
   private def rooted?(argument : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced)) : Bool
