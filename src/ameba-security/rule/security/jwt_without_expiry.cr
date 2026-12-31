@@ -10,8 +10,9 @@ module Ameba::Rule::Security
   #   or nothing in the project decodes a token.
   #
   # A payload that is a parameter is followed to the calls of its method in the
-  # same file. A payload of another kind is not reported, and neither is a
-  # `JWT.encode` that gets no key or that the project declares itself.
+  # same file, and a payload that a method of the project returns is read there.
+  # A payload of another kind is not reported, and neither is a `JWT.encode`
+  # that gets no key or that the project declares itself.
   #
   # For example, this is considered invalid:
   #
@@ -79,7 +80,7 @@ module Ameba::Rule::Security
       Flow::Visitor.walk(source.ast, creations)
       return if creations.passed.empty?
 
-      callers = Callers.new(self, creations.passed)
+      callers = Callers.new(self, source, creations.passed)
       Flow::Visitor.walk(source.ast, callers)
       creations.passed.each { |passed| report_passed(source, passed, callers.claims_of(passed)) }
     end
@@ -100,14 +101,14 @@ module Ameba::Rule::Security
       claims.keys.any?(&.in?(expiry_claims))
     end
 
-    protected def claims(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Claims?
+    protected def claims(source : Source, node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Claims?
       return if depth > MAX_DEPTH
 
       case node
       when Crystal::HashLiteral       then literal_claims(node.entries.map(&.key))
       when Crystal::NamedTupleLiteral then Claims.new(node.entries.to_set(&.key))
-      when Crystal::Var               then variable_claims(node, frame, depth)
-      when Crystal::Call              then call_claims(node, frame, depth)
+      when Crystal::Var               then variable_claims(source, node, frame, depth)
+      when Crystal::Call              then call_claims(source, node, frame, depth)
       end
     end
 
@@ -142,22 +143,48 @@ module Ameba::Rule::Security
       key.value if key.is_a?(Crystal::StringLiteral) || key.is_a?(Crystal::SymbolLiteral)
     end
 
-    private def variable_claims(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Claims?
+    private def variable_claims(source : Source, variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Claims?
       binding = frame.lookup(variable.name) || return
       return if binding.kind.parameter? && !binding.overwritten_before?(variable)
 
       assignments = binding.assignments[binding.first_readable(variable)..]
-      found = assignments.map { |assignment| claims(assignment.value, assignment.frame, depth + 1) || return }
-      found.reduce { |all, other| all.common(other) }.merge(assigned_claims(variable.name, frame)) unless found.empty?
+      found = Array(Claims).new
+      assignments.each { |assignment| found << (claims(source, assignment.value, assignment.frame, depth + 1) || return) }
+      common(found).try(&.merge(assigned_claims(variable.name, frame)))
     end
 
-    private def call_claims(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Claims?
-      receiver = call.obj || return
-      return claims(receiver, frame, depth + 1) if call.name.in?(COPY_METHODS) && call.args.empty?
+    private def call_claims(source : Source, call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Claims?
+      receiver = call.obj
+      return returned_claims(source, call, frame, depth) unless receiver && call.name.in?(COPY_METHODS + MERGE_METHODS)
+      return claims(source, receiver, frame, depth + 1) if call.name.in?(COPY_METHODS) && call.args.empty?
       return unless call.name.in?(MERGE_METHODS) && call.args.size == 1
 
-      base = claims(receiver, frame, depth + 1) || return
-      base.merge(claims(call.args.first, frame, depth + 1) || Claims.new(Set(String).new, open: true))
+      base = claims(source, receiver, frame, depth + 1) || return
+      base.merge(claims(source, call.args.first, frame, depth + 1) || Claims.new(Set(String).new, open: true))
+    end
+
+    # The claims that the methods of the project that the call reaches return, when they agree about the expiry.
+    private def returned_claims(source : Source, call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Claims?
+      methods = declarations(source).methods(call, frame).select(&.accepts?(call))
+      found = Array(Claims).new
+      methods.each { |method| found << (result_claims(source, method.definition, depth) || return) }
+      common(found) if found.all? { |claims| expiry?(claims) } || found.none? { |claims| expiry?(claims) }
+    end
+
+    private def common(found : Array(Claims)) : Claims?
+      found.reduce { |all, other| all.common(other) } unless found.empty?
+    end
+
+    # The claims of the last expression of a method that has no `return`.
+    private def result_claims(source : Source, definition : Crystal::Def, depth : Int32) : Claims?
+      return if Flow::NodeFinder.found_in?(definition.body, &.is_a?(Crystal::Return))
+
+      scopes = Array(Flow::Frame).new
+      Flow::Visitor.new(definition) { |_, frame| scopes << frame.root if frame.root.node.same?(definition) }
+      result = definition.body
+      result = result.expressions.last? if result.is_a?(Crystal::Expressions)
+      scope = scopes.last?
+      claims(source, result, scope, depth + 1) if result && scope
     end
 
     # The keys set with `name["key"] = value` anywhere in the method.
@@ -185,7 +212,7 @@ module Ameba::Rule::Security
         return unless keyed?(node)
         return if @rule.own_encode?(@source, node, frame)
 
-        if claims = @rule.claims(payload, frame)
+        if claims = @rule.claims(@source, payload, frame)
           @rule.report_claims(@source, payload, claims)
         elsif payload.is_a?(Crystal::Var)
           parameter_payload(payload, frame).try { |found| @passed << found }
@@ -216,7 +243,7 @@ module Ameba::Rule::Security
 
       @claims = Hash(Passed, Array(Claims?)).new
 
-      def initialize(@rule : JwtWithoutExpiry, @passed : Array(Passed))
+      def initialize(@rule : JwtWithoutExpiry, @source : Source, @passed : Array(Passed))
       end
 
       def claims_of(passed : Passed) : Array(Claims?)
@@ -230,7 +257,7 @@ module Ameba::Rule::Security
           next unless node.name == passed.definition.name
           next unless argument = argument(node, passed)
 
-          (@claims[passed] ||= Array(Claims?).new) << @rule.claims(argument, frame)
+          (@claims[passed] ||= Array(Claims?).new) << @rule.claims(@source, argument, frame)
         end
       end
 
