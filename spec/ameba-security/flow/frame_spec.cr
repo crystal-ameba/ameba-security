@@ -332,7 +332,7 @@ module Ameba::Security::Flow
     end
 
     it "equals enclosing in a root frame" do
-      at_sink("if a\n  sink\nend") { |frame| frame.ancestors == frame.enclosing }.should be_true
+      at_sink("if a\n  sink\nend") { |frame| frame.ancestors == frame.enclosing.to_a }.should be_true
     end
   end
 
