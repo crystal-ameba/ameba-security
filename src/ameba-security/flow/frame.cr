@@ -1,4 +1,9 @@
 module Ameba::Security::Flow
+  # Variable tracking is Ameba's. The names of this engine are kept for its readers.
+  alias Frame = AST::Scope
+  alias Binding = AST::Variable
+  alias Assignment = AST::Assignment
+
   # Shared by everything without annotations, so it is never changed.
   NO_ANNOTATIONS = Array(Crystal::Annotation).new
 
@@ -29,28 +34,65 @@ module Ameba::Security::Flow
     end
   end
 
-  # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
-  record Assignment, value : Crystal::ASTNode, frame : Frame, statements : StatementList? = nil do
+  # The class or module around a frame, with the annotations before it.
+  class TypeDefinition
+    getter node : Crystal::ClassDef | Crystal::ModuleDef
+    getter annotations : Array(Crystal::Annotation)
+
+    def initialize(@node, @annotations = NO_ANNOTATIONS)
+    end
+  end
+end
+
+# What the engine reads and `AST::Scope` does not have.
+module Ameba::AST
+  class Assignment
+    # The assigned value. `node` is the whole assignment.
+    property! value : Crystal::ASTNode
+
+    # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
+    property statements : Security::Flow::StatementList?
+
+    def frame : Scope
+      scope
+    end
+
     def replaces?(node : Crystal::ASTNode) : Bool
       statements.try(&.in_order?(value, node)) || false
     end
   end
 
-  class Binding
+  class Variable
     enum Kind
       Local
       Parameter
       BlockParameter
     end
 
-    getter name : String
-    getter kind : Kind
-    getter frame : Frame
-    getter owner : Crystal::Call?
-    getter assignments : Array(Assignment) { Array(Assignment).new(1) }
+    # The last block parameter of these methods is a number, so it has no call it comes from.
+    INDEX_METHODS = %w[each_with_index map_with_index map_with_index!]
+
+    getter kind : Kind do
+      if scope.arguments.none?(&.variable.same?(self))
+        Kind::Local
+      else
+        scope.block? ? Kind::BlockParameter : Kind::Parameter
+      end
+    end
+
     private getter answers : Hash(UInt64, {Int32, Int32?}) { Hash(UInt64, {Int32, Int32?}).new }
 
-    def initialize(@name, @kind, @frame, @owner = nil)
+    def frame : Scope
+      scope
+    end
+
+    # The call whose block declares the variable.
+    def owner : Crystal::Call?
+      block = scope.node.as?(Crystal::Block)
+      call = block.try(&.call)
+      return unless block && call
+
+      call unless block.args.size > 1 && call.name.in?(INDEX_METHODS) && block.args.last.name == name
     end
 
     def values : Array(Crystal::ASTNode)
@@ -68,6 +110,12 @@ module Ameba::Security::Flow
       first_after_overwrite(node) || 0
     end
 
+    # A block may run after the overwrite, so an overwrite outside of it does not replace what it assigns.
+    def first_kept_by(overwrite : Int32) : Int32
+      scope = assignments[overwrite].scope
+      (0...overwrite).find { |index| !scope.within?(assignments[index].scope) } || overwrite
+    end
+
     # Assignments are only added, so the next question about a node looks at the new ones.
     private def first_after_overwrite(node : Crystal::ASTNode) : Int32?
       checked, first = answers[node.object_id]? || {0, nil}
@@ -76,82 +124,45 @@ module Ameba::Security::Flow
       answers[node.object_id] = {assignments.size, first}
       first
     end
-
-    # A block may run after the overwrite, so an overwrite outside of it does not replace what it assigns.
-    def first_kept_by(overwrite : Int32) : Int32
-      scope = assignments[overwrite].frame
-      (0...overwrite).find { |index| !scope.within?(assignments[index].frame) } || overwrite
-    end
   end
 
-  # The class or module around a frame, with the annotations before it.
-  class TypeDefinition
-    getter node : Crystal::ClassDef | Crystal::ModuleDef
-    getter annotations : Array(Crystal::Annotation)
-
-    def initialize(@node, @annotations = NO_ANNOTATIONS)
-    end
-  end
-
-  class Frame
-    # The last block parameter of these methods is a number, so it is declared without the call it comes from.
-    INDEX_METHODS = %w[each_with_index map_with_index map_with_index!]
-
-    getter node : Crystal::ASTNode
-    getter parent : Frame?
-    getter bindings : Array(Binding) { Array(Binding).new }
+  class Scope
+    # The nodes around the visited one, inside this scope.
     getter enclosing = Array(Crystal::ASTNode).new
-    getter annotations : Array(Crystal::Annotation)
-    @type_definition : TypeDefinition?
-    @constants : ConstantTable?
+    property annotations : Array(Crystal::Annotation) = Security::Flow::NO_ANNOTATIONS
+    setter type_definition : Security::Flow::TypeDefinition?
+    setter constants : Security::Flow::ConstantTable?
 
     def self.parameter_names(block : Crystal::Block) : Array(String)
-      unpacks = block.unpacks
-      names = Array(String).new
-      block.args.each_with_index do |arg, index|
-        names << arg.name unless unpacks.try(&.has_key?(index))
-      end
-      unpacks.try &.each_value(&.accept(UnpackNames.new(names)))
-      names
+      Util.all_block_args(block).map(&.name)
     end
 
-    def initialize(
-      @node,
-      @parent = nil,
-      @annotations = NO_ANNOTATIONS,
-      @type_definition = nil,
-      @constants = nil,
-    )
+    def type_definition : Security::Flow::TypeDefinition?
+      @type_definition || outer_scope.try(&.type_definition)
     end
 
-    def type_definition : TypeDefinition?
-      @type_definition || parent.try(&.type_definition)
+    def constants : Security::Flow::ConstantTable
+      @constants || outer_scope.try(&.constants) || Security::Flow::ConstantTable.empty
     end
 
-    def constants : ConstantTable
-      @constants || parent.try(&.constants) || ConstantTable.empty
-    end
-
-    def with_type_definition(definition : TypeDefinition, &) : Nil
+    def with_type_definition(definition : Security::Flow::TypeDefinition, &) : Nil
       outer = @type_definition
       @type_definition = definition
       yield
       @type_definition = outer
     end
 
-    def child(node : Crystal::ASTNode) : Frame
-      Frame.new(node, self)
+    def child(node : Crystal::ASTNode) : Scope
+      Scope.new(node, self)
     end
 
-    def child(block : Crystal::Block, owner : Crystal::Call) : Frame
-      frame = child(block)
-      return frame if block.args.empty?
+    # A method does not see the variables around it.
+    def parent : Scope?
+      outer_scope if inherited?
+    end
 
-      index = index_name(block, owner)
-      Frame.parameter_names(block).each do |name|
-        frame.declare(name, Binding::Kind::BlockParameter, name == index ? nil : owner)
-      end
-      frame
+    def bindings : Array(Variable)
+      variables
     end
 
     def ancestors : Array(Crystal::ASTNode)
@@ -162,60 +173,40 @@ module Ameba::Security::Flow
       parent.nil?
     end
 
-    def root : Frame
+    def root : Scope
       parent.try(&.root) || self
     end
 
-    def within?(outer : Frame) : Bool
+    def within?(outer : Scope) : Bool
       same?(outer) || parent.try(&.within?(outer)) || false
     end
 
-    def unit : Frame
+    def unit : Scope
       outer = parent
-      return self if outer.nil? || (outer.root? && !outer.node.is_a?(Crystal::Def))
+      return self if outer.nil? || (outer.root? && !outer.def?)
 
       outer.unit
     end
 
-    def lookup(name : String) : Binding?
-      own(name) || parent.try(&.lookup(name))
+    def lookup(name : String) : Variable?
+      find_variable(name)
     end
 
     def assignments(name : String) : Array(Assignment)
-      lookup(name).try(&.assignments) || Array(Assignment).new
+      find_variable(name).try(&.assignments) || Array(Assignment).new
     end
 
-    def declare(name : String, kind : Binding::Kind = :local, owner : Crystal::Call? = nil) : Binding
-      own(name) || Binding.new(name, kind, self, owner).tap { |binding| bindings << binding }
+    def declare(name : String) : Variable
+      variables.find(&.name.==(name)) || add_variable(Crystal::Var.new(name))
     end
 
-    def assign(name : String, value : Crystal::ASTNode, statements : StatementList? = nil) : Binding
-      binding = lookup(name) || declare(name)
-      binding.assignments << Assignment.new(value, self, statements)
-      binding
-    end
-
-    # A frame has few names, so they are not indexed.
-    private def own(name : String) : Binding?
-      @bindings.try(&.find { |binding| binding.name == name })
-    end
-
-    private def index_name(block : Crystal::Block, owner : Crystal::Call) : String?
-      block.args.last.name if block.args.size > 1 && owner.name.in?(INDEX_METHODS)
-    end
-
-    private class UnpackNames < Crystal::Visitor
-      def initialize(@names : Array(String))
-      end
-
-      def visit(node : Crystal::Var)
-        @names << node.name
-        false
-      end
-
-      def visit(node : Crystal::ASTNode)
-        true
-      end
+    def assign(name : String, node : Crystal::ASTNode, value : Crystal::ASTNode, statements : Security::Flow::StatementList? = nil) : Variable
+      variable = find_variable(name) || declare(name)
+      variable.assign(node, self)
+      assignment = variable.assignments.last
+      assignment.value = value
+      assignment.statements = statements
+      variable
     end
   end
 end

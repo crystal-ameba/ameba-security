@@ -93,7 +93,7 @@ module Ameba::Security::Flow
     private record State,
       route : Route,
       depth : Int32 = 0,
-      visited : Set(Binding | Frame) = Set(Binding | Frame).new,
+      visited : Set(Binding | Frame) = Set(Binding | Frame).new.compare_by_identity,
       readings : Hash(Binding, Reading) = Hash(Binding, Reading).new do
       def deeper : State
         State.new(route, depth + 1, visited, readings)
@@ -230,7 +230,7 @@ module Ameba::Security::Flow
 
     # The parameters stand for the receiver, which is followed once, after the block.
     private def trace_block(call : Crystal::Call, block : Crystal::Block, frame : Frame, state : State) : Crystal::ASTNode?
-      inner = frame.child(block, call)
+      inner = frame.child(block)
       state.visited << inner
       origin = trace(block.body, inner, state)
       return origin if origin
