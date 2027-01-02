@@ -235,7 +235,7 @@ module Ameba::Security::Flow
       origin = trace(block.body, inner, state)
       return origin if origin
 
-      reached = inner.bindings.any? { |binding| binding.owner && state.visited.includes?(binding) }
+      reached = inner.variables.any? { |binding| binding.owner && state.visited.includes?(binding) }
       trace_receiver(call, frame, state) if reached
     end
 

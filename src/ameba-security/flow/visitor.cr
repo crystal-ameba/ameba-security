@@ -53,10 +53,6 @@ module Ameba::Security::Flow
       @current_scope.enclosing_to = 0
     end
 
-    def frame : Frame
-      @current_scope
-    end
-
     def visit(node : Crystal::ASTNode) : Bool
       @enclosing << node
       MACRO_NODES.none? { |type| type === node }

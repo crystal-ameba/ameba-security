@@ -1,5 +1,5 @@
 module Ameba::Security::Flow
-  # Variable tracking is Ameba's. The names of this engine are kept for its readers.
+  # Variable tracking is Ameba's. These are the names the engine used for its own.
   alias Frame = AST::Scope
   alias Binding = AST::Variable
   alias Assignment = AST::Assignment
@@ -236,10 +236,6 @@ module Ameba::AST
     # A method does not see the variables around it.
     def parent : Scope?
       outer_scope if inherited?
-    end
-
-    def bindings : Array(Variable)
-      variables
     end
 
     def ancestors : Array(Crystal::ASTNode)
