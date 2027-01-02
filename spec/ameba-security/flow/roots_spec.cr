@@ -2,20 +2,20 @@ require "../../spec_helper"
 
 private def kind_at_sink(code : String) : Flow::Roots::Kind?
   result = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    result = Flow::Roots.kind(node.args.first, frame)
+    result = Flow::Roots.kind(node.args.first, scope)
   end
   result
 end
 
 private def handed_in_at_sink(code : String) : Bool?
   result = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    result = Flow::Roots.handed_in?(node.args.first, frame)
+    result = Flow::Roots.handed_in?(node.args.first, scope)
   end
   result
 end
@@ -190,13 +190,13 @@ module Ameba::Security::Flow
       end
 
       it "answers the three questions" do
-        visit_flow("def a(x : HTTP::Server::Context)\n  sink(x, x.request, x.response)\nend") do |node, frame|
+        visit_flow("def a(x : HTTP::Server::Context)\n  sink(x, x.request, x.response)\nend") do |node, scope|
           next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-          Flow::Roots.context?(node.args[0], frame).should be_true
-          Flow::Roots.request?(node.args[1], frame).should be_true
-          Flow::Roots.response?(node.args[2], frame).should be_true
-          Flow::Roots.response?(node.args[0], frame).should be_false
+          Flow::Roots.context?(node.args[0], scope).should be_true
+          Flow::Roots.request?(node.args[1], scope).should be_true
+          Flow::Roots.response?(node.args[2], scope).should be_true
+          Flow::Roots.response?(node.args[0], scope).should be_false
         end
       end
     end

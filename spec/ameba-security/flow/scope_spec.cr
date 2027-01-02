@@ -1,22 +1,22 @@
 require "../../spec_helper"
 
-private def sink_binding(code : String, name : String) : Flow::Binding?
-  frame_at_sink(code).lookup(name)
+private def sink_variable(code : String, name : String) : Ameba::AST::Variable?
+  scope_at_sink(code).find_variable(name)
 end
 
 private def overwritten_at_sink?(code : String) : Bool?
   result = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
     argument = node.args.first
-    result = frame.lookup(argument.to_s).try(&.overwritten_before?(argument))
+    result = scope.find_variable(argument.to_s).try(&.overwritten_before?(argument))
   end
   result
 end
 
 private def annotation_names(code : String) : Array(String)
-  frame_at_sink(code).root.annotations.map(&.path.to_s)
+  scope_at_sink(code).root.annotations.map(&.path.to_s)
 end
 
 module Ameba::Security::Flow
@@ -25,16 +25,16 @@ module Ameba::Security::Flow
 
     getter names = Array(String).new
 
-    def on_node(node : Crystal::Call, frame : Frame) : Nil
+    def on_node(node : Crystal::Call, scope : AST::Scope) : Nil
       names << node.name
     end
   end
 
-  describe Frame do
+  describe AST::Scope do
     describe "assignments" do
       it "records plain assignments" do
         sink_values("x = 1\nx = 2\nsink", "x").should eq %w[1 2]
-        sink_binding("x = 1\nsink", "x").should_not(be_nil).kind.local?.should be_true
+        sink_variable("x = 1\nsink", "x").should_not(be_nil).kind.local?.should be_true
       end
 
       it "records operator assignments" do
@@ -69,7 +69,7 @@ module Ameba::Security::Flow
       end
 
       it "declares rescue variables" do
-        sink_binding("begin\nrescue ex\n  sink\nend", "ex").should_not be_nil
+        sink_variable("begin\nrescue ex\n  sink\nend", "ex").should_not be_nil
       end
     end
 
@@ -125,26 +125,26 @@ module Ameba::Security::Flow
 
     describe "unit" do
       it "is the method for code inside a method" do
-        frame = frame_at_sink("def run(items)\n  items.each { |item| sink }\nend")
-        frame.unit.node.should be_a(Crystal::Def)
+        scope = scope_at_sink("def run(items)\n  items.each { |item| sink }\nend")
+        scope.unit.node.should be_a(Crystal::Def)
       end
 
       it "is the outermost block for code outside a method" do
-        frame = frame_at_sink("get \"/a\" do |env|\n  items.each { |item| sink }\nend")
-        frame.unit.node.to_s.should start_with("do |env|")
+        scope = scope_at_sink("get \"/a\" do |env|\n  items.each { |item| sink }\nend")
+        scope.unit.node.to_s.should start_with("do |env|")
       end
 
       it "is the file for a statement outside any block" do
-        frame = frame_at_sink("x = 1\nsink")
-        frame.unit.root?.should be_true
+        scope = scope_at_sink("x = 1\nsink")
+        scope.unit.root?.should be_true
       end
     end
 
-    describe "def frames" do
+    describe "def scopes" do
       it "declares parameters" do
-        frame = frame_at_sink("def run(a, *rest, b = 1, &block)\n  sink\nend")
+        scope = scope_at_sink("def run(a, *rest, b = 1, &block)\n  sink\nend")
         %w[a rest b block].each do |name|
-          frame.lookup(name).should_not(be_nil).kind.parameter?.should be_true
+          scope.find_variable(name).should_not(be_nil).kind.parameter?.should be_true
         end
       end
 
@@ -158,16 +158,16 @@ module Ameba::Security::Flow
         "an argument with an outer name" => "def run(with a)\n  sink\nend",
       }.each do |slot, code|
         it "declares #{slot} as a parameter" do
-          frame_at_sink(code).lookup("a").should_not(be_nil).kind.parameter?.should be_true
+          scope_at_sink(code).find_variable("a").should_not(be_nil).kind.parameter?.should be_true
         end
       end
 
-      it "is a root frame" do
-        frame_at_sink("def run(a)\n  sink\nend").root?.should be_true
+      it "is a root scope" do
+        scope_at_sink("def run(a)\n  sink\nend").root?.should be_true
       end
 
       it "does not see the outer scope" do
-        frame_at_sink("x = 1\ndef run\n  sink\nend").lookup("x").should be_nil
+        scope_at_sink("x = 1\ndef run\n  sink\nend").find_variable("x").should be_nil
       end
 
       it "does not share names between defs" do
@@ -176,75 +176,75 @@ module Ameba::Security::Flow
       end
 
       it "returns the def as root node" do
-        frame_at_sink("def run\n  [1].each { sink }\nend").root.node.should be_a(Crystal::Def)
+        scope_at_sink("def run\n  [1].each { sink }\nend").root.node.should be_a(Crystal::Def)
       end
     end
 
     describe "top level" do
-      it "is a root frame" do
-        frame = frame_at_sink("x = 1\nsink")
-        frame.root?.should be_true
-        frame.root.should eq frame
+      it "is a root scope" do
+        scope = scope_at_sink("x = 1\nsink")
+        scope.root?.should be_true
+        scope.root.should eq scope
       end
 
       it "shares names with class bodies" do
-        sink_binding("class A\n  x = 1\n  sink\nend", "x").should_not be_nil
+        sink_variable("class A\n  x = 1\n  sink\nend", "x").should_not be_nil
       end
     end
 
     describe "blocks" do
-      it "creates a child frame" do
-        frame = frame_at_sink("[1].each { sink }")
-        frame.root?.should be_false
-        frame.parent.should_not(be_nil).root?.should be_true
+      it "creates a child scope" do
+        scope = scope_at_sink("[1].each { sink }")
+        scope.root?.should be_false
+        scope.parent.should_not(be_nil).root?.should be_true
       end
 
       it "declares block parameters with their owner call" do
-        binding = sink_binding("items.each do |item|\n  sink\nend", "item").should_not(be_nil)
-        binding.kind.block_parameter?.should be_true
-        binding.owner.should_not(be_nil).name.should eq "each"
+        variable = sink_variable("items.each do |item|\n  sink\nend", "item").should_not(be_nil)
+        variable.kind.block_parameter?.should be_true
+        variable.owner.should_not(be_nil).name.should eq "each"
       end
 
       it "declares unpacked block parameters" do
         code = "pairs.each do |(key, value), index|\n  sink\nend"
         %w[key value index].each do |name|
-          sink_binding(code, name).should_not(be_nil).kind.block_parameter?.should be_true
+          sink_variable(code, name).should_not(be_nil).kind.block_parameter?.should be_true
         end
       end
 
       it "declares the index of a block without an owner call" do
         %w[each_with_index map_with_index map_with_index!].each do |name|
           code = "pairs.#{name} do |(key, value), index|\n  sink\nend"
-          sink_binding(code, "index").should_not(be_nil).owner.should be_nil
-          sink_binding(code, "value").should_not(be_nil).owner.should_not be_nil
+          sink_variable(code, "index").should_not(be_nil).owner.should be_nil
+          sink_variable(code, "value").should_not(be_nil).owner.should_not be_nil
         end
       end
 
       it "declares proc literal parameters" do
-        binding = sink_binding("->(x : String) { sink }", "x").should_not(be_nil)
-        binding.kind.block_parameter?.should be_true
-        binding.owner.should be_nil
+        variable = sink_variable("->(x : String) { sink }", "x").should_not(be_nil)
+        variable.kind.block_parameter?.should be_true
+        variable.owner.should be_nil
       end
 
       it "makes a block local name invisible outside" do
         sink_values("[1].each { y = 1 }\nsink", "y").should be_nil
       end
 
-      it "sees names of enclosing frames" do
+      it "sees names of enclosing scopes" do
         sink_values("x = 1\n[1].each { sink }", "x").should eq %w[1]
       end
 
-      it "assigns to the nearest enclosing frame that has the name" do
+      it "assigns to the nearest enclosing scope that has the name" do
         code = "x = 1\n[1].each { x = 2 }\nsink"
         sink_values(code, "x").should eq %w[1 2]
       end
 
-      it "assigns to a binding of an intermediate frame" do
+      it "assigns to a variable of an intermediate scope" do
         code = "[1].each do\n  y = 1\n  [2].each { y = 2 }\n  sink\nend"
         sink_values(code, "y").should eq %w[1 2]
       end
 
-      it "keeps names local to blocks when no frame has them yet" do
+      it "keeps names local to blocks when no scope has them yet" do
         code = "get(\"/a\") { id = 1 }\nget(\"/b\") { id = 2\n  sink }"
         sink_values(code, "id").should eq %w[2]
       end
@@ -256,13 +256,13 @@ module Ameba::Security::Flow
 
       it "lets block parameters shadow outer names" do
         code = "x = 1\n[1].each do |x|\n  sink\nend"
-        sink_binding(code, "x").should_not(be_nil).kind.block_parameter?.should be_true
+        sink_variable(code, "x").should_not(be_nil).kind.block_parameter?.should be_true
       end
 
-      it "remembers the frame of an assignment made in a block" do
+      it "remembers the scope of an assignment made in a block" do
         code = "x = 1\n[1].each { |i| x = i }\nsink"
-        assignment = sink_binding(code, "x").should_not(be_nil).assignments.last
-        assignment.frame.lookup("i").should_not be_nil
+        assignment = sink_variable(code, "x").should_not(be_nil).assignments.last
+        assignment.scope.find_variable("i").should_not be_nil
       end
     end
 
@@ -290,8 +290,8 @@ module Ameba::Security::Flow
 
   describe "enclosing nodes" do
     it "lists enclosing nodes innermost last" do
-      chain = at_sink("if a\n  begin\n    sink\n  rescue\n  end\nend") do |frame|
-        frame.enclosing.map(&.class.name.split("::").last)
+      chain = at_sink("if a\n  begin\n    sink\n  rescue\n  end\nend") do |scope|
+        scope.enclosing.map(&.class.name.split("::").last)
       end
       chain.should_not(be_nil).should eq %w[If ExceptionHandler]
     end
@@ -300,39 +300,39 @@ module Ameba::Security::Flow
       at_sink("sink", &.enclosing.any?(Crystal::Call)).should be_false
     end
 
-    it "starts empty in a block frame" do
-      at_sink("if a\n  [1].each { sink }\nend") { |frame| frame.enclosing.map(&.class.name.split("::").last) }
+    it "starts empty in a block scope" do
+      at_sink("if a\n  [1].each { sink }\nend") { |scope| scope.enclosing.map(&.class.name.split("::").last) }
         .should eq Array(String).new
     end
 
     it "is balanced after the walk" do
-      frame = nil
-      visit_flow("if a\n  b\nend\nsink") { |node, current| frame = current if node.is_a?(Crystal::Call) && node.name == "sink" }
-      frame.should_not(be_nil).enclosing.should be_empty
+      scope = nil
+      visit_flow("if a\n  b\nend\nsink") { |node, current| scope = current if node.is_a?(Crystal::Call) && node.name == "sink" }
+      scope.should_not(be_nil).enclosing.should be_empty
     end
 
     it "includes enclosing unless and case nodes" do
-      at_sink("case a\nwhen 1\n  unless b\n    sink\n  end\nend") do |frame|
-        frame.enclosing.map(&.class.name.split("::").last)
+      at_sink("case a\nwhen 1\n  unless b\n    sink\n  end\nend") do |scope|
+        scope.enclosing.map(&.class.name.split("::").last)
       end.should eq %w[Case When Unless]
     end
   end
 
   describe "ancestors" do
-    it "lists enclosing nodes of every frame, outermost first" do
+    it "lists enclosing nodes of every scope, outermost first" do
       code = "def run\n  if a\n    [1].each { sink }\n  end\nend"
-      at_sink(code) { |frame| frame.ancestors.map(&.class.name.split("::").last) }
+      at_sink(code) { |scope| scope.ancestors.map(&.class.name.split("::").last) }
         .should eq %w[If Call]
       at_sink(code, &.enclosing.any?(Crystal::If)).should be_false
       at_sink(code, &.ancestors.any?(Crystal::If)).should be_true
     end
 
     it "returns a new array on each call" do
-      at_sink("if a\n  sink\nend") { |frame| frame.ancestors.same?(frame.ancestors) }.should be_false
+      at_sink("if a\n  sink\nend") { |scope| scope.ancestors.same?(scope.ancestors) }.should be_false
     end
 
-    it "equals enclosing in a root frame" do
-      at_sink("if a\n  sink\nend") { |frame| frame.ancestors == frame.enclosing.to_a }.should be_true
+    it "equals enclosing in a root scope" do
+      at_sink("if a\n  sink\nend") { |scope| scope.ancestors == scope.enclosing.to_a }.should be_true
     end
   end
 
@@ -393,10 +393,10 @@ module Ameba::Security::Flow
         annotation_names("def show\n  sink\nend").should be_empty
       end
 
-      it "is empty for the file frame, blocks and procs" do
-        frame_at_sink("@[Route::GET(\"/\")]\nclass Web\n  sink\nend").annotations.should be_empty
-        frame_at_sink("[1].each { sink }").annotations.should be_empty
-        frame_at_sink("-> { sink }").annotations.should be_empty
+      it "is empty for the file scope, blocks and procs" do
+        scope_at_sink("@[Route::GET(\"/\")]\nclass Web\n  sink\nend").annotations.should be_empty
+        scope_at_sink("[1].each { sink }").annotations.should be_empty
+        scope_at_sink("-> { sink }").annotations.should be_empty
       end
 
       it "does not leak to the next def" do
@@ -442,20 +442,20 @@ module Ameba::Security::Flow
       end
     end
 
-    it "gives the frame of a method that is walked on its own" do
+    it "gives the scope of a method that is walked on its own" do
       definition = Crystal::Parser.new("def token(user)\n  claims = {a: 1}\n  claims\nend").parse.as(Crystal::Def)
-      frame = Visitor.frame_of(definition).should_not be_nil
-      frame.lookup("user").should_not(be_nil).kind.parameter?.should be_true
-      frame.assignments("claims").map(&.value.to_s).should eq ["{a: 1}"]
-      Visitor.frame_of(Crystal::Parser.new("def empty(user)\nend").parse.as(Crystal::Def)).should_not be_nil
+      scope = Visitor.scope_of(definition).should_not be_nil
+      scope.find_variable("user").should_not(be_nil).kind.parameter?.should be_true
+      scope.assignments("claims").map(&.value.to_s).should eq ["{a: 1}"]
+      Visitor.scope_of(Crystal::Parser.new("def empty(user)\nend").parse.as(Crystal::Def)).should_not be_nil
     end
 
-    it "passes the enclosing frame to calls" do
-      frames = Array(Frame).new
-      visit_flow("foo\n[1].each { bar }") do |node, frame|
-        frames << frame if node.is_a?(Crystal::Call) && node.name.in?("foo", "bar")
+    it "passes the enclosing scope to calls" do
+      scopes = Array(AST::Scope).new
+      visit_flow("foo\n[1].each { bar }") do |node, scope|
+        scopes << scope if node.is_a?(Crystal::Call) && node.name.in?("foo", "bar")
       end
-      frames.map(&.root?).should eq [true, false]
+      scopes.map(&.root?).should eq [true, false]
     end
   end
 end

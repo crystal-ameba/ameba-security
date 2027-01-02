@@ -2,11 +2,11 @@ require "../../spec_helper"
 
 private def entry_of(code : String) : Ameba::Security::Support::FileCalls::Entry?
   found = nil.as(Ameba::Security::Support::FileCalls::Entry?)
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
     call = node.args.first.as(Crystal::Call)
-    found = Ameba::Security::Support::FileCalls.lookup(call, frame)
+    found = Ameba::Security::Support::FileCalls.find_variable(call, scope)
   end
   found
 end

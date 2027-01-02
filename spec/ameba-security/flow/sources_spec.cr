@@ -7,10 +7,10 @@ end
 private def answers_at_sink(code : String) : {Bool?, Bool?}
   source = Flow::RequestSource.new
   answers = {nil, nil}
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    answers = {source.matches?(node.args.first, frame), source.handed_in?(node.args.first, frame)}
+    answers = {source.matches?(node.args.first, scope), source.handed_in?(node.args.first, scope)}
   end
   answers
 end

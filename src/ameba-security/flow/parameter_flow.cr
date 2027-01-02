@@ -3,8 +3,8 @@ module Ameba::Security::Flow
     def initialize(@sanitizers : CallPatternSet)
     end
 
-    def reaches?(name : String, node : Crystal::ASTNode, frame : Frame) : Bool
-      !Tracer.new([ParamSource.new(name)] of TaintSource, @sanitizers).origin(node, frame).nil?
+    def reaches?(name : String, node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      !Tracer.new([ParamSource.new(name)] of TaintSource, @sanitizers).origin(node, scope).nil?
     end
   end
 end

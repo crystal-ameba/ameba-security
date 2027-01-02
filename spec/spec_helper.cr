@@ -8,20 +8,20 @@ def visit_flow(code : String, &block : Flow::Visitor::Callback)
   Flow::Visitor.new(Crystal::Parser.parse(code), &block)
 end
 
-def at_sink(code : String, &block : Flow::Frame -> T) : T? forall T
+def at_sink(code : String, &block : Ameba::AST::Scope -> T) : T? forall T
   result = nil
-  visit_flow(code) do |node, frame|
-    result = block.call(frame) if node.is_a?(Crystal::Call) && node.name == "sink"
+  visit_flow(code) do |node, scope|
+    result = block.call(scope) if node.is_a?(Crystal::Call) && node.name == "sink"
   end
   result
 end
 
-def frame_at_sink(code : String) : Flow::Frame
+def scope_at_sink(code : String) : Ameba::AST::Scope
   at_sink(code, &.itself) || raise "no sink call in the code"
 end
 
 def sink_values(code : String, name : String) : Array(String)?
-  at_sink(code) { |frame| frame.lookup(name).try(&.values.map(&.to_s)) }
+  at_sink(code) { |scope| scope.find_variable(name).try(&.values.map(&.to_s)) }
 end
 
 def origin_of(
@@ -31,18 +31,18 @@ def origin_of(
 ) : String?
   tracer = Flow::Tracer.new(sources, Flow::CallPatternSet.new(sanitizers))
   origin = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    origin = tracer.origin(node.args.first, frame)
+    origin = tracer.origin(node.args.first, scope)
   end
   origin.try(&.to_s)
 end
 
 def constant_arg?(code : String) : Bool?
   result = nil
-  visit_flow(code) do |node, frame|
-    result = Flow.constant?(node.args.first, frame) if node.is_a?(Crystal::Call) && node.name == "sink"
+  visit_flow(code) do |node, scope|
+    result = Flow.constant?(node.args.first, scope) if node.is_a?(Crystal::Call) && node.name == "sink"
   end
   result
 end

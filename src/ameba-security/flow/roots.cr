@@ -40,53 +40,53 @@ module Ameba::Security::Flow
     RESPONSE_MEMBER = "response"
     MAX_DEPTH       = 16
 
-    def self.context?(node : Crystal::ASTNode, frame : Frame) : Bool
-      kind(node, frame) == Kind::Context
+    def self.context?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      kind(node, scope) == Kind::Context
     end
 
-    def self.request?(node : Crystal::ASTNode, frame : Frame) : Bool
-      kind(node, frame) == Kind::Request
+    def self.request?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      kind(node, scope) == Kind::Request
     end
 
-    def self.response?(node : Crystal::ASTNode, frame : Frame) : Bool
-      kind(node, frame) == Kind::Response
+    def self.response?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      kind(node, scope) == Kind::Response
     end
 
-    def self.kind(node : Crystal::ASTNode, frame : Frame, depth : Int32 = 0) : Kind?
+    def self.kind(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32 = 0) : Kind?
       return if depth > MAX_DEPTH
 
       case node
-      when Crystal::Var         then variable_kind(node, frame, depth)
-      when Crystal::InstanceVar then instance_kind(node.name, frame, depth)
-      when Crystal::Call        then call_kind(node, frame, depth)
-      when Crystal::Cast        then type_kind(node.to, frame) || kind(node.obj, frame, depth + 1)
-      when Crystal::NilableCast then type_kind(node.to, frame) || kind(node.obj, frame, depth + 1)
-      when Crystal::Assign      then kind(node.value, frame, depth + 1)
+      when Crystal::Var         then variable_kind(node, scope, depth)
+      when Crystal::InstanceVar then instance_kind(node.name, scope, depth)
+      when Crystal::Call        then call_kind(node, scope, depth)
+      when Crystal::Cast        then type_kind(node.to, scope) || kind(node.obj, scope, depth + 1)
+      when Crystal::NilableCast then type_kind(node.to, scope) || kind(node.obj, scope, depth + 1)
+      when Crystal::Assign      then kind(node.value, scope, depth + 1)
       end
     end
 
-    def self.handed_in?(node : Crystal::ASTNode, frame : Frame) : Bool
+    def self.handed_in?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       case node
-      when Crystal::Var         then handed_in_variable?(node, frame)
-      when Crystal::InstanceVar then instance_kind(node.name, frame, 0) == Kind::Parameters
-      when Crystal::Call        then handed_in_member?(node, frame)
-      when Crystal::Cast        then type_kind(node.to, frame).nil? && handed_in?(node.obj, frame)
-      when Crystal::NilableCast then type_kind(node.to, frame).nil? && handed_in?(node.obj, frame)
+      when Crystal::Var         then handed_in_variable?(node, scope)
+      when Crystal::InstanceVar then instance_kind(node.name, scope, 0) == Kind::Parameters
+      when Crystal::Call        then handed_in_member?(node, scope)
+      when Crystal::Cast        then type_kind(node.to, scope).nil? && handed_in?(node.obj, scope)
+      when Crystal::NilableCast then type_kind(node.to, scope).nil? && handed_in?(node.obj, scope)
       else                           false
       end
     end
 
-    def self.type_kind(type : Crystal::ASTNode?, frame : Frame) : Kind?
+    def self.type_kind(type : Crystal::ASTNode?, scope : AST::Scope) : Kind?
       case type
       when Crystal::Path
-        return Kind::Context if frame.request_declarations.descends_from?(GRIP_CONTROLLERS) && type.names == [GRIP_CONTEXT]
+        return Kind::Context if scope.request_declarations.descends_from?(GRIP_CONTROLLERS) && type.names == [GRIP_CONTEXT]
 
         {Kind::Context => CONTEXT_TYPES, Kind::Request => REQUEST_TYPES, Kind::Response => RESPONSE_TYPES}.each do |kind, names|
-          return kind if names.any? { |name| frame.constants.named?(type, name) }
+          return kind if names.any? { |name| scope.constants.named?(type, name) }
         end
       when Crystal::Union
         type.types.each do |member|
-          found = type_kind(member, frame)
+          found = type_kind(member, scope)
           return found if found
         end
       end
@@ -101,36 +101,36 @@ module Ameba::Security::Flow
       end
     end
 
-    private def self.variable_kind(node : Crystal::Var, frame : Frame, depth : Int32) : Kind?
-      binding = frame.lookup(node.name)
-      return name_kind(node.name) unless binding
+    private def self.variable_kind(node : Crystal::Var, scope : AST::Scope, depth : Int32) : Kind?
+      variable = scope.find_variable(node.name)
+      return name_kind(node.name) unless variable
 
-      case binding.kind
-      in .parameter?, .block_parameter? then parameter_kind(binding, frame)
-      in .local?                        then local_kind(binding, depth)
+      case variable.kind
+      in .parameter?, .block_parameter? then parameter_kind(variable, scope)
+      in .local?                        then local_kind(variable, depth)
       end
     end
 
-    private def self.handed_in_variable?(node : Crystal::Var, frame : Frame) : Bool
-      binding = frame.lookup(node.name)
-      return false unless binding && (binding.kind.parameter? || binding.kind.block_parameter?)
+    private def self.handed_in_variable?(node : Crystal::Var, scope : AST::Scope) : Bool
+      variable = scope.find_variable(node.name)
+      return false unless variable && (variable.kind.parameter? || variable.kind.block_parameter?)
 
-      parameter_kind(binding, frame) == Kind::Parameters
+      parameter_kind(variable, scope) == Kind::Parameters
     end
 
-    private def self.handed_in_member?(call : Crystal::Call, frame : Frame) : Bool
-      frame.own_member?(call) && call_kind(call, frame, 0) == Kind::Parameters
+    private def self.handed_in_member?(call : Crystal::Call, scope : AST::Scope) : Bool
+      scope.own_member?(call) && call_kind(call, scope, 0) == Kind::Parameters
     end
 
-    private def self.parameter_kind(binding : Binding, frame : Frame) : Kind?
-      type = declared_type(binding)
-      return typed_name_kind(binding.name, type, binding.frame) if type
+    private def self.parameter_kind(variable : AST::Variable, scope : AST::Scope) : Kind?
+      type = declared_type(variable)
+      return typed_name_kind(variable.name, type, variable.scope) if type
 
-      position_kind(binding) || name_kind(binding.name)
+      position_kind(variable) || name_kind(variable.name)
     end
 
-    private def self.typed_name_kind(name : String, type : Crystal::ASTNode, frame : Frame) : Kind?
-      documented = type_kind(type, frame)
+    private def self.typed_name_kind(name : String, type : Crystal::ASTNode, scope : AST::Scope) : Kind?
+      documented = type_kind(type, scope)
       return documented if documented
 
       Kind::Parameters if name_kind(name) == Kind::Parameters && maps_names?(type)
@@ -145,100 +145,100 @@ module Ameba::Security::Flow
       end
     end
 
-    private def self.declared_type(binding : Binding) : Crystal::ASTNode?
-      owner = binding.frame.node
+    private def self.declared_type(variable : AST::Variable) : Crystal::ASTNode?
+      owner = variable.scope.node
       args = case owner
              when Crystal::Def         then owner.args
              when Crystal::ProcLiteral then owner.def.args
              end
-      args.try(&.find { |arg| arg.name == binding.name }).try(&.restriction)
+      args.try(&.find { |arg| arg.name == variable.name }).try(&.restriction)
     end
 
-    private def self.local_kind(binding : Binding, depth : Int32) : Kind?
-      return name_kind(binding.name.lchop('@')) if binding.assignments.empty?
-      return unless binding.assignments.size == 1
+    private def self.local_kind(variable : AST::Variable, depth : Int32) : Kind?
+      return name_kind(variable.name.lchop('@')) if variable.assignments.empty?
+      return unless variable.assignments.size == 1
 
-      assignment = binding.assignments.first
-      found = kind(assignment.value, assignment.frame, depth + 1)
+      assignment = variable.assignments.first
+      found = kind(assignment.value, assignment.scope, depth + 1)
       found unless found.nil? || found.parameters?
     end
 
-    private def self.instance_kind(name : String, frame : Frame, depth : Int32) : Kind?
-      type = frame.request_declarations.instance_types[name]?
-      declared = type_kind(type, frame)
+    private def self.instance_kind(name : String, scope : AST::Scope, depth : Int32) : Kind?
+      type = scope.request_declarations.instance_types[name]?
+      declared = type_kind(type, scope)
       return declared if declared
 
-      binding = frame.lookup(name)
-      return local_kind(binding, depth) if binding && !binding.assignments.empty?
-      return typed_name_kind(name.lchop('@'), type, frame) if type
+      variable = scope.find_variable(name)
+      return local_kind(variable, depth) if variable && !variable.assignments.empty?
+      return typed_name_kind(name.lchop('@'), type, scope) if type
 
       name_kind(name.lchop('@'))
     end
 
-    private def self.call_kind(call : Crystal::Call, frame : Frame, depth : Int32) : Kind?
+    private def self.call_kind(call : Crystal::Call, scope : AST::Scope, depth : Int32) : Kind?
       return if call.block || call.block_arg || !call.args.empty?
 
       obj = call.obj
-      return receiverless_kind(call, frame, depth) unless obj
+      return receiverless_kind(call, scope, depth) unless obj
 
       case call.name
-      when REQUEST_MEMBER  then Kind::Request if kind(obj, frame, depth + 1) == Kind::Context
-      when RESPONSE_MEMBER then Kind::Response if kind(obj, frame, depth + 1) == Kind::Context
-      when NOT_NIL         then kind(obj, frame, depth + 1)
+      when REQUEST_MEMBER  then Kind::Request if kind(obj, scope, depth + 1) == Kind::Context
+      when RESPONSE_MEMBER then Kind::Response if kind(obj, scope, depth + 1) == Kind::Context
+      when NOT_NIL         then kind(obj, scope, depth + 1)
       end
     end
 
-    private def self.receiverless_kind(call : Crystal::Call, frame : Frame, depth : Int32) : Kind?
-      return if frame.lookup(call.name)
+    private def self.receiverless_kind(call : Crystal::Call, scope : AST::Scope, depth : Int32) : Kind?
+      return if scope.find_variable(call.name)
 
-      variable = frame.accessor_variable(call)
-      return instance_kind(variable, frame, depth) if variable
-      return method_kind(call, frame) if frame.own_method?(call)
+      variable = scope.accessor_variable(call)
+      return instance_kind(variable, scope, depth) if variable
+      return method_kind(call, scope) if scope.own_method?(call)
 
-      return Kind::Parameters if call.name.in?(CONTROLLER_ACCESSORS) && !class_method?(frame)
+      return Kind::Parameters if call.name.in?(CONTROLLER_ACCESSORS) && !class_method?(scope)
 
       name_kind(call.name)
     end
 
     # An accessor of a controller is a method of the instance, so a class method does not reach it.
-    private def self.class_method?(frame : Frame) : Bool
-      scope = frame.root.node
-      scope.is_a?(Crystal::Def) && !scope.receiver.nil?
+    private def self.class_method?(scope : AST::Scope) : Bool
+      definition = scope.root.node
+      definition.is_a?(Crystal::Def) && !definition.receiver.nil?
     end
 
-    private def self.method_kind(call : Crystal::Call, frame : Frame) : Kind?
-      type = frame.request_declarations.method_type(call.name)
-      return typed_name_kind(call.name, type, frame) if type
+    private def self.method_kind(call : Crystal::Call, scope : AST::Scope) : Kind?
+      type = scope.request_declarations.method_type(call.name)
+      return typed_name_kind(call.name, type, scope) if type
 
       name_kind(call.name)
     end
 
-    private def self.position_kind(binding : Binding) : Kind?
-      case binding.kind
-      when .block_parameter? then block_position_kind(binding)
-      when .parameter?       then Kind::Context if handler_parameter?(binding)
+    private def self.position_kind(variable : AST::Variable) : Kind?
+      case variable.kind
+      when .block_parameter? then block_position_kind(variable)
+      when .parameter?       then Kind::Context if handler_parameter?(variable)
       end
     end
 
-    private def self.handler_parameter?(binding : Binding) : Bool
-      definition = binding.frame.node
+    private def self.handler_parameter?(variable : AST::Variable) : Bool
+      definition = variable.scope.node
       return false unless definition.is_a?(Crystal::Def) && definition.name == HANDLER_METHOD
 
-      definition.args.first?.try(&.name) == binding.name && binding.frame.request_declarations.descends_from?(HANDLER_ANCESTORS)
+      definition.args.first?.try(&.name) == variable.name && variable.scope.request_declarations.descends_from?(HANDLER_ANCESTORS)
     end
 
-    private def self.block_position_kind(binding : Binding) : Kind?
-      owner = binding.owner
+    private def self.block_position_kind(variable : AST::Variable) : Kind?
+      owner = variable.owner
       block = owner.try(&.block)
       return unless owner && block
 
-      index = block.args.index { |arg| arg.name == binding.name }
-      Kind::Context if index && context_position?(owner, index, binding.frame)
+      index = block.args.index { |arg| arg.name == variable.name }
+      Kind::Context if index && context_position?(owner, index, variable.scope)
     end
 
-    private def self.context_position?(call : Crystal::Call, index : Int32, frame : Frame) : Bool
+    private def self.context_position?(call : Crystal::Call, index : Int32, scope : AST::Scope) : Bool
       obj = call.obj
-      return call.name == SERVER_BUILDER && index == 0 && frame.constants.named?(obj, SERVER_TYPE) if obj
+      return call.name == SERVER_BUILDER && index == 0 && scope.constants.named?(obj, SERVER_TYPE) if obj
 
       literal = call.args.first?.is_a?(Crystal::StringLiteral)
       case call.name

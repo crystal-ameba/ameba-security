@@ -71,72 +71,72 @@ module Ameba::Rule::Security
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
     protected def examine(source : Source) : Nil
-      scopes = credential_scopes(source.ast)
-      Flow::Visitor.new(source.ast) do |node, frame|
-        header_sets_of(node, frame).each { |header| check_origin(source, header, frame, scopes) }
+      regions = credential_regions(source.ast)
+      Flow::Visitor.new(source.ast) do |node, scope|
+        header_sets_of(node, scope).each { |header| check_origin(source, header, scope, regions) }
       end
     end
 
-    private def credential_scopes(ast : Crystal::ASTNode) : Set(UInt64)
-      scopes = Set(UInt64).new
-      Flow::Visitor.new(ast) do |node, frame|
-        next unless header_sets_of(node, frame).any? { |header| credentials?(header, frame) }
+    private def credential_regions(ast : Crystal::ASTNode) : Set(UInt64)
+      regions = Set(UInt64).new
+      Flow::Visitor.new(ast) do |node, scope|
+        next unless header_sets_of(node, scope).any? { |header| credentials?(header, scope) }
 
-        current = frame
+        current = scope
         loop do
-          scopes << current.node.object_id
+          regions << current.node.object_id
           break unless parent = current.parent
 
           current = parent
         end
       end
-      scopes
+      regions
     end
 
-    private def header_sets_of(node : Crystal::ASTNode, frame : Flow::Frame) : Array(HeaderSet)
+    private def header_sets_of(node : Crystal::ASTNode, scope : AST::Scope) : Array(HeaderSet)
       case node
-      when Crystal::Call   then header_sets(node, frame)
+      when Crystal::Call   then header_sets(node, scope)
       when Crystal::Assign then literal_sets(node.value)
       else
         Array(HeaderSet).new
       end
     end
 
-    private def check_origin(source : Source, header : HeaderSet, frame : Flow::Frame, scopes : Set(UInt64)) : Nil
+    private def check_origin(source : Source, header : HeaderSet, scope : AST::Scope, regions : Set(UInt64)) : Nil
       return unless header.name == ORIGIN_HEADER
-      return unless scope = credentials_scope(frame, scopes)
+      return unless region = credentials_region(scope, regions)
 
       value = header.value
-      if wildcard?(value, frame)
+      if wildcard?(value, scope)
         report(source, header.node, MSG_WILDCARD, Confidence::Low)
-      elsif reach = tracer.reach(value, frame)
-        report_reach(source, header, reach, value, frame, scope)
+      elsif reach = tracer.reach(value, scope)
+        report_reach(source, header, reach, value, scope, region)
       end
     end
 
-    private def report_reach(source : Source, header : HeaderSet, reach : Flow::Tracer::Reach, value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode) : Nil
+    private def report_reach(source : Source, header : HeaderSet, reach : Flow::Tracer::Reach, value : Crystal::ASTNode, scope : AST::Scope, region : Crystal::ASTNode) : Nil
       level = reach.direct ? Confidence::High : Confidence::Medium
-      level = level.lower || Confidence::Low if checked?(value, frame, scope, header.node) || allow_listed?(value, frame, scope, header.node)
+      level = level.lower || Confidence::Low if checked?(value, scope, region, header.node) || allow_listed?(value, scope, region, header.node)
       report(source, header.node, reach.direct ? MSG : MSG_INDIRECT, level)
     end
 
-    private def wildcard?(value : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      resolved = frame.constants.resolve(value)
+    private def wildcard?(value : Crystal::ASTNode, scope : AST::Scope) : Bool
+      resolved = scope.constants.resolve(value)
       resolved.is_a?(Crystal::StringLiteral) && resolved.value == WILDCARD
     end
 
-    private def header_sets(call : Crystal::Call, frame : Flow::Frame) : Array(HeaderSet)
-      sets = single_sets(call, frame)
+    private def header_sets(call : Crystal::Call, scope : AST::Scope) : Array(HeaderSet)
+      sets = single_sets(call, scope)
       call.args.each { |arg| sets.concat(literal_sets(arg)) }
       call.named_args.try(&.each { |arg| sets.concat(literal_sets(arg.value)) })
       sets
     end
 
-    private def single_sets(call : Crystal::Call, frame : Flow::Frame) : Array(HeaderSet)
+    private def single_sets(call : Crystal::Call, scope : AST::Scope) : Array(HeaderSet)
       return Array(HeaderSet).new if call.name == Support::HeaderWrites::MERGE_METHOD
 
-      Support::HeaderWrites.of(call, frame).compact_map do |write|
-        name = write.text(frame)
+      Support::HeaderWrites.of(call, scope).compact_map do |write|
+        name = write.text(scope)
         HeaderSet.new(call, name.downcase, write.value) if name
       end
     end
@@ -156,41 +156,41 @@ module Ameba::Rule::Security
       node.is_a?(Crystal::StringLiteral) ? node.value.downcase : ""
     end
 
-    private def credentials?(header : HeaderSet, frame : Flow::Frame) : Bool
-      header.name == CREDENTIALS_HEADER && enabled?(header.value, frame)
+    private def credentials?(header : HeaderSet, scope : AST::Scope) : Bool
+      header.name == CREDENTIALS_HEADER && enabled?(header.value, scope)
     end
 
-    private def enabled?(value : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      resolved = frame.constants.resolve(value)
+    private def enabled?(value : Crystal::ASTNode, scope : AST::Scope) : Bool
+      resolved = scope.constants.resolve(value)
       return resolved.value == CREDENTIALS_ON if resolved.is_a?(Crystal::StringLiteral)
 
       resolved.is_a?(Crystal::Call) && resolved.name == TO_S && resolved.obj.try { |obj| obj.is_a?(Crystal::BoolLiteral) && obj.value } == true
     end
 
-    private def credentials_scope(frame : Flow::Frame, scopes : Set(UInt64)) : Crystal::ASTNode?
-      current = frame
+    private def credentials_region(scope : AST::Scope, regions : Set(UInt64)) : Crystal::ASTNode?
+      current = scope
       loop do
         return if current.root? && !current.node.is_a?(Crystal::Def)
-        return current.node if scopes.includes?(current.node.object_id)
+        return current.node if regions.includes?(current.node.object_id)
         return unless parent = current.parent
 
         current = parent
       end
     end
 
-    private def checked?(value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode, before : Crystal::ASTNode) : Bool
-      checks = Flow::ValueChecks.new(scope)
-      checks.checked?(checks.seeds(value, frame), before)
+    private def checked?(value : Crystal::ASTNode, scope : AST::Scope, region : Crystal::ASTNode, before : Crystal::ASTNode) : Bool
+      checks = Flow::ValueChecks.new(region)
+      checks.checked?(checks.seeds(value, scope), before)
     end
 
     # `allowed?(origin) ? origin : ""` and `return unless origin_allowed?(origin)`:
     # a predicate of the project decides which origins are answered.
-    private def allow_listed?(value : Crystal::ASTNode, frame : Flow::Frame, scope : Crystal::ASTNode, write : Crystal::ASTNode) : Bool
-      checks = Flow::ValueChecks.new(scope)
-      forms = branches(value).flat_map { |branch| checks.seeds(branch, frame).to_a }.to_set
+    private def allow_listed?(value : Crystal::ASTNode, scope : AST::Scope, region : Crystal::ASTNode, write : Crystal::ASTNode) : Bool
+      checks = Flow::ValueChecks.new(region)
+      forms = branches(value).flat_map { |branch| checks.seeds(branch, scope).to_a }.to_set
       return true if Flow::NodeFinder.found_in?(value) { |node| predicate_on?(node, forms) }
 
-      Flow::NodeFinder.found_in?(scope) { |node| predicate_on?(node, forms) && written_before?(node, write.location) }
+      Flow::NodeFinder.found_in?(region) { |node| predicate_on?(node, forms) && written_before?(node, write.location) }
     end
 
     private def branches(node : Crystal::ASTNode) : Array(Crystal::ASTNode)

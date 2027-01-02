@@ -106,33 +106,33 @@ module Ameba::Rule::Security
       Flow::Tracer.new(request_sources, sanitizer_patterns, neutral_methods: Array(String).new)
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      return unless address = address_argument(node, frame)
-      return if fixed_host?(address, frame, 0)
-      return unless reach = address_reach(address, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      return unless address = address_argument(node, scope)
+      return if fixed_host?(address, scope, 0)
+      return unless reach = address_reach(address, scope)
 
-      confidence = reach.direct && !request_target?(address, frame) ? Confidence::High : Confidence::Medium
-      if host_checked?(address, frame, node)
+      confidence = reach.direct && !request_target?(address, scope) ? Confidence::High : Confidence::Medium
+      if host_checked?(address, scope, node)
         report(source, address, MSG_CHECKED, confidence.lower || Confidence::Low)
       else
         report(source, address, reach.direct ? MSG : MSG_MAY, confidence)
       end
     end
 
-    private def address_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+    private def address_argument(call : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
       case
-      when halite_verb?(call, frame)                 then halite_address(call)
-      when ADDRESS_FIRST.matches?(call, frame)       then address_at(call, 0)
-      when ADDRESS_SECOND.matches?(call, frame)      then address_at(call, 1)
-      when NEW_CALL.matches?(call, frame)            then constructor_address(call)
-      when extra_sink_patterns.matches?(call, frame) then call.args.first?
+      when halite_verb?(call, scope)                 then halite_address(call)
+      when ADDRESS_FIRST.matches?(call, scope)       then address_at(call, 0)
+      when ADDRESS_SECOND.matches?(call, scope)      then address_at(call, 1)
+      when NEW_CALL.matches?(call, scope)            then constructor_address(call)
+      when extra_sink_patterns.matches?(call, scope) then call.args.first?
       end
     end
 
-    private def halite_verb?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def halite_verb?(call : Crystal::Call, scope : AST::Scope) : Bool
       return false unless call.name.in?(HALITE_VERBS) || call.name == ENDPOINT_NAME
 
-      chain_root_named?(call, HALITE, frame)
+      chain_root_named?(call, HALITE, scope)
     end
 
     private def halite_address(call : Crystal::Call) : Crystal::ASTNode?
@@ -153,51 +153,51 @@ module Ameba::Rule::Security
       false
     end
 
-    private def chain_root_named?(call : Crystal::Call, name : String, frame : Flow::Frame) : Bool
+    private def chain_root_named?(call : Crystal::Call, name : String, scope : AST::Scope) : Bool
       node = call.obj
       while node.is_a?(Crystal::Call)
         node = node.obj
       end
-      Flow.constant_named?(node, name, frame)
+      Flow.constant_named?(node, name, scope)
     end
 
     private def constructor_address(call : Crystal::Call) : Crystal::ASTNode?
       call.args.first? || call.named_args.try(&.find(&.name.in?(NEW_NAMES))).try(&.value)
     end
 
-    private def address_reach(address : Crystal::ASTNode, frame : Flow::Frame) : Flow::Tracer::Reach?
-      reaches = traced_nodes(address, frame, 0).compact_map { |node, node_frame| tracer.reach(node, node_frame) }
+    private def address_reach(address : Crystal::ASTNode, scope : AST::Scope) : Flow::Tracer::Reach?
+      reaches = traced_nodes(address, scope, 0).compact_map { |node, node_scope| tracer.reach(node, node_scope) }
       reaches.find(&.direct) || reaches.first?
     end
 
-    private def traced_nodes(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Array({Crystal::ASTNode, Flow::Frame})
+    private def traced_nodes(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Array({Crystal::ASTNode, AST::Scope})
       inner = unwrapped(node) || node
-      return [{node, frame}] if depth > MAX_DEPTH
-      return uri_host_parts(inner).map { |part| {part, frame} } if inner.is_a?(Crystal::Call) && URI_NEW.matches?(inner, frame)
+      return [{node, scope}] if depth > MAX_DEPTH
+      return uri_host_parts(inner).map { |part| {part, scope} } if inner.is_a?(Crystal::Call) && URI_NEW.matches?(inner, scope)
 
-      assignments = inner.is_a?(Crystal::Var) ? frame.assignments(inner.name) : Array(Flow::Assignment).new
-      return [{node, frame}] if assignments.empty?
+      assignments = inner.is_a?(Crystal::Var) ? scope.assignments(inner.name) : Array(AST::Assignment).new
+      return [{node, scope}] if assignments.empty?
 
-      assignments.flat_map { |assignment| traced_nodes(assignment.value, assignment.frame, depth + 1) }
+      assignments.flat_map { |assignment| traced_nodes(assignment.value, assignment.scope, depth + 1) }
     end
 
     # A forward proxy fetches the address in its own request line: `URI.parse(request.resource)`.
-    private def request_target?(address : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      traced_nodes(address, frame, 0).any? { |node, node_frame| target_read?(node, node_frame, 0) }
+    private def request_target?(address : Crystal::ASTNode, scope : AST::Scope) : Bool
+      traced_nodes(address, scope, 0).any? { |node, node_scope| target_read?(node, node_scope, 0) }
     end
 
-    private def target_read?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def target_read?(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
       when Crystal::Var
-        frame.assignments(node.name).any? { |assignment| target_read?(assignment.value, assignment.frame, depth + 1) }
+        scope.assignments(node.name).any? { |assignment| target_read?(assignment.value, assignment.scope, depth + 1) }
       when Crystal::Call
         argument = node.args.first?
-        return target_read?(argument, frame, depth + 1) if argument && URI_PARSE.matches?(node, frame)
+        return target_read?(argument, scope, depth + 1) if argument && URI_PARSE.matches?(node, scope)
 
         receiver = node.obj
-        node.name == RESOURCE_METHOD && node.args.empty? && !receiver.nil? && Flow::Roots.request?(receiver, frame)
+        node.name == RESOURCE_METHOD && node.args.empty? && !receiver.nil? && Flow::Roots.request?(receiver, scope)
       else
         false
       end
@@ -208,45 +208,45 @@ module Ameba::Rule::Security
       call.args.first(URI_HOST_SLOTS) + named
     end
 
-    private def fixed_host?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def fixed_host?(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
-      return closed_host?(node, frame) if Flow.composed?(node)
-      return false if !node.is_a?(Crystal::Var) || incoming_request_data?(node, frame)
+      return closed_host?(node, scope) if Flow.composed?(node)
+      return false if !node.is_a?(Crystal::Var) || incoming_request_data?(node, scope)
 
-      assignments = frame.assignments(node.name)
-      !assignments.empty? && assignments.all? { |assignment| fixed_host?(assignment.value, assignment.frame, depth + 1) }
+      assignments = scope.assignments(node.name)
+      !assignments.empty? && assignments.all? { |assignment| fixed_host?(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def incoming_request_data?(variable : Crystal::Var, frame : Flow::Frame) : Bool
-      binding = frame.lookup(variable.name)
-      return false if binding.nil? || binding.kind.local? || binding.overwritten_before?(variable)
+    private def incoming_request_data?(var : Crystal::Var, scope : AST::Scope) : Bool
+      variable = scope.find_variable(var.name)
+      return false if variable.nil? || variable.kind.local? || variable.overwritten_before?(var)
 
-      !tracer.reach(variable, frame).nil?
+      !tracer.reach(var, scope).nil?
     end
 
-    private def closed_host?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      prefix = Flow.opened_pieces(node, frame).take_while { |piece, piece_frame| !request_data?(piece, piece_frame) }
+    private def closed_host?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      prefix = Flow.opened_pieces(node, scope).take_while { |piece, piece_scope| !request_data?(piece, piece_scope) }
       CLOSED_HOST.matches?(Flow.text(prefix.map(&.first)))
     end
 
-    private def request_data?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def request_data?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
       # The tracer follows what a method assigns to its own parameter only when that always runs.
-      ([{piece, frame}] + traced_nodes(piece, frame, 0)).any? do |node, node_frame|
-        !host_tracer.reach(node, node_frame).nil? || request_data_in_block?(node, node_frame)
+      ([{piece, scope}] + traced_nodes(piece, scope, 0)).any? do |node, node_scope|
+        !host_tracer.reach(node, node_scope).nil? || request_data_in_block?(node, node_scope)
       end
     end
 
-    private def request_data_in_block?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def request_data_in_block?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
       Flow::NodeFinder.found_in?(piece) do |node|
         next false unless node.is_a?(Crystal::Call) && (block = node.block)
 
-        Flow::NodeFinder.found_in?(block.body) { |part| !host_tracer.reach(part, frame).nil? }
+        Flow::NodeFinder.found_in?(block.body) { |part| !host_tracer.reach(part, scope).nil? }
       end
     end
 
-    private def host_checked?(address : Crystal::ASTNode, frame : Flow::Frame, call : Crystal::Call) : Bool
-      checks = Flow::ValueChecks.new(frame.unit.node) { |form| derived_forms(form) }
-      seeds = checks.seeds(address, frame)
+    private def host_checked?(address : Crystal::ASTNode, scope : AST::Scope, call : Crystal::Call) : Bool
+      checks = Flow::ValueChecks.new(scope.unit.node) { |form| derived_forms(form) }
+      seeds = checks.seeds(address, scope)
       unwrapped(address).try { |inner| seeds << inner.to_s }
       checks.checked?(seeds, call)
     end

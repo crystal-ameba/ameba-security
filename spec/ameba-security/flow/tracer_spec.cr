@@ -4,10 +4,10 @@ require "../../spec_helper"
 private def late_reach_of(code : String) : {String, Flow::Tracer::Route}?
   tracer = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
   asked = nil
-  visit_flow(code) do |node, frame|
-    asked = {node.args.first, frame} if node.is_a?(Crystal::Call) && node.name == "sink"
+  visit_flow(code) do |node, scope|
+    asked = {node.args.first, scope} if node.is_a?(Crystal::Call) && node.name == "sink"
   end
-  asked.try { |node, frame| tracer.reach(node, frame) }.try { |reach| {reach.origin.to_s, reach.route} }
+  asked.try { |node, scope| tracer.reach(node, scope) }.try { |reach| {reach.origin.to_s, reach.route} }
 end
 
 private def late_origin_of(code : String) : String?
@@ -21,7 +21,7 @@ module Ameba::Security::Flow
     def initialize(@text : String)
     end
 
-    def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+    def matches?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       @count += 1 if node.to_s == @text
       false
     end
@@ -68,7 +68,7 @@ module Ameba::Security::Flow
         origin_of("a = \"safe\"\n[1].each { a = params }\nsink(a)").should eq "params"
       end
 
-      it "resolves values in the frame of the assignment" do
+      it "resolves values in the scope of the assignment" do
         origin_of("a = \"\"\nitems = params\nitems.each { |i| a = i }\nsink(a)").should eq "params"
       end
 
@@ -294,7 +294,7 @@ module Ameba::Security::Flow
         origin_of("sink(Hash(String, Int32).from_json(params[\"b\"]))").should eq "params[\"b\"]"
         origin_of("sink(Array(Array(String)).from_json(params[\"b\"]))").should eq "params[\"b\"]"
         origin_of("sink(Array(Int64).from_json(params[\"b\"]))").should be_nil
-        origin_of("sink(Repository(String).lookup(params[\"b\"]))").should be_nil
+        origin_of("sink(Repository(String).find_variable(params[\"b\"]))").should be_nil
       end
 
       it "follows arguments of propagating methods" do
@@ -326,7 +326,7 @@ module Ameba::Security::Flow
       it "ignores the receiver when the block returns something else" do
         origin_of(%q(sink(params["ids"].map { "?" }.join(", ")))).should be_nil
         origin_of(%q(sink(params["ids"].join(", ") { "?" }))).should be_nil
-        origin_of(%q(sink(params["ids"].map { |id| bindings << id; "?" }.join(", ")))).should be_nil
+        origin_of(%q(sink(params["ids"].map { |id| variables << id; "?" }.join(", ")))).should be_nil
         origin_of(%q(sink(params["ids"].map_with_index { |_, i| "$#{i + 1}" }.join(", ")))).should be_nil
         origin_of(%q(sink(params["x"]?.try { |x| x.empty? ? "a" : "b" }))).should be_nil
         origin_of(%q(sink(params["x"]?.try { }))).should be_nil
@@ -494,10 +494,10 @@ module Ameba::Security::Flow
 
       it "accepts a custom neutral set" do
         tracer = Tracer.new([RequestSource.new] of TaintSource, neutral_methods: %w[size])
-        visit_flow("sink(params[\"a\"].to_i)\nsink(params[\"a\"].size)") do |node, frame|
+        visit_flow("sink(params[\"a\"].to_i)\nsink(params[\"a\"].size)") do |node, scope|
           next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-          result = tracer.origin(node.args.first, frame)
+          result = tracer.origin(node.args.first, scope)
           node.args.first.to_s.ends_with?("to_i") ? result.should_not(be_nil) : result.should(be_nil)
         end
       end
@@ -612,10 +612,10 @@ module Ameba::Security::Flow
     describe "argument methods" do
       it "follows arguments of a configured method" do
         tracer = Tracer.new([RequestSource.new] of TaintSource, argument_methods: Tracer::ARGUMENT_METHODS + ["/"])
-        visit_flow("sink(base / params[\"x\"])") do |node, frame|
+        visit_flow("sink(base / params[\"x\"])") do |node, scope|
           next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-          tracer.origin(node.args.first, frame).try(&.to_s).should eq "params[\"x\"]"
+          tracer.origin(node.args.first, scope).try(&.to_s).should eq "params[\"x\"]"
         end
       end
 

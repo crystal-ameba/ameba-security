@@ -390,7 +390,7 @@ module DocumentedApi
     MethodList.new("ArchiveEntryPath::Reader::ZipReader#name_method", [Rules::ArchiveEntryPath::Reader::ZipReader.name_method], "Compress::Zip::Reader::Entry", true),
     MethodList.new("ArchiveEntryPath::Reader::ZipFile#name_method", [Rules::ArchiveEntryPath::Reader::ZipFile.name_method], "Compress::Zip::File::Entry", true),
     cookie_setters,
-    methods_of(Flow::Binding::INDEX_METHODS),
+    methods_of(Ameba::AST::Variable::INDEX_METHODS),
     methods_of(Flow::Tracer::NEUTRAL_METHODS),
     methods_of(Flow::Tracer::SCALAR_READS, "JSON::Any"),
     methods_of(Flow::Tracer::SCALAR_READS, "YAML::Any"),

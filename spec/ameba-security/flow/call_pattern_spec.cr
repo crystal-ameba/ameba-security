@@ -137,12 +137,12 @@ module Ameba::Security::Flow
     describe "alias of the file" do
       pattern = CallPattern.parse("HTTP::Client.get")
 
-      it "matches an aliased receiver when given the frame" do
+      it "matches an aliased receiver when given the scope" do
         result = nil
-        visit_flow("alias Web = HTTP::Client\nsink(Web.get(\"x\"), Other::Web.get(\"x\"), HTTP::Client.get(\"x\"))") do |node, frame|
+        visit_flow("alias Web = HTTP::Client\nsink(Web.get(\"x\"), Other::Web.get(\"x\"), HTTP::Client.get(\"x\"))") do |node, scope|
           next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-          result = node.args.map { |argument| pattern.matches?(argument, frame) }
+          result = node.args.map { |argument| pattern.matches?(argument, scope) }
         end
         result.should eq [true, false, true]
       end
@@ -150,13 +150,13 @@ module Ameba::Security::Flow
       it "matches an aliased receiver through a pattern set" do
         set = CallPatternSet.new(%w[HTTP::Client.get])
         matched = false
-        visit_flow("Web = HTTP::Client\nWeb.get(\"x\")") do |node, frame|
-          matched = set.matches?(node, frame) if node.is_a?(Crystal::Call) && node.name == "get"
+        visit_flow("Web = HTTP::Client\nWeb.get(\"x\")") do |node, scope|
+          matched = set.matches?(node, scope) if node.is_a?(Crystal::Call) && node.name == "get"
         end
         matched.should be_true
       end
 
-      it "does not use aliases without a frame" do
+      it "does not use aliases without a scope" do
         pattern.matches?(call("Web.get(x)")).should be_false
       end
     end

@@ -2,7 +2,7 @@ module Ameba::Security::Flow
   class HelperIndex
     MAX_HOPS = 3
 
-    alias Sink = Crystal::ASTNode, Frame -> Array(Crystal::ASTNode)
+    alias Sink = Crystal::ASTNode, AST::Scope -> Array(Crystal::ASTNode)
 
     @scope : HelperScope?
     @detects : Bool?

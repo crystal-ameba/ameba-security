@@ -68,94 +68,94 @@ module Ameba::Rule::Security
     MIN_INFIX_SIZE     = 4
     MAX_DEPTH          = 8
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      if COOKIE_CONSTRUCTOR.matches?(node, frame)
-        check_constructor(source, node, frame)
-      elsif response_store?(node, frame)
-        check_store(source, node, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      if COOKIE_CONSTRUCTOR.matches?(node, scope)
+        check_constructor(source, node, scope)
+      elsif response_store?(node, scope)
+        check_store(source, node, scope)
       end
     end
 
-    private def check_constructor(source : Source, call : Crystal::Call, frame : Flow::Frame) : Nil
-      return if unknown_arguments?(call) || clearing?(call) || sent_in_request?(call, frame)
+    private def check_constructor(source : Source, call : Crystal::Call, scope : AST::Scope) : Nil
+      return if unknown_arguments?(call) || clearing?(call) || sent_in_request?(call, scope)
 
       missing = FLAG_POSITIONS.keys.select { |flag| unset?(call, flag) }
-      missing -= flags_set_later(frame) if frame.enclosing.last?.is_a?(Crystal::Assign)
-      report_missing(source, call, missing, argument(call, NAME_ARGUMENT, NAME_POSITION), frame)
+      missing -= flags_set_later(scope) if scope.enclosing.last?.is_a?(Crystal::Assign)
+      report_missing(source, call, missing, argument(call, NAME_ARGUMENT, NAME_POSITION), scope)
     end
 
-    private def check_store(source : Source, call : Crystal::Call, frame : Flow::Frame) : Nil
+    private def check_store(source : Source, call : Crystal::Call, scope : AST::Scope) : Nil
       value = call.args[1]
-      return if empty_text?(value) || cookie_object?(value, frame, 0)
+      return if empty_text?(value) || cookie_object?(value, scope, 0)
 
       level = text?(value) ? Confidence::High : Confidence::Medium
-      report_missing(source, call, FLAG_POSITIONS.keys, call.args[0], frame, level)
+      report_missing(source, call, FLAG_POSITIONS.keys, call.args[0], scope, level)
     end
 
-    private def report_missing(source : Source, call : Crystal::Call, missing : Array(String), name : Crystal::ASTNode?, frame : Flow::Frame, level = Confidence::High) : Nil
+    private def report_missing(source : Source, call : Crystal::Call, missing : Array(String), name : Crystal::ASTNode?, scope : AST::Scope, level = Confidence::High) : Nil
       return if missing.empty?
 
-      if sensitive?(name, frame)
+      if sensitive?(name, scope)
         report(source, call, MSG_SENSITIVE % flag_list(missing), level)
       else
         report(source, call, MSG_OTHER % flag_list(missing), Confidence::Low)
       end
     end
 
-    private def response_store?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def response_store?(call : Crystal::Call, scope : AST::Scope) : Bool
       store = call.obj
       return false unless call.name == STORE && call.args.size == 2 && store.is_a?(Crystal::Call) && store.name == COOKIES
 
       owner = store.obj
-      !owner.nil? && Flow::Roots.response?(owner, frame)
+      !owner.nil? && Flow::Roots.response?(owner, scope)
     end
 
     # A cookie in a request is one the program sends as a client, so the flags do not apply.
-    private def sent_in_request?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      parents = frame.enclosing
+    private def sent_in_request?(call : Crystal::Call, scope : AST::Scope) : Bool
+      parents = scope.enclosing
       holder = parents.last?
       holder = parents[-2]? if holder.is_a?(Crystal::ArrayLiteral)
 
       case holder
-      when Crystal::Call   then request_jar?(holder.obj, frame) && holder.name.in?(APPEND, STORE) || holder.name.in?(REQUEST_WRITERS)
-      when Crystal::Assign then written_to_request?(holder.target.to_s, frame)
+      when Crystal::Call   then request_jar?(holder.obj, scope) && holder.name.in?(APPEND, STORE) || holder.name.in?(REQUEST_WRITERS)
+      when Crystal::Assign then written_to_request?(holder.target.to_s, scope)
       else                      false
       end
     end
 
-    private def request_jar?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+    private def request_jar?(node : Crystal::ASTNode?, scope : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && node.name == COOKIES
 
       owner = node.obj
-      !owner.nil? && Flow::Roots.request?(owner, frame)
+      !owner.nil? && Flow::Roots.request?(owner, scope)
     end
 
-    private def written_to_request?(variable : String, frame : Flow::Frame) : Bool
-      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
+    private def written_to_request?(variable : String, scope : AST::Scope) : Bool
+      Flow::NodeFinder.found_in?(scope.unit.node) do |node|
         node.is_a?(Crystal::Call) && node.name.in?(REQUEST_WRITERS) && node.obj.to_s == variable
       end
     end
 
-    private def cookie_object?(value : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def cookie_object?(value : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case value
       when Crystal::Call
-        value.name == NEW && Flow.constant_named?(value.obj, COOKIE_TYPE, frame)
+        value.name == NEW && Flow.constant_named?(value.obj, COOKIE_TYPE, scope)
       when Crystal::Var
-        assignments = frame.assignments(value.name)
-        !assignments.empty? && assignments.all? { |assignment| cookie_object?(assignment.value, assignment.frame, depth + 1) }
+        assignments = scope.assignments(value.name)
+        !assignments.empty? && assignments.all? { |assignment| cookie_object?(assignment.value, assignment.scope, depth + 1) }
       else
         false
       end
     end
 
-    private def flags_set_later(frame : Flow::Frame) : Array(String)
-      assign = frame.enclosing.last?
+    private def flags_set_later(scope : AST::Scope) : Array(String)
+      assign = scope.enclosing.last?
       return Array(String).new unless assign.is_a?(Crystal::Assign)
 
       finder = SetterFinder.new(assign.target.to_s)
-      frame.unit.node.accept(finder)
+      scope.unit.node.accept(finder)
       finder.flags
     end
 
@@ -188,9 +188,9 @@ module Ameba::Rule::Security
       call.named_args.try(&.find { |arg| arg.name == name }).try(&.value) || call.args[position]?
     end
 
-    private def sensitive?(name : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+    private def sensitive?(name : Crystal::ASTNode?, scope : AST::Scope) : Bool
       return false unless name
-      resolved = frame.constants.resolve(name)
+      resolved = scope.constants.resolve(name)
       return false unless resolved.is_a?(Crystal::StringLiteral)
 
       lowered = resolved.value.downcase

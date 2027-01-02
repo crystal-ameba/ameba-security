@@ -79,44 +79,44 @@ module Ameba::Rule::Security
 
     protected def examine(source : Source) : Nil
       helpers = helper_index(source)
-      Flow::Visitor.new(source.ast) do |node, frame|
-        check(source, node, frame, helpers) if node.is_a?(Crystal::Call)
+      Flow::Visitor.new(source.ast) do |node, scope|
+        check(source, node, scope, helpers) if node.is_a?(Crystal::Call)
       end
     end
 
-    private def check(source : Source, node : Crystal::Call, frame : Flow::Frame, helpers : Flow::HelperIndex) : Nil
-      command = command_argument(node, frame) || helpers.dangerous_argument(node)
+    private def check(source : Source, node : Crystal::Call, scope : AST::Scope, helpers : Flow::HelperIndex) : Nil
+      command = command_argument(node, scope) || helpers.dangerous_argument(node)
       return unless command
 
-      command_strings(command, frame).each do |string, string_frame|
-        unsafe = unsafe_pieces(string, string_frame)
+      command_strings(command, scope).each do |string, string_scope|
+        unsafe = unsafe_pieces(string, string_scope)
         next if unsafe.empty?
 
-        confidence = confidence_for(unsafe, string_frame)
+        confidence = confidence_for(unsafe, string_scope)
         report(source, string, confidence.high? ? MSG_REQUEST : MSG, confidence)
       end
     end
 
     protected def helper_index(source : Source) : Flow::HelperIndex
-      Flow::HelperIndex.new(source.ast, sanitizer_patterns, relative_path(source).to_s) { |node, frame| commands(node, frame) }
+      Flow::HelperIndex.new(source.ast, sanitizer_patterns, relative_path(source).to_s) { |node, scope| commands(node, scope) }
     end
 
-    private def commands(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
+    private def commands(node : Crystal::ASTNode, scope : AST::Scope) : Array(Crystal::ASTNode)
       return Array(Crystal::ASTNode).new unless node.is_a?(Crystal::Call)
 
-      [command_argument(node, frame)].compact
+      [command_argument(node, scope)].compact
     end
 
-    protected def command_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+    protected def command_argument(call : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
       case
-      when SHELL_FUNCTIONS.matches?(call, frame)     then argument(call, 0, "command")
-      when PROCESS_CALLS.matches?(call, frame)       then process_command(call, frame)
-      when extra_sink_patterns.matches?(call, frame) then call.args.first?
+      when SHELL_FUNCTIONS.matches?(call, scope)     then argument(call, 0, "command")
+      when PROCESS_CALLS.matches?(call, scope)       then process_command(call, scope)
+      when extra_sink_patterns.matches?(call, scope) then call.args.first?
       end
     end
 
-    private def process_command(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
-      return argument(call, 0, "command") if SHELL_PROCESSES.matches?(call, frame) && shell_enabled?(call)
+    private def process_command(call : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
+      return argument(call, 0, "command") if SHELL_PROCESSES.matches?(call, scope) && shell_enabled?(call)
 
       shell_script(call)
     end
@@ -162,16 +162,16 @@ module Ameba::Rule::Security
       call.args[index]? || call.named_args.try(&.find(&.name.== name)).try(&.value)
     end
 
-    private def command_strings(command : Crystal::ASTNode, frame : Flow::Frame) : Array({Crystal::ASTNode, Flow::Frame})
-      return [{command, frame}] if Flow.composed?(command)
-      return Array({Crystal::ASTNode, Flow::Frame}).new unless command.is_a?(Crystal::Var)
+    private def command_strings(command : Crystal::ASTNode, scope : AST::Scope) : Array({Crystal::ASTNode, AST::Scope})
+      return [{command, scope}] if Flow.composed?(command)
+      return Array({Crystal::ASTNode, AST::Scope}).new unless command.is_a?(Crystal::Var)
 
-      binding = frame.lookup(command.name)
-      return Array({Crystal::ASTNode, Flow::Frame}).new unless binding
+      variable = scope.find_variable(command.name)
+      return Array({Crystal::ASTNode, AST::Scope}).new unless variable
 
-      appended = AppendedValues.of(binding.frame.node, command.name)
-      assignments = binding.assignments.select { |assignment| Flow.composed?(assignment.value) || appended.includes?(assignment.value.object_id) }
-      assignments.map { |assignment| {assignment.value, assignment.frame} }
+      appended = AppendedValues.of(variable.scope.node, command.name)
+      assignments = variable.assignments.select { |assignment| Flow.composed?(assignment.value) || appended.includes?(assignment.value.object_id) }
+      assignments.map { |assignment| {assignment.value, assignment.scope} }
     end
 
     private class AppendedValues < Crystal::Visitor
@@ -197,28 +197,28 @@ module Ameba::Rule::Security
       end
     end
 
-    private def unsafe_pieces(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
-      Flow.pieces(node).reject { |piece| safe?(piece, frame) }
+    private def unsafe_pieces(node : Crystal::ASTNode, scope : AST::Scope) : Array(Crystal::ASTNode)
+      Flow.pieces(node).reject { |piece| safe?(piece, scope) }
     end
 
-    private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || quoted?(piece, frame)
+    private def safe?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
+      Flow.constant?(piece, scope) || Flow::Tracer.neutral?(piece) || quoted?(piece, scope)
     end
 
-    private def quoted?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      sanitizer_patterns.matches?(piece, frame)
+    private def quoted?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
+      sanitizer_patterns.matches?(piece, scope)
     end
 
-    private def confidence_for(unsafe : Array(Crystal::ASTNode), frame : Flow::Frame) : Confidence
-      return Confidence::High if unsafe.any? { |piece| request_tracer.origin(piece, frame) }
+    private def confidence_for(unsafe : Array(Crystal::ASTNode), scope : AST::Scope) : Confidence
+      return Confidence::High if unsafe.any? { |piece| request_tracer.origin(piece, scope) }
 
-      unsafe.all? { |piece| env_read?(piece, frame) } ? Confidence::Low : Confidence::Medium
+      unsafe.all? { |piece| env_read?(piece, scope) } ? Confidence::Low : Confidence::Medium
     end
 
-    private def env_read?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def env_read?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless piece.is_a?(Crystal::Call) && piece.name.in?(ENV_READERS)
 
-      Flow.constant_named?(piece.obj, "ENV", frame)
+      Flow.constant_named?(piece.obj, "ENV", scope)
     end
   end
 end

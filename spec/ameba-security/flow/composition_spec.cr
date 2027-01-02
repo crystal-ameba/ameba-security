@@ -11,10 +11,10 @@ module Ameba::Security::Flow
 
   private def self.opened_at_sink(code : String) : Array(String)
     result = Array(String).new
-    visit_flow(code) do |node, frame|
+    visit_flow(code) do |node, scope|
       next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-      result = names(Flow.opened_pieces(node.args.first, frame).map(&.first))
+      result = names(Flow.opened_pieces(node.args.first, scope).map(&.first))
     end
     result
   end

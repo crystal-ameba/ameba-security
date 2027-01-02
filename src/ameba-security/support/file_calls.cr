@@ -69,11 +69,11 @@ module Ameba::Security::Support::FileCalls
 
   INDEX = ENTRIES.group_by(&.method)
 
-  def self.lookup(call : Crystal::Call, frame : Flow::Frame) : Entry?
+  def self.find_variable(call : Crystal::Call, scope : AST::Scope) : Entry?
     candidates = INDEX[call.name]?
     return unless candidates && call.obj
 
-    entry = candidates.find { |candidate| Flow.constant_named?(call.obj, candidate.type, frame) }
+    entry = candidates.find { |candidate| Flow.constant_named?(call.obj, candidate.type, scope) }
     entry && resolve_mode(entry, call)
   end
 

@@ -95,32 +95,32 @@ module Ameba::Rule::Security
       )
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      writes(node, frame).each { |write| check(source, node, write, frame) }
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      writes(node, scope).each { |write| check(source, node, write, scope) }
     end
 
-    private def writes(call : Crystal::Call, frame : Flow::Frame) : Array(Support::HeaderWrites::Write)
-      return Support::HeaderWrites.of(call, frame) unless call.name == CONTENT_TYPE_SETTER
+    private def writes(call : Crystal::Call, scope : AST::Scope) : Array(Support::HeaderWrites::Write)
+      return Support::HeaderWrites.of(call, scope) unless call.name == CONTENT_TYPE_SETTER
 
       receiver = call.obj
       value = call.args.first?
-      return Array(Support::HeaderWrites::Write).new unless receiver && value && Flow::Roots.response?(receiver, frame)
+      return Array(Support::HeaderWrites::Write).new unless receiver && value && Flow::Roots.response?(receiver, scope)
 
       [Support::HeaderWrites::Write.new(Crystal::StringLiteral.new(CONTENT_TYPE), value)]
     end
 
-    private def check(source : Source, call : Crystal::Call, write : Support::HeaderWrites::Write, frame : Flow::Frame) : Nil
-      return unless name = write.text(frame)
+    private def check(source : Source, call : Crystal::Call, write : Support::HeaderWrites::Write, scope : AST::Scope) : Nil
+      return unless name = write.text(scope)
       return if left_to_other_rules?(name.downcase)
 
       value = write.value
-      return if Flow.constant?(value, frame)
+      return if Flow.constant?(value, scope)
 
-      reach = tracer_for(name).reach(value, frame)
+      reach = tracer_for(name).reach(value, scope)
       if reach
-        report_request_data(source, write, name, reach, checked?(value, reach.origin, call, frame))
-      elsif unencoded_file_name?(name, value, frame)
-        level = checked?(value, nil, call, frame) ? Confidence::Low : Confidence::Medium
+        report_request_data(source, write, name, reach, checked?(value, reach.origin, call, scope))
+      elsif unencoded_file_name?(name, value, scope)
+        level = checked?(value, nil, call, scope) ? Confidence::Low : Confidence::Medium
         report(source, value, MSG_MEDIUM, level)
       end
     end
@@ -151,53 +151,53 @@ module Ameba::Rule::Security
       headers.any? { |header| header.compare(name, case_insensitive: true) == 0 }
     end
 
-    private def unencoded_file_name?(name : String, value : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def unencoded_file_name?(name : String, value : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless name.downcase == DISPOSITION && Flow.composed?(value)
 
-      Flow.pieces(value).any? { |piece| !Flow.constant?(piece, frame) && !harmless?(piece, frame, 0) }
+      Flow.pieces(value).any? { |piece| !Flow.constant?(piece, scope) && !harmless?(piece, scope, 0) }
     end
 
-    private def harmless?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def harmless?(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
-      return true if sanitizer_patterns.matches?(node, frame) || Flow::Tracer.neutral?(node) || Flow.constant?(node, frame)
+      return true if sanitizer_patterns.matches?(node, scope) || Flow::Tracer.neutral?(node) || Flow.constant?(node, scope)
 
       case node
-      when Crystal::Var  then harmless_variable?(node, frame, depth)
-      when Crystal::Call then time_value?(node, frame) || (unwrapped?(node) && harmless?(node.obj.as(Crystal::ASTNode), frame, depth + 1))
+      when Crystal::Var  then harmless_variable?(node, scope, depth)
+      when Crystal::Call then time_value?(node, scope) || (unwrapped?(node) && harmless?(node.obj.as(Crystal::ASTNode), scope, depth + 1))
       else
         false
       end
     end
 
-    private def time_value?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      return true if HTTP_TIME_FORMATTER.matches?(call, frame)
+    private def time_value?(call : Crystal::Call, scope : AST::Scope) : Bool
+      return true if HTTP_TIME_FORMATTER.matches?(call, scope)
       return true if call.name.in?(TIME_FORMATTERS) && !call.obj.nil?
       return true if call.name == TIME_FORMAT_METHOD && call.args.first?.is_a?(Crystal::StringLiteral)
 
-      time_constructor_chain?(call, frame)
+      time_constructor_chain?(call, scope)
     end
 
-    private def time_constructor_chain?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def time_constructor_chain?(call : Crystal::Call, scope : AST::Scope) : Bool
       current = call
       while (receiver = current.obj).is_a?(Crystal::Call)
         current = receiver
       end
-      current.name.in?(TIME_CONSTRUCTORS) && Flow.constant_named?(current.obj, TIME_TYPE, frame)
+      current.name.in?(TIME_CONSTRUCTORS) && Flow.constant_named?(current.obj, TIME_TYPE, scope)
     end
 
     private def unwrapped?(call : Crystal::Call) : Bool
       call.name.in?(UNWRAPPED_METHODS) && !call.obj.nil?
     end
 
-    private def harmless_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
-      assignments = frame.assignments(variable.name)
-      !assignments.empty? && assignments.all? { |assignment| harmless?(assignment.value, assignment.frame, depth + 1) }
+    private def harmless_variable?(variable : Crystal::Var, scope : AST::Scope, depth : Int32) : Bool
+      assignments = scope.assignments(variable.name)
+      !assignments.empty? && assignments.all? { |assignment| harmless?(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def checked?(value : Crystal::ASTNode, origin : Crystal::ASTNode?, call : Crystal::Call, frame : Flow::Frame) : Bool
-      checks = Flow::ValueChecks.new(frame.unit.node)
+    private def checked?(value : Crystal::ASTNode, origin : Crystal::ASTNode?, call : Crystal::Call, scope : AST::Scope) : Bool
+      checks = Flow::ValueChecks.new(scope.unit.node)
       seeds = Set(String).new
-      ([value, origin].compact + Flow.pieces(value)).each { |node| seeds.concat(checks.seeds(node, frame)) }
+      ([value, origin].compact + Flow.pieces(value)).each { |node| seeds.concat(checks.seeds(node, scope)) }
       checks.checked?(seeds, call)
     end
 

@@ -9,7 +9,7 @@ module Ameba::Rule::Security
       min_confidence :high, as: Confidence
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
       confidence = {"low" => Confidence::Low, "medium" => Confidence::Medium, "high" => Confidence::High}[node.name]?
       report(source, node, "Found #{node.name}", confidence) if confidence
     end
@@ -38,11 +38,11 @@ module Ameba::Rule::Security
       min_confidence :high, as: Confidence
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
       return unless node.name == "sink"
 
       value = node.args.first?
-      confidence = traced_confidence(TRACER, value, frame) if value
+      confidence = traced_confidence(TRACER, value, scope) if value
       report(source, node, "Found #{confidence.to_s.downcase}", confidence) if confidence
     end
   end

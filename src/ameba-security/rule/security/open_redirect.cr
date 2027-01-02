@@ -90,7 +90,7 @@ module Ameba::Rule::Security
     # Only says what a target is not.
     NEGATED_MATCH = "!~"
 
-    record Piece, node : Crystal::ASTNode, frame : Flow::Frame, incoming : Bool = false
+    record Piece, node : Crystal::ASTNode, scope : AST::Scope, incoming : Bool = false
 
     @[YAML::Field(ignore: true)]
     private getter extra_sink_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(extra_sinks, REDIRECT_RESPONSES) }
@@ -103,47 +103,47 @@ module Ameba::Rule::Security
       Flow::Tracer.new(request_sources, sanitizer_patterns, argument_methods: Flow::Tracer::JOINING_METHODS)
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      targets(node, frame).each do |target|
-        next unless reach = request_reach(target, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      targets(node, scope).each do |target|
+        next unless reach = request_reach(target, scope)
 
-        message, confidence = verdict(node, target, reach, frame)
+        message, confidence = verdict(node, target, reach, scope)
         report(source, target, message, confidence)
       end
     end
 
-    private def targets(call : Crystal::Call, frame : Flow::Frame) : Array(Crystal::ASTNode)
+    private def targets(call : Crystal::Call, scope : AST::Scope) : Array(Crystal::ASTNode)
       found = Array(Crystal::ASTNode).new
-      if call.name.in?(REDIRECT_NAMES) && documented_receiver?(call.obj, frame)
+      if call.name.in?(REDIRECT_NAMES) && documented_receiver?(call.obj, scope)
         argument_target(call).try { |target| found << target }
-      elsif extra_sink_patterns.matches?(call, frame)
+      elsif extra_sink_patterns.matches?(call, scope)
         call.args.first?.try { |target| found << target }
       end
-      Support::HeaderWrites.of(call, frame).each do |write|
-        found << write.value if write.text(frame).try(&.downcase) == LOCATION_HEADER
+      Support::HeaderWrites.of(call, scope).each do |write|
+        found << write.value if write.text(scope).try(&.downcase) == LOCATION_HEADER
       end
       found
     end
 
-    private def documented_receiver?(receiver : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+    private def documented_receiver?(receiver : Crystal::ASTNode?, scope : AST::Scope) : Bool
       return true if receiver.nil?
       return true if receiver.is_a?(Crystal::Var) && receiver.name == SELF
 
-      Flow::Roots.context?(receiver, frame) || Flow::Roots.response?(receiver, frame)
+      Flow::Roots.context?(receiver, scope) || Flow::Roots.response?(receiver, scope)
     end
 
     private def argument_target(call : Crystal::Call) : Crystal::ASTNode?
       call.args.first? || call.named_args.try(&.find(&.name.in?(TARGET_ARGUMENT))).try(&.value)
     end
 
-    private def verdict(call : Crystal::Call, target : Crystal::ASTNode, reach : Flow::Tracer::Reach, frame : Flow::Frame) : {String, Confidence}
+    private def verdict(call : Crystal::Call, target : Crystal::ASTNode, reach : Flow::Tracer::Reach, scope : AST::Scope) : {String, Confidence}
       origin = reach.origin
-      medium = medium_source?(origin, frame)
+      medium = medium_source?(origin, scope)
       level = medium ? Confidence::Medium : Confidence::High
       level = step(level) unless reach.direct
-      checked = checked_choice?(target) || checked?(target, origin, call, frame)
+      checked = checked_choice?(target) || checked?(target, origin, call, scope)
       level = step(level) if checked
-      level = step(level) if checked && path_member?(origin, frame) && double_slash_checked?(target, origin, call, frame)
+      level = step(level) if checked && path_member?(origin, scope) && double_slash_checked?(target, origin, call, scope)
 
       {message_for(reach, medium, checked), level}
     end
@@ -159,8 +159,8 @@ module Ameba::Rule::Security
       level.lower || Confidence::Low
     end
 
-    private def medium_source?(origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      request_header?(origin) || path_member?(origin, frame)
+    private def medium_source?(origin : Crystal::ASTNode, scope : AST::Scope) : Bool
+      request_header?(origin) || path_member?(origin, scope)
     end
 
     private def request_header?(origin : Crystal::ASTNode) : Bool
@@ -173,37 +173,37 @@ module Ameba::Rule::Security
       false
     end
 
-    private def path_member?(origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def path_member?(origin : Crystal::ASTNode, scope : AST::Scope) : Bool
       current = origin
       while current.is_a?(Crystal::Call) && (receiver = current.obj)
-        return true if current.name.in?(PATH_MEMBERS) && Flow::Roots.request?(receiver, frame)
+        return true if current.name.in?(PATH_MEMBERS) && Flow::Roots.request?(receiver, scope)
 
         current = receiver
       end
       false
     end
 
-    private def request_reach(node : Crystal::ASTNode, frame : Flow::Frame, depth = 0) : Flow::Tracer::Reach?
-      return if depth > MAX_DEPTH || route_helper?(node, frame)
-      binding = assigned_local(node, frame)
-      return variable_reach(node, binding, depth) if binding
+    private def request_reach(node : Crystal::ASTNode, scope : AST::Scope, depth = 0) : Flow::Tracer::Reach?
+      return if depth > MAX_DEPTH || route_helper?(node, scope)
+      variable = assigned_local(node, scope)
+      return variable_reach(node, variable, depth) if variable
 
       parts = Flow.pieces(node)
-      return derived_reach(node, frame, depth) if parts.size == 1
+      return derived_reach(node, scope, depth) if parts.size == 1
 
-      form_reach(parts.map { |part| Piece.new(part, frame) }, depth)
+      form_reach(parts.map { |part| Piece.new(part, scope) }, depth)
     end
 
-    private def assigned_local(node : Crystal::ASTNode, frame : Flow::Frame) : Flow::Binding?
+    private def assigned_local(node : Crystal::ASTNode, scope : AST::Scope) : AST::Variable?
       return unless node.is_a?(Crystal::Var)
 
-      binding = frame.lookup(node.name)
-      binding unless binding.nil? || binding.assignments.empty?
+      variable = scope.find_variable(node.name)
+      variable unless variable.nil? || variable.assignments.empty?
     end
 
-    private def variable_reach(variable : Crystal::ASTNode, binding : Flow::Binding, depth : Int32) : Flow::Tracer::Reach?
+    private def variable_reach(node : Crystal::ASTNode, variable : AST::Variable, depth : Int32) : Flow::Tracer::Reach?
       indirect = nil
-      target_forms(variable, binding).each do |form|
+      target_forms(node, variable).each do |form|
         next unless found = form_reach(form, depth)
         return found if found.direct
 
@@ -212,11 +212,11 @@ module Ameba::Rule::Security
       indirect
     end
 
-    private def target_forms(variable : Crystal::ASTNode, binding : Flow::Binding) : Array(Array(Piece))
-      appended = appended_values(binding.frame)
-      appends, plain = binding.assignments.partition { |assignment| appended.any?(&.same?(assignment.value)) }
-      incoming = [Piece.new(variable, binding.frame, incoming: true)]
-      forms = [incoming] + plain.map { |assignment| [Piece.new(assignment.value, assignment.frame)] }
+    private def target_forms(node : Crystal::ASTNode, variable : AST::Variable) : Array(Array(Piece))
+      appended = appended_values(variable.scope)
+      appends, plain = variable.assignments.partition { |assignment| appended.any?(&.same?(assignment.value)) }
+      incoming = [Piece.new(node, variable.scope, incoming: true)]
+      forms = [incoming] + plain.map { |assignment| [Piece.new(assignment.value, assignment.scope)] }
       appends.each do |append|
         starts = plain.select { |assignment| precedes?(assignment.value, append.value) }
         heads = starts.empty? ? [incoming] : starts.map { |start| pieces_of(start) }
@@ -225,8 +225,8 @@ module Ameba::Rule::Security
       forms
     end
 
-    private def pieces_of(assignment : Flow::Assignment) : Array(Piece)
-      Flow.pieces(assignment.value).map { |node| Piece.new(node, assignment.frame) }
+    private def pieces_of(assignment : AST::Assignment) : Array(Piece)
+      Flow.pieces(assignment.value).map { |node| Piece.new(node, assignment.scope) }
     end
 
     private def precedes?(first : Crystal::ASTNode, second : Crystal::ASTNode) : Bool
@@ -236,9 +236,9 @@ module Ameba::Rule::Security
       Flow.position(before) < Flow.position(after)
     end
 
-    private def appended_values(frame : Flow::Frame) : Array(Crystal::ASTNode)
+    private def appended_values(scope : AST::Scope) : Array(Crystal::ASTNode)
       collector = AppendCollector.new
-      frame.node.accept(collector)
+      scope.node.accept(collector)
       collector.values
     end
 
@@ -252,29 +252,29 @@ module Ameba::Rule::Security
     end
 
     private def piece_reach(piece : Piece, depth : Int32) : Flow::Tracer::Reach?
-      return request_reach(piece.node, piece.frame, depth + 1) unless piece.incoming
+      return request_reach(piece.node, piece.scope, depth + 1) unless piece.incoming
 
-      return Flow::Tracer::Reach.new(piece.node, Flow::Tracer::Route::Direct) if request_source.matches?(piece.node, piece.frame)
+      return Flow::Tracer::Reach.new(piece.node, Flow::Tracer::Route::Direct) if request_source.matches?(piece.node, piece.scope)
 
-      Flow::Tracer::Reach.new(piece.node, Flow::Tracer::Route::HandedIn) if request_source.handed_in?(piece.node, piece.frame)
+      Flow::Tracer::Reach.new(piece.node, Flow::Tracer::Route::HandedIn) if request_source.handed_in?(piece.node, piece.scope)
     end
 
-    private def derived_reach(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Flow::Tracer::Reach?
-      return unless reach = tracer.reach(node, frame)
-      return request_reach(node.body, frame, depth + 1) if node.is_a?(Crystal::ExceptionHandler)
+    private def derived_reach(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Flow::Tracer::Reach?
+      return unless reach = tracer.reach(node, scope)
+      return request_reach(node.body, scope, depth + 1) if node.is_a?(Crystal::ExceptionHandler)
       return reach if !reach.direct || reach.origin.same?(node) || !node.is_a?(Crystal::Call)
 
       receiver = node.obj
-      candidates = receiver.is_a?(Crystal::Path) ? constant_arguments(receiver, node, frame) : receiver_candidates(node)
+      candidates = receiver.is_a?(Crystal::Path) ? constant_arguments(receiver, node, scope) : receiver_candidates(node)
       candidates.each do |candidate|
-        found = request_reach(candidate, frame, depth + 1)
+        found = request_reach(candidate, scope, depth + 1)
         return found if found
       end
       nil
     end
 
-    private def constant_arguments(receiver : Crystal::Path, call : Crystal::Call, frame : Flow::Frame) : Array(Crystal::ASTNode)
-      pass_through = PASS_THROUGH_CONSTANTS.any? { |name| Flow.constant_named?(receiver, name, frame) }
+    private def constant_arguments(receiver : Crystal::Path, call : Crystal::Call, scope : AST::Scope) : Array(Crystal::ASTNode)
+      pass_through = PASS_THROUGH_CONSTANTS.any? { |name| Flow.constant_named?(receiver, name, scope) }
       pass_through ? call.args : Array(Crystal::ASTNode).new
     end
 
@@ -293,11 +293,11 @@ module Ameba::Rule::Security
       FIXED_HOST.matches?(text)
     end
 
-    private def route_helper?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def route_helper?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call)
       return node.name.in?(ROUTE_HELPERS) if node.obj.is_a?(Crystal::Path)
 
-      convention_helper?(node) && Flow.argument_values(node).none? { |value| tracer.reach(value, frame) }
+      convention_helper?(node) && Flow.argument_values(node).none? { |value| tracer.reach(value, scope) }
     end
 
     private def convention_helper?(call : Crystal::Call) : Bool
@@ -321,20 +321,20 @@ module Ameba::Rule::Security
       end
     end
 
-    private def checked?(target : Crystal::ASTNode, origin : Crystal::ASTNode, call : Crystal::Call, frame : Flow::Frame) : Bool
-      checks = scope_checks(frame)
-      checks.checked?(seeds_of(target, origin, frame, checks), call)
+    private def checked?(target : Crystal::ASTNode, origin : Crystal::ASTNode, call : Crystal::Call, scope : AST::Scope) : Bool
+      checks = scope_checks(scope)
+      checks.checked?(seeds_of(target, origin, scope, checks), call)
     end
 
-    private def double_slash_checked?(target : Crystal::ASTNode, origin : Crystal::ASTNode, call : Crystal::Call, frame : Flow::Frame) : Bool
-      checks = scope_checks(frame)
-      finder = DoubleSlashFinder.new(seeds_of(target, origin, frame, checks), call.location)
-      frame.unit.node.accept(finder)
+    private def double_slash_checked?(target : Crystal::ASTNode, origin : Crystal::ASTNode, call : Crystal::Call, scope : AST::Scope) : Bool
+      checks = scope_checks(scope)
+      finder = DoubleSlashFinder.new(seeds_of(target, origin, scope, checks), call.location)
+      scope.unit.node.accept(finder)
       finder.found?
     end
 
-    private def scope_checks(frame : Flow::Frame) : Flow::ValueChecks
-      Flow::ValueChecks.new(frame.unit.node) { |form| derived_forms(form) }
+    private def scope_checks(scope : AST::Scope) : Flow::ValueChecks
+      Flow::ValueChecks.new(scope.unit.node) { |form| derived_forms(form) }
     end
 
     private def derived_forms(form : String) : Array(String)
@@ -344,9 +344,9 @@ module Ameba::Rule::Security
       [parsed] + PARSED_MEMBERS.flat_map { |member| ["#{form}.#{member}", "#{parsed}.#{member}", "(#{parsed}).#{member}"] }
     end
 
-    private def seeds_of(target : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame, checks : Flow::ValueChecks) : Set(String)
+    private def seeds_of(target : Crystal::ASTNode, origin : Crystal::ASTNode, scope : AST::Scope, checks : Flow::ValueChecks) : Set(String)
       seeds = Set(String).new
-      ([target, origin] + Flow.pieces(target) + receiver_chain(target)).each { |node| seeds.concat(checks.seeds(node, frame)) }
+      ([target, origin] + Flow.pieces(target) + receiver_chain(target)).each { |node| seeds.concat(checks.seeds(node, scope)) }
       seeds
     end
 

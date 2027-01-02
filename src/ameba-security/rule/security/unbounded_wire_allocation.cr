@@ -100,24 +100,24 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter text_tracer : Flow::Tracer { tracer(TextSource.new) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      return unless size = size_argument(node, frame)
-      return unless confidence = confidence_for(node, size, frame)
-      return if bounded?(node, size, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      return unless size = size_argument(node, scope)
+      return unless confidence = confidence_for(node, size, scope)
+      return if bounded?(node, size, scope)
 
       report(source, node, confidence.medium? ? MSG : MSG_MAY, confidence)
     end
 
-    private def size_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
-      return unless allocation?(call, frame)
+    private def size_argument(call : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
+      return unless allocation?(call, scope)
 
       call.args.first?
     end
 
-    private def allocation?(call : Crystal::Call, frame : Flow::Frame) : Bool
-      return true if extra_sink_patterns.matches?(call, frame)
+    private def allocation?(call : Crystal::Call, scope : AST::Scope) : Bool
+      return true if extra_sink_patterns.matches?(call, scope)
 
-      type = type_name(call.obj, frame)
+      type = type_name(call.obj, scope)
       case call.name
       when NEW_METHOD    then type.in?(NEW_TYPES) && size_arguments?(call, type)
       when MALLOC_METHOD then type == POINTER_TYPE && call.args.size == 1
@@ -132,62 +132,62 @@ module Ameba::Rule::Security
       call.args.size == 1 || (type == ARRAY_TYPE && call.args.size == 2)
     end
 
-    private def type_name(node : Crystal::ASTNode?, frame : Flow::Frame) : String?
+    private def type_name(node : Crystal::ASTNode?, scope : AST::Scope) : String?
       target = node.is_a?(Crystal::Generic) ? node.name : node
-      ALLOCATION_TYPES.find { |name| Flow.constant_named?(target, name, frame) }
+      ALLOCATION_TYPES.find { |name| Flow.constant_named?(target, name, scope) }
     end
 
-    private def confidence_for(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
-      return if narrow_tracer.origin(size, frame)
+    private def confidence_for(call : Crystal::Call, size : Crystal::ASTNode, scope : AST::Scope) : Confidence?
+      return if narrow_tracer.origin(size, scope)
 
-      wire = wire_tracer.origin(size, frame)
-      return Confidence::Low if wire.nil? && text_tracer.origin(size, frame)
+      wire = wire_tracer.origin(size, scope)
+      return Confidence::Low if wire.nil? && text_tracer.origin(size, scope)
 
-      filled = fills_buffer?(call, size, frame)
-      return Confidence::Medium if filled && (wire || untrusted_variable?(size, frame))
+      filled = fills_buffer?(call, size, scope)
+      return Confidence::Medium if filled && (wire || untrusted_variable?(size, scope))
       return Confidence::Low if wire
 
-      Confidence::Low if parameter?(call, size, frame)
+      Confidence::Low if parameter?(call, size, scope)
     end
 
     private def tracer(*sources : Flow::TaintSource) : Flow::Tracer
       Flow::Tracer.new(sources.to_a.map(&.as(Flow::TaintSource)), SANITIZERS, NEUTRAL_METHODS)
     end
 
-    private def parameter?(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return false if type_name(call.obj, frame) == ARRAY_TYPE
+    private def parameter?(call : Crystal::Call, size : Crystal::ASTNode, scope : AST::Scope) : Bool
+      return false if type_name(call.obj, scope) == ARRAY_TYPE
 
-      size.is_a?(Crystal::Var) && frame.lookup(size.name).try(&.kind.parameter?) == true
+      size.is_a?(Crystal::Var) && scope.find_variable(size.name).try(&.kind.parameter?) == true
     end
 
-    private def fills_buffer?(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def fills_buffer?(call : Crystal::Call, size : Crystal::ASTNode, scope : AST::Scope) : Bool
       names = collect(size).variables
       block = call.block
       return fills?(block.body, names) if block
 
-      statement = next_statement(call, frame)
+      statement = next_statement(call, scope)
       return false unless statement
 
-      assigned_name(frame).try { |name| names << name }
+      assigned_name(scope).try { |name| names << name }
       fills?(statement, names)
     end
 
-    private def untrusted_variable?(var : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def untrusted_variable?(var : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless var.is_a?(Crystal::Var)
 
-      binding = frame.lookup(var.name)
-      return false unless binding && (binding.kind.local? || binding.kind.parameter?)
+      variable = scope.find_variable(var.name)
+      return false unless variable && (variable.kind.local? || variable.kind.parameter?)
 
-      binding.assignments.any? { |assignment| !derived_from_collection?(assignment.value, assignment.frame) }
+      variable.assignments.any? { |assignment| !derived_from_collection?(assignment.value, assignment.scope) }
     end
 
-    private def derived_from_collection?(value : Crystal::ASTNode, frame : Flow::Frame) : Bool
-      return true if Flow.constant?(value, frame) || SANITIZERS.matches?(value, frame) || value.is_a?(Crystal::InstanceVar)
+    private def derived_from_collection?(value : Crystal::ASTNode, scope : AST::Scope) : Bool
+      return true if Flow.constant?(value, scope) || SANITIZERS.matches?(value, scope) || value.is_a?(Crystal::InstanceVar)
       return false unless value.is_a?(Crystal::Call)
       return true if value.name.in?(SIZE_METHODS)
 
       obj = value.obj
-      !obj.nil? && value.name.starts_with?(CONVERSION_START) && derived_from_collection?(obj, frame)
+      !obj.nil? && value.name.starts_with?(CONVERSION_START) && derived_from_collection?(obj, scope)
     end
 
     private def fills?(node : Crystal::ASTNode, names : Set(String)) : Bool
@@ -196,8 +196,8 @@ module Ameba::Rule::Security
       end
     end
 
-    private def next_statement(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
-      enclosing = frame.enclosing
+    private def next_statement(call : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
+      enclosing = scope.enclosing
       index = enclosing.rindex(&.is_a?(Crystal::Expressions))
       return unless index
 
@@ -209,34 +209,34 @@ module Ameba::Rule::Security
       position.try { |found| statements[found + 1]? }
     end
 
-    private def assigned_name(frame : Flow::Frame) : String?
-      case assign = frame.enclosing.last?
+    private def assigned_name(scope : AST::Scope) : String?
+      case assign = scope.enclosing.last?
       when Crystal::Assign
         target = assign.target
         target.is_a?(Crystal::Var) ? target.name : nil
       end
     end
 
-    private def bounded?(allocation : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def bounded?(allocation : Crystal::Call, size : Crystal::ASTNode, scope : AST::Scope) : Bool
       forms = SizeForms.new(Set(String).new, Set{size.to_s})
-      expand_variables(size, frame, forms)
-      collect(frame.unit.node).calls.any? { |call| bound_check?(call, forms, allocation, frame) }
+      expand_variables(size, scope, forms)
+      collect(scope.unit.node).calls.any? { |call| bound_check?(call, forms, allocation, scope) }
     end
 
-    private def expand_variables(node : Crystal::ASTNode, frame : Flow::Frame, forms : SizeForms) : Nil
+    private def expand_variables(node : Crystal::ASTNode, scope : AST::Scope, forms : SizeForms) : Nil
       collect(node).variables.each do |name|
         next unless forms.variables.add?(name)
 
-        frame.lookup(name).try(&.assignments.each do |assignment|
+        scope.find_variable(name).try(&.assignments.each do |assignment|
           forms.texts << assignment.value.to_s
-          expand_variables(assignment.value, assignment.frame, forms)
+          expand_variables(assignment.value, assignment.scope, forms)
         end)
       end
     end
 
-    private def bound_check?(call : Crystal::Call, forms : SizeForms, allocation : Crystal::Call, frame : Flow::Frame) : Bool
+    private def bound_check?(call : Crystal::Call, forms : SizeForms, allocation : Crystal::Call, scope : AST::Scope) : Bool
       return false unless call.name.in?(COMPARISONS) || call.name == MEMBERSHIP
-      return false unless guards?(call, allocation, frame)
+      return false unless guards?(call, allocation, scope)
 
       operands = call.args.dup
       call.obj.try { |obj| operands << obj }
@@ -246,10 +246,10 @@ module Ameba::Rule::Security
       limits.size < operands.size && limits.none? { |limit| trivial_limit?(limit) }
     end
 
-    private def guards?(check : Crystal::Call, allocation : Crystal::Call, frame : Flow::Frame) : Bool
+    private def guards?(check : Crystal::Call, allocation : Crystal::Call, scope : AST::Scope) : Bool
       return true if precedes?(check, allocation)
 
-      frame.ancestors.any? do |ancestor|
+      scope.ancestors.any? do |ancestor|
         (ancestor.is_a?(Crystal::If) || ancestor.is_a?(Crystal::Unless)) && collect(ancestor.cond).calls.any?(&.same?(check))
       end
     end
@@ -315,32 +315,32 @@ module Ameba::Rule::Security
       def initialize(@read_methods : Array(String), @integers : Array(String))
       end
 
-      def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      def matches?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
         return false unless node.is_a?(Crystal::Call)
 
-        node.name.in?(@read_methods) || binary_read?(node, frame)
+        node.name.in?(@read_methods) || binary_read?(node, scope)
       end
 
-      private def binary_read?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      private def binary_read?(call : Crystal::Call, scope : AST::Scope) : Bool
         case call.name
-        when READ_BYTES     then integer?(call.args.first?, frame)
-        when DECODE_METHOD  then integer?(call.args.first?, frame) && byte_format?(call.obj, frame)
-        when FROM_IO_METHOD then @integers.any? { |name| Flow.constant_named?(call.obj, name, frame) }
+        when READ_BYTES     then integer?(call.args.first?, scope)
+        when DECODE_METHOD  then integer?(call.args.first?, scope) && byte_format?(call.obj, scope)
+        when FROM_IO_METHOD then @integers.any? { |name| Flow.constant_named?(call.obj, name, scope) }
         else                     false
         end
       end
 
-      private def integer?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
-        @integers.any? { |name| Flow.constant_named?(node, name, frame) }
+      private def integer?(node : Crystal::ASTNode?, scope : AST::Scope) : Bool
+        @integers.any? { |name| Flow.constant_named?(node, name, scope) }
       end
 
-      private def byte_format?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
-        BYTE_FORMATS.any? { |name| Flow.constant_named?(node, name, frame) }
+      private def byte_format?(node : Crystal::ASTNode?, scope : AST::Scope) : Bool
+        BYTE_FORMATS.any? { |name| Flow.constant_named?(node, name, scope) }
       end
     end
 
     private class TextSource < Flow::TaintSource
-      def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      def matches?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
         node.is_a?(Crystal::Call) && node.name.in?(TEXT_READS)
       end
     end

@@ -1,9 +1,4 @@
 module Ameba::Security::Flow
-  # Variable tracking is Ameba's. These are the names the engine used for its own.
-  alias Frame = AST::Scope
-  alias Binding = AST::Variable
-  alias Assignment = AST::Assignment
-
   # Shared by everything without annotations, so it is never changed.
   NO_ANNOTATIONS = Array(Crystal::Annotation).new
 
@@ -57,7 +52,7 @@ module Ameba::Security::Flow
     end
 
     # What a variable has answered about the assignments that a node can still read.
-    def answers(variable : Binding) : Hash(UInt64, {Int32, Int32?})
+    def answers(variable : AST::Variable) : Hash(UInt64, {Int32, Int32?})
       answers.put_if_absent(variable.object_id) { Hash(UInt64, {Int32, Int32?}).new }
     end
 
@@ -86,7 +81,7 @@ module Ameba::Security::Flow
     end
   end
 
-  # The class or module around a frame, with the annotations before it.
+  # The class or module around a scope, with the annotations before it.
   class TypeDefinition
     getter node : Crystal::ClassDef | Crystal::ModuleDef
     getter annotations : Array(Crystal::Annotation)
@@ -104,10 +99,6 @@ module Ameba::AST
 
     # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
     property statements : Crystal::Expressions?
-
-    def frame : Scope
-      scope
-    end
 
     def replaces?(node : Crystal::ASTNode) : Bool
       list = statements
@@ -129,10 +120,6 @@ module Ameba::AST
       return Kind::Local unless scope.argument?(self)
 
       scope.block? ? Kind::BlockParameter : Kind::Parameter
-    end
-
-    def frame : Scope
-      scope
     end
 
     # The call whose block declares the variable.
@@ -259,10 +246,6 @@ module Ameba::AST
       return self if outer.nil? || (outer.root? && !outer.def?)
 
       outer.unit
-    end
-
-    def lookup(name : String) : Variable?
-      find_variable(name)
     end
 
     def assignments(name : String) : Array(Assignment)

@@ -67,8 +67,8 @@ module Ameba::Rule::Security
       ZipFile
       TarReader
 
-      def self.of(type : Crystal::ASTNode?, frame : Flow::Frame) : Reader?
-        values.find { |reader| Flow.constant_named?(type, reader.type_name, frame) }
+      def self.of(type : Crystal::ASTNode?, scope : AST::Scope) : Reader?
+        values.find { |reader| Flow.constant_named?(type, reader.type_name, scope) }
       end
 
       def type_name : String
@@ -97,13 +97,13 @@ module Ameba::Rule::Security
       def initialize(@visible : Bool)
       end
 
-      def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      def matches?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
         return false unless node.is_a?(Crystal::Call) && node.args.empty?
 
-        variable = node.obj
-        return false unless variable.is_a?(Crystal::Var)
+        var = node.obj
+        return false unless var.is_a?(Crystal::Var)
 
-        found = entry_reader(variable, frame)
+        found = entry_reader(var, scope)
         return false unless found
 
         reader = found.reader
@@ -112,22 +112,22 @@ module Ameba::Rule::Security
         node.name.in?(reader ? [reader.name_method] : UNKNOWN_NAMES)
       end
 
-      private def entry_reader(variable : Crystal::Var, frame : Flow::Frame) : Origin?
-        binding = frame.lookup(variable.name)
-        return unless binding
+      private def entry_reader(var : Crystal::Var, scope : AST::Scope) : Origin?
+        variable = scope.find_variable(var.name)
+        return unless variable
 
-        case binding.kind
-        in .block_parameter? then loop_reader(binding)
-        in .local?           then next_entry_reader(binding)
+        case variable.kind
+        in .block_parameter? then loop_reader(variable)
+        in .local?           then next_entry_reader(variable)
         in .parameter?       then nil
         end
       end
 
-      private def loop_reader(binding : Flow::Binding) : Origin?
-        owner = binding.owner
+      private def loop_reader(variable : AST::Variable) : Origin?
+        owner = variable.owner
         return unless owner
 
-        outer = binding.frame.parent || binding.frame
+        outer = variable.scope.parent || variable.scope
         return Origin.new(receiver_reader(owner.obj, outer, Reader::ZipReader, Reader::TarReader)) if owner.name == ENTRY_LOOP
 
         list = owner.obj
@@ -139,25 +139,25 @@ module Ameba::Rule::Security
         Origin.new(receiver_reader(receiver, outer, Reader::ZipFile))
       end
 
-      private def next_entry_reader(binding : Flow::Binding) : Origin?
-        assignments = binding.assignments
+      private def next_entry_reader(variable : AST::Variable) : Origin?
+        assignments = variable.assignments
         return if assignments.empty?
 
         calls = assignments.map { |assignment| unwrapped(assignment.value) }
         return unless calls.all? { |call| call.is_a?(Crystal::Call) && call.name == ENTRY_NEXT && !call.obj.nil? }
 
         first = assignments.first
-        Origin.new(receiver_reader(unwrapped(first.value).as(Crystal::Call).obj, first.frame, Reader::ZipReader, Reader::TarReader))
+        Origin.new(receiver_reader(unwrapped(first.value).as(Crystal::Call).obj, first.scope, Reader::ZipReader, Reader::TarReader))
       end
 
       private def unwrapped(node : Crystal::ASTNode) : Crystal::ASTNode
         node.is_a?(Crystal::Call) && node.name.in?(UNWRAPPED) && node.obj ? node.obj.as(Crystal::ASTNode) : node
       end
 
-      private def receiver_reader(receiver : Crystal::ASTNode?, frame : Flow::Frame, *allowed : Reader) : Reader?
+      private def receiver_reader(receiver : Crystal::ASTNode?, scope : AST::Scope, *allowed : Reader) : Reader?
         return unless receiver
 
-        reader = ReaderOrigin.of(receiver, frame)
+        reader = ReaderOrigin.of(receiver, scope)
         reader if reader && reader.in?(allowed)
       end
     end
@@ -167,52 +167,52 @@ module Ameba::Rule::Security
 
       MAX_DEPTH = 4
 
-      def of(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Reader?
+      def of(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32 = 0) : Reader?
         return if depth > MAX_DEPTH
 
         case node
         when Crystal::Var
-          variable_reader(node, frame, depth)
+          variable_reader(node, scope, depth)
         when Crystal::Call
-          creation(node, frame) || (node.name == EntryName::UNWRAPPED.first && node.obj ? of(node.obj.as(Crystal::ASTNode), frame, depth + 1) : nil)
+          creation(node, scope) || (node.name == EntryName::UNWRAPPED.first && node.obj ? of(node.obj.as(Crystal::ASTNode), scope, depth + 1) : nil)
         end
       end
 
-      private def variable_reader(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Reader?
-        binding = frame.lookup(variable.name)
-        return unless binding
+      private def variable_reader(var : Crystal::Var, scope : AST::Scope, depth : Int32) : Reader?
+        variable = scope.find_variable(var.name)
+        return unless variable
 
-        case binding.kind
-        in .parameter?       then parameter_reader(binding, variable.name)
-        in .block_parameter? then binding.owner.try { |owner| creation(owner, binding.frame.parent || binding.frame) }
-        in .local?           then local_reader(binding, depth)
+        case variable.kind
+        in .parameter?       then parameter_reader(variable, var.name)
+        in .block_parameter? then variable.owner.try { |owner| creation(owner, variable.scope.parent || variable.scope) }
+        in .local?           then local_reader(variable, depth)
         end
       end
 
-      private def local_reader(binding : Flow::Binding, depth : Int32) : Reader?
-        readers = binding.assignments.map { |assignment| of(assignment.value, assignment.frame, depth + 1) }
+      private def local_reader(variable : AST::Variable, depth : Int32) : Reader?
+        readers = variable.assignments.map { |assignment| of(assignment.value, assignment.scope, depth + 1) }
         readers.first? if !readers.empty? && readers.uniq.size == 1
       end
 
-      private def parameter_reader(binding : Flow::Binding, name : String) : Reader?
-        owner = binding.frame.node
+      private def parameter_reader(variable : AST::Variable, name : String) : Reader?
+        owner = variable.scope.node
         return unless owner.is_a?(Crystal::Def)
 
         restriction = owner.args.find { |argument| argument.name == name }.try(&.restriction)
-        restriction_reader(restriction, binding.frame)
+        restriction_reader(restriction, variable.scope)
       end
 
-      private def restriction_reader(type : Crystal::ASTNode?, frame : Flow::Frame) : Reader?
+      private def restriction_reader(type : Crystal::ASTNode?, scope : AST::Scope) : Reader?
         case type
-        when Crystal::Path  then Reader.of(type, frame)
-        when Crystal::Union then type.types.compact_map { |member| restriction_reader(member, frame) }.first?
+        when Crystal::Path  then Reader.of(type, scope)
+        when Crystal::Union then type.types.compact_map { |member| restriction_reader(member, scope) }.first?
         end
       end
 
-      private def creation(call : Crystal::Call, frame : Flow::Frame) : Reader?
+      private def creation(call : Crystal::Call, scope : AST::Scope) : Reader?
         return unless call.name.in?(EntryName::CREATORS)
 
-        Reader.of(call.obj, frame)
+        Reader.of(call.obj, scope)
       end
     end
 
@@ -227,25 +227,25 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter folder_tracers : Tracers { tracers(base_names: false) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
-      entry = Support::FileCalls.lookup(node, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      entry = Support::FileCalls.find_variable(node, scope)
       return unless entry && (entry.kind.write? || entry.kind.move?)
 
       tracers = entry.on_directory? ? folder_tracers : file_tracers
-      found = entry.paths(node).compact_map { |path| confidence(tracers, path, node, frame) }.max?
+      found = entry.paths(node).compact_map { |path| confidence(tracers, path, node, scope) }.max?
       return unless found
 
       report(source, node, found.high? ? MSG : MSG_MAY, found)
     end
 
-    private def confidence(tracers : Tracers, path : Crystal::ASTNode, call : Crystal::Call, frame : Flow::Frame) : Confidence?
+    private def confidence(tracers : Tracers, path : Crystal::ASTNode, call : Crystal::Call, scope : AST::Scope) : Confidence?
       level = [
-        traced_confidence(tracers.visible, path, frame, Confidence::High),
-        traced_confidence(tracers.any, path, frame, Confidence::Medium),
+        traced_confidence(tracers.visible, path, scope, Confidence::High),
+        traced_confidence(tracers.any, path, scope, Confidence::Medium),
       ].compact.max?
       return unless level
 
-      case Support::PathChecks.guard(tracers.any, path, call, frame)
+      case Support::PathChecks.guard(tracers.any, path, call, scope)
       in .rooted?  then nil
       in .checked? then level.lower
       in .none?    then level

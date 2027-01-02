@@ -88,7 +88,7 @@ module Ameba::Rule::Security
     end
 
     protected def helper_index(source : Source) : Flow::HelperIndex
-      project_helper_index(source, sanitizer_patterns, HELPER_OPTIONS) { |node, frame| shapes.dangerous(node, frame) }
+      project_helper_index(source, sanitizer_patterns, HELPER_OPTIONS) { |node, scope| shapes.dangerous(node, scope) }
     end
 
     private def migration?(source : Source) : Bool
@@ -97,7 +97,7 @@ module Ameba::Rule::Security
 
     private record Finding, node : Crystal::ASTNode, message : String, confidence : Confidence
 
-    private record Piece, node : Crystal::ASTNode, quoted : Bool, statement : Bool, list : {Crystal::Call, Flow::Frame}?
+    private record Piece, node : Crystal::ASTNode, quoted : Bool, statement : Bool, list : {Crystal::Call, AST::Scope}?
 
     private class Shapes
       SELECT = "select"
@@ -173,17 +173,17 @@ module Ameba::Rule::Security
       def initialize(@sanitizers : Flow::CallPatternSet, @ignored : Array(String))
       end
 
-      def dangerous(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)
+      def dangerous(node : Crystal::ASTNode, scope : AST::Scope) : Array(Crystal::ASTNode)
         found = Array(Crystal::ASTNode).new
         return found unless node.is_a?(Crystal::StringInterpolation)
 
-        pieces(node, frame).each do |piece|
-          found << piece.node if piece.list ? piece.statement : !fixed?(piece.node, frame)
+        pieces(node, scope).each do |piece|
+          found << piece.node if piece.list ? piece.statement : !fixed?(piece.node, scope)
         end
         found
       end
 
-      def pieces(string : Crystal::StringInterpolation, frame : Flow::Frame) : Array(Piece)
+      def pieces(string : Crystal::StringInterpolation, scope : AST::Scope) : Array(Piece)
         statement = sql?(string)
         expressions = string.expressions
         found = Array(Piece).new
@@ -191,22 +191,22 @@ module Ameba::Rule::Security
           next if piece.is_a?(Crystal::StringLiteral)
           break if statement && data_follows?(expressions, index)
 
-          list = quoted_list(piece, frame)
+          list = quoted_list(piece, scope)
           quoted = between_quotes?(expressions, index)
           found << Piece.new(piece, quoted, statement, list) if list || statement || (quoted && like_before?(expressions, index))
         end
         found
       end
 
-      def fixed?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-        Flow.constant?(piece, frame) || Flow::Tracer.neutral?(piece) || @sanitizers.matches?(piece, frame)
+      def fixed?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
+        Flow.constant?(piece, scope) || Flow::Tracer.neutral?(piece) || @sanitizers.matches?(piece, scope)
       end
 
-      def quoted_join?(join : Crystal::Call, frame : Flow::Frame) : Bool
+      def quoted_join?(join : Crystal::Call, scope : AST::Scope) : Bool
         return false if fixed_source?(join.obj)
-        return quoted_block?(join.block, frame) if join.block
+        return quoted_block?(join.block, scope) if join.block
 
-        quoted_mapping?(join.obj, frame)
+        quoted_mapping?(join.obj, scope)
       end
 
       def constant_rooted?(node : Crystal::ASTNode?) : Bool
@@ -247,40 +247,40 @@ module Ameba::Rule::Security
         Flow.text(literals_before(expressions, index)).matches?(LEADING_QUOTE) && Flow.text(after).matches?(TRAILING_QUOTE)
       end
 
-      private def safe?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-        fixed?(piece, frame) || constant_rooted?(piece) || ignored?(piece)
+      private def safe?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
+        fixed?(piece, scope) || constant_rooted?(piece) || ignored?(piece)
       end
 
       private def fixed_source?(node : Crystal::ASTNode?) : Bool
         constant_rooted?(node) || ignored?(node)
       end
 
-      private def quoted_list(piece : Crystal::ASTNode, frame : Flow::Frame) : {Crystal::Call, Flow::Frame}?
-        return {piece, frame} if piece.is_a?(Crystal::Call) && piece.name == JOIN && quoted_join?(piece, frame)
+      private def quoted_list(piece : Crystal::ASTNode, scope : AST::Scope) : {Crystal::Call, AST::Scope}?
+        return {piece, scope} if piece.is_a?(Crystal::Call) && piece.name == JOIN && quoted_join?(piece, scope)
         return unless piece.is_a?(Crystal::Var)
 
-        frame.assignments(piece.name).each do |assignment|
+        scope.assignments(piece.name).each do |assignment|
           value = assignment.value
-          return {value, assignment.frame} if value.is_a?(Crystal::Call) && value.name == JOIN && quoted_join?(value, assignment.frame)
+          return {value, assignment.scope} if value.is_a?(Crystal::Call) && value.name == JOIN && quoted_join?(value, assignment.scope)
         end
         nil
       end
 
-      private def quoted_mapping?(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Bool
+      private def quoted_mapping?(node : Crystal::ASTNode?, scope : AST::Scope, visited : Set(AST::Variable) = Set(AST::Variable).new) : Bool
         case node
         when Crystal::Call
-          node.name == MAP && !fixed_source?(node.obj) && quoted_block?(node.block, frame)
+          node.name == MAP && !fixed_source?(node.obj) && quoted_block?(node.block, scope)
         when Crystal::Var
-          binding = frame.lookup(node.name)
-          return false unless binding && visited.add?(binding)
+          variable = scope.find_variable(node.name)
+          return false unless variable && visited.add?(variable)
 
-          binding.assignments.any? { |assignment| quoted_mapping?(assignment.value, assignment.frame, visited) }
+          variable.assignments.any? { |assignment| quoted_mapping?(assignment.value, assignment.scope, visited) }
         else
           false
         end
       end
 
-      private def quoted_block?(block : Crystal::Block?, frame : Flow::Frame) : Bool
+      private def quoted_block?(block : Crystal::Block?, scope : AST::Scope) : Bool
         body = block.try(&.body)
         return false unless body.is_a?(Crystal::StringInterpolation)
 
@@ -290,7 +290,7 @@ module Ameba::Rule::Security
         opening, element, closing = parts
         opening.is_a?(Crystal::StringLiteral) && opening.value.in?(LIST_BEFORE) &&
           closing.is_a?(Crystal::StringLiteral) && closing.value.in?(LIST_AFTER) &&
-          !safe?(element, frame)
+          !safe?(element, scope)
       end
     end
 
@@ -310,23 +310,23 @@ module Ameba::Rule::Security
       def initialize(@shapes : Shapes, @request_tracer : Flow::Tracer, @checked_values : Support::CheckedValues, @helpers : Flow::HelperIndex)
       end
 
-      def on_node(node : Crystal::StringInterpolation, frame : Flow::Frame) : Nil
-        @shapes.pieces(node, frame).each do |piece|
+      def on_node(node : Crystal::StringInterpolation, scope : AST::Scope) : Nil
+        @shapes.pieces(node, scope).each do |piece|
           if found = piece.list
-            list, list_frame = found
+            list, list_scope = found
             @consumed << list.object_id
-            @findings << list_finding(piece.node, frame, list, list_frame) if piece.statement
+            @findings << list_finding(piece.node, scope, list, list_scope) if piece.statement
           else
-            check_piece(piece.node, frame, piece.quoted)
+            check_piece(piece.node, scope, piece.quoted)
           end
         end
       end
 
-      def on_node(node : Crystal::Call, frame : Flow::Frame) : Nil
-        @lists << node if node.name == JOIN && @shapes.quoted_join?(node, frame)
+      def on_node(node : Crystal::Call, scope : AST::Scope) : Nil
+        @lists << node if node.name == JOIN && @shapes.quoted_join?(node, scope)
         return if node.args.empty? && !node.named_args.try(&.present?)
 
-        @helpers.reaches(node).each { |reach| check_call(reach, frame) }
+        @helpers.reaches(node).each { |reach| check_call(reach, scope) }
       end
 
       def findings : Array(Finding)
@@ -334,22 +334,22 @@ module Ameba::Rule::Security
         @findings + unconsumed.map { |list| Finding.new(list, MSG_LIST, Confidence::Medium) }
       end
 
-      private def check_call(reach : Flow::HelperReach, frame : Flow::Frame) : Nil
-        found = @request_tracer.reach(reach.argument, frame)
+      private def check_call(reach : Flow::HelperReach, scope : AST::Scope) : Nil
+        found = @request_tracer.reach(reach.argument, scope)
         return unless found
 
         message = found.direct ? MSG_CALL : MSG_CALL_MAY
-        @findings << Finding.new(reach.argument, message % reach.through, request_confidence(found, reach.argument, frame))
+        @findings << Finding.new(reach.argument, message % reach.through, request_confidence(found, reach.argument, scope))
       end
 
-      private def check_piece(piece : Crystal::ASTNode, frame : Flow::Frame, quoted : Bool) : Nil
-        return if @shapes.fixed?(piece, frame)
+      private def check_piece(piece : Crystal::ASTNode, scope : AST::Scope, quoted : Bool) : Nil
+        return if @shapes.fixed?(piece, scope)
 
-        reach = @request_tracer.reach(piece, frame)
-        return add_finding(piece, MSG_PIECE, unknown_confidence(piece, frame)) if reach.nil? && quoted
+        reach = @request_tracer.reach(piece, scope)
+        return add_finding(piece, MSG_PIECE, unknown_confidence(piece, scope)) if reach.nil? && quoted
         return unless reach
 
-        add_finding(piece, reach.direct ? MSG_REQUEST : MSG_REQUEST_MAY, request_confidence(reach, piece, frame))
+        add_finding(piece, reach.direct ? MSG_REQUEST : MSG_REQUEST_MAY, request_confidence(reach, piece, scope))
       end
 
       private def add_finding(piece : Crystal::ASTNode, message : String, confidence : Confidence?) : Nil
@@ -358,44 +358,44 @@ module Ameba::Rule::Security
         @findings << Finding.new(piece, message, quote_escaped?(piece) ? lowered(confidence) : confidence)
       end
 
-      private def request_confidence(reach : Flow::Tracer::Reach, value : Crystal::ASTNode, frame : Flow::Frame) : Confidence
+      private def request_confidence(reach : Flow::Tracer::Reach, value : Crystal::ASTNode, scope : AST::Scope) : Confidence
         confidence = reach.direct ? Confidence::High : Confidence::Medium
-        @checked_values.checked?(value, frame, value, frame, reach.direct) ? lowered(confidence) : confidence
+        @checked_values.checked?(value, scope, value, scope, reach.direct) ? lowered(confidence) : confidence
       end
 
       private def lowered(confidence : Confidence) : Confidence
         confidence.lower || confidence
       end
 
-      private def unknown_confidence(piece : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
-        return if @shapes.constant_rooted?(piece) || @shapes.ignored?(piece) || scalar_parameter?(piece, frame)
+      private def unknown_confidence(piece : Crystal::ASTNode, scope : AST::Scope) : Confidence?
+        return if @shapes.constant_rooted?(piece) || @shapes.ignored?(piece) || scalar_parameter?(piece, scope)
 
         Confidence::Medium
       end
 
-      private def list_finding(piece : Crystal::ASTNode, frame : Flow::Frame, list : Crystal::Call, list_frame : Flow::Frame) : Finding
-        elements = list_elements(list, list_frame)
-        return Finding.new(piece, MSG_LIST_MAY, Confidence::Medium) unless elements && @request_tracer.origin(elements, list_frame)
+      private def list_finding(piece : Crystal::ASTNode, scope : AST::Scope, list : Crystal::Call, list_scope : AST::Scope) : Finding
+        elements = list_elements(list, list_scope)
+        return Finding.new(piece, MSG_LIST_MAY, Confidence::Medium) unless elements && @request_tracer.origin(elements, list_scope)
 
-        Finding.new(piece, MSG_LIST, @checked_values.checked?(elements, list_frame, piece, frame, direct: true) ? Confidence::Medium : Confidence::High)
+        Finding.new(piece, MSG_LIST, @checked_values.checked?(elements, list_scope, piece, scope, direct: true) ? Confidence::Medium : Confidence::High)
       end
 
-      private def list_elements(join : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+      private def list_elements(join : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
         return join.obj if join.block
 
-        mapping_source(join.obj, frame)
+        mapping_source(join.obj, scope)
       end
 
-      private def mapping_source(node : Crystal::ASTNode?, frame : Flow::Frame, visited : Set(Flow::Binding) = Set(Flow::Binding).new) : Crystal::ASTNode?
+      private def mapping_source(node : Crystal::ASTNode?, scope : AST::Scope, visited : Set(AST::Variable) = Set(AST::Variable).new) : Crystal::ASTNode?
         case node
         when Crystal::Call
           node.obj if node.name == MAP
         when Crystal::Var
-          binding = frame.lookup(node.name)
-          return unless binding && visited.add?(binding)
+          variable = scope.find_variable(node.name)
+          return unless variable && visited.add?(variable)
 
-          binding.assignments.each do |assignment|
-            source = mapping_source(assignment.value, assignment.frame, visited)
+          variable.assignments.each do |assignment|
+            source = mapping_source(assignment.value, assignment.scope, visited)
             return source if source
           end
         end
@@ -417,14 +417,14 @@ module Ameba::Rule::Security
         node.is_a?(Crystal::CharLiteral) && node.value == QUOTE_CHAR
       end
 
-      private def scalar_parameter?(piece : Crystal::ASTNode, frame : Flow::Frame) : Bool
-        method = frame.root.node
+      private def scalar_parameter?(piece : Crystal::ASTNode, scope : AST::Scope) : Bool
+        method = scope.root.node
         return false unless method.is_a?(Crystal::Def)
 
         method.args.any? do |arg|
           next false unless Flow::RequestTypes.scalar?(arg.restriction)
 
-          !Flow::Tracer.new([Flow::ParamSource.new(arg.name)] of Flow::TaintSource).origin(piece, frame).nil?
+          !Flow::Tracer.new([Flow::ParamSource.new(arg.name)] of Flow::TaintSource).origin(piece, scope).nil?
         end
       end
     end
