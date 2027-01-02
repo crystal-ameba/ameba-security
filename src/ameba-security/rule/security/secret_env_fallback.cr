@@ -129,7 +129,7 @@ module Ameba::Rule::Security
       when Crystal::Call
         name = string_value(node.args.first?) if env_read?(node, scope)
         name ? [name] : Array(String).new
-      when Crystal::Var, Crystal::InstanceVar
+      when Crystal::Var
         scope.assignments(node.name).flat_map { |assignment| env_names(assignment.value, assignment.scope, depth + 1) }
       else
         Array(String).new
@@ -187,7 +187,7 @@ module Ameba::Rule::Security
     end
 
     private def secret_variable?(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
-      return false unless node.is_a?(Crystal::Var | Crystal::InstanceVar)
+      return false unless node.is_a?(Crystal::Var)
 
       scope.assignments(node.name).any? { |assignment| secret_read?(assignment.value, assignment.scope, depth + 1) }
     end

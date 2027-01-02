@@ -130,16 +130,6 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags a fallback applied to an instance variable read in the same method" do
-        expect_issue subject, <<-CRYSTAL, msg: msg
-          def setup
-            @value = ENV["API_TOKEN"]?
-            key = @value ||= "default-token"
-                # ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-          end
-          CRYSTAL
-      end
-
       it "stops at variables that refer to each other" do
         expect_no_issues subject, <<-CRYSTAL
           first = nil

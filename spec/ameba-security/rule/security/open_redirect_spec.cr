@@ -65,20 +65,6 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "flags a value that is read through a getter of the class" do
-        expect_issue subject, <<-CRYSTAL, msg: high
-          class Login
-            getter back : String?
-
-            def call(context)
-              @back = context.request.query_params["back"]?
-              context.response.redirect(back || "/")
-                                      # ^^^^^^^^^^^ error: %{msg}
-            end
-          end
-          CRYSTAL
-      end
-
       it "flags a body value" do
         expect_issue subject, <<-CRYSTAL, msg: high
           env.redirect(env.params.body["back"])

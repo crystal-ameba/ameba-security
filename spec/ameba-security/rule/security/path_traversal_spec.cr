@@ -1116,20 +1116,6 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "follows an accessor to the request data that the class assigns" do
-        expect_issue subject, <<-CRYSTAL, msg: msg
-          class Handler
-            getter params : HTTP::Params
-
-            def initialize(context : HTTP::Server::Context)
-              @params = context.request.query_params
-              File.read(params["file"])
-            # ^^^^^^^^^^^^^^^^^^^^^^^^^ error: %{msg}
-            end
-          end
-          CRYSTAL
-      end
-
       it "does not report a method called params at the default level" do
         expect_no_issues subject, <<-CRYSTAL
           class Tool

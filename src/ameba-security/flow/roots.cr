@@ -57,7 +57,7 @@ module Ameba::Security::Flow
 
       case node
       when Crystal::Var         then variable_kind(node, scope, depth)
-      when Crystal::InstanceVar then instance_kind(node.name, scope, depth)
+      when Crystal::InstanceVar then instance_kind(node.name, scope)
       when Crystal::Call        then call_kind(node, scope, depth)
       when Crystal::Cast        then type_kind(node.to, scope) || kind(node.obj, scope, depth + 1)
       when Crystal::NilableCast then type_kind(node.to, scope) || kind(node.obj, scope, depth + 1)
@@ -68,7 +68,7 @@ module Ameba::Security::Flow
     def self.handed_in?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       case node
       when Crystal::Var         then handed_in_variable?(node, scope)
-      when Crystal::InstanceVar then instance_kind(node.name, scope, 0) == Kind::Parameters
+      when Crystal::InstanceVar then instance_kind(node.name, scope) == Kind::Parameters
       when Crystal::Call        then handed_in_member?(node, scope)
       when Crystal::Cast        then type_kind(node.to, scope).nil? && handed_in?(node.obj, scope)
       when Crystal::NilableCast then type_kind(node.to, scope).nil? && handed_in?(node.obj, scope)
@@ -155,7 +155,7 @@ module Ameba::Security::Flow
     end
 
     private def self.local_kind(variable : AST::Variable, depth : Int32) : Kind?
-      return name_kind(variable.name.lchop('@')) if variable.assignments.empty?
+      return name_kind(variable.name) if variable.assignments.empty?
       return unless variable.assignments.size == 1
 
       assignment = variable.assignments.first
@@ -163,13 +163,10 @@ module Ameba::Security::Flow
       found unless found.nil? || found.parameters?
     end
 
-    private def self.instance_kind(name : String, scope : AST::Scope, depth : Int32) : Kind?
+    private def self.instance_kind(name : String, scope : AST::Scope) : Kind?
       type = scope.request_declarations.instance_types[name]?
       declared = type_kind(type, scope)
       return declared if declared
-
-      variable = scope.find_variable(name)
-      return local_kind(variable, depth) if variable && !variable.assignments.empty?
       return typed_name_kind(name.lchop('@'), type, scope) if type
 
       name_kind(name.lchop('@'))
@@ -192,7 +189,7 @@ module Ameba::Security::Flow
       return if scope.find_variable(call.name)
 
       variable = scope.accessor_variable(call)
-      return instance_kind(variable, scope, depth) if variable
+      return instance_kind(variable, scope) if variable
       return method_kind(call, scope) if scope.own_method?(call)
 
       return Kind::Parameters if call.name.in?(CONTROLLER_ACCESSORS) && !class_method?(scope)

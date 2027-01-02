@@ -82,12 +82,6 @@ module Ameba::Security::Flow
         origin_of("v = params[\"x\"]?.not_nil!\nsink(v)").should eq "params[\"x\"]?"
       end
 
-      it "follows an instance variable assigned in the same method" do
-        origin_of("def a\n  @v = params[\"x\"]\n  sink(@v)\nend").should eq "params[\"x\"]"
-        origin_of("def a\n  @v ||= params[\"x\"]\n  sink(@v)\nend").should eq "params[\"x\"]"
-        origin_of("def a\n  @v = \"x\"\n  sink(@v)\nend").should be_nil
-      end
-
       it "does not follow an instance variable across methods" do
         origin_of("def a\n  @v = params[\"x\"]\nend\ndef b\n  sink(@v)\nend").should be_nil
       end
@@ -375,11 +369,6 @@ module Ameba::Security::Flow
         route_of("def load(params)\n  sink(helper(params[#{file}], env.params.query[\"x\"]))\nend").should eq Flow::Tracer::Route::ThroughCall
         route_of("def load(params)\n  sink(\"\#{helper(params[#{file}])}\#{env.params.query[\"x\"]}\")\nend").should eq Flow::Tracer::Route::Direct
         route_of("def load(params)\n  sink(\"\#{helper(env.params.query[\"x\"])}\#{params[#{file}]}\")\nend").should eq Flow::Tracer::Route::HandedIn
-      end
-
-      it "reads the value of an accessor that the class declares as its instance variable" do
-        code = "class Handler\n  getter params : HTTP::Params\n\n  def initialize(context : HTTP::Server::Context)\n    @params = context.request.query_params\n    sink(params[#{file}])\n  end\nend"
-        reach_of(code).should eq({"context.request.query_params", true})
       end
 
       it "reads an accessor of a list type as no request data" do

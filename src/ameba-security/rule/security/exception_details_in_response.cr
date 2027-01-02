@@ -223,7 +223,7 @@ module Ameba::Rule::Security
         Flow.constant_named?(node, LOG_TYPE, scope) || (!resolved.same?(node) && log_value?(resolved, scope, depth + 1))
       when Crystal::Call
         node.name == LOG_FACTORY && Flow.constant_named?(node.obj, LOG_TYPE, scope)
-      when Crystal::Var, Crystal::InstanceVar
+      when Crystal::Var
         assignments = scope.assignments(node.name)
         !assignments.empty? && assignments.all? { |assignment| log_value?(assignment.value, assignment.scope, depth + 1) }
       else
