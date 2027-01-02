@@ -153,7 +153,7 @@ module Ameba::Rule::Security
     end
 
     private def written_to_page?(scope : AST::Scope) : Bool
-      parent = scope.enclosing_nodes.reverse_each.find { |node| !node.is_a?(Crystal::Expressions) }
+      parent = scope.enclosing.reverse_each.find { |node| !node.is_a?(Crystal::Expressions) }
       return false unless parent.is_a?(Crystal::Call)
 
       raw_helper?(parent) || ecr_output?(parent)
@@ -254,7 +254,7 @@ module Ameba::Rule::Security
     private def passed_to?(scope : AST::Scope, & : Crystal::ASTNode -> Bool) : Bool
       return true if scope.ancestors.any? { |node| yield node }
 
-      assignment = scope.enclosing_nodes.last?
+      assignment = scope.enclosing.last?
       return false unless assignment.is_a?(Crystal::Assign)
 
       target = assignment.target

@@ -197,7 +197,7 @@ module Ameba::Rule::Security
     end
 
     private def next_statement(call : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
-      enclosing = scope.enclosing_nodes
+      enclosing = scope.enclosing
       index = enclosing.rindex(&.is_a?(Crystal::Expressions))
       return unless index
 
@@ -210,7 +210,7 @@ module Ameba::Rule::Security
     end
 
     private def assigned_name(scope : AST::Scope) : String?
-      case assign = scope.enclosing_nodes.last?
+      case assign = scope.enclosing.last?
       when Crystal::Assign
         target = assign.target
         target.is_a?(Crystal::Var) ? target.name : nil

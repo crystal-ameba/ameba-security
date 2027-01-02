@@ -99,7 +99,7 @@ module Ameba::Rule::Security
     end
 
     private def nested?(scope : AST::Scope) : Bool
-      parent = scope.enclosing_nodes.last?
+      parent = scope.enclosing.last?
       parent.is_a?(Crystal::StringInterpolation) || parent.is_a?(Crystal::RegexLiteral) || (!parent.nil? && Flow.composed?(parent))
     end
 
