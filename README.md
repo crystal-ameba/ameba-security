@@ -47,7 +47,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 ## Rules
 
-Sorted by the number of findings worth acting on. Rules that are on come first.
+Sorted by the number of findings worth acting on. Rules that are on come first, rules that moved to Ameba come last.
 
 | Rule | What it flags | Default | [Worth acting on](#accuracy) |
 |---|---|---|---|
@@ -78,6 +78,7 @@ Sorted by the number of findings worth acting on. Rules that are on come first.
 | `WeakCipher` | Ciphers that are weak by design, such as ECB mode or DES | off | 2 of 20 |
 | `RawHtmlOutput` | Unescaped values written into a page with a raw output helper | off | rare |
 | `ResponseHeaderInjection` | Request data written into response headers such as `Content-Disposition` | off | rare |
+| `BidiControlCharacter` | Bidirectional control characters in source text | moved to [Ameba](https://github.com/crystal-ameba/ameba/blob/master/src/ameba/rule/security/bidi_control_character.cr) | 11 of 11 |
 
 Six rules are off because they are for audits: their findings have medium or low confidence and need more review. `ArchiveEntryPath`, `JwtWithoutExpiry`, `RawHtmlOutput`, `ResponseHeaderInjection` and `WeakCipher` are off because too few of their findings were worth acting on ([accuracy](#accuracy)). Set `Enabled: true` to turn one on. `--only Security` turns them all on too.
 
@@ -104,6 +105,7 @@ The rules table says how often a finding of a rule is worth acting on. Of the fi
 - The reviewers read 2,590 findings, some of them of earlier versions. The table counts the ones that this version still shows. Copies of the same code in several projects count once.
 - A rule that is off is counted at the confidence that it reports once it is turned on.
 - `rare`: fewer than 10 findings in all projects, too few to judge.
+- Rules that moved to Ameba are not in the total.
 - 30 of the 49 `TlsVerificationDisabled` findings that are worth acting on are in one project, and so are 15 of the 22 of `ShellCommandInterpolation` and 6 of the 9 of `UnsanitizedMarkdown`.
 - Not measured: how many weaknesses the rules miss.
 - Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
