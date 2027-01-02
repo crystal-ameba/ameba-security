@@ -28,11 +28,17 @@ module Ameba::Security::Flow
     alias Callback = Crystal::ASTNode, Frame ->
 
     getter frame : Frame
+    protected getter definition_frame : Frame?
     @preceding_annotations = NO_ANNOTATIONS
     @statement_lists = Hash(UInt64, StatementList).new
 
     def self.walk(ast : Crystal::ASTNode, listener : Listener) : Nil
       new(ast) { |node, frame| listener.on_node(node, frame) }
+    end
+
+    # The frame of a method that is walked on its own, with its parameters and all its assignments.
+    def self.frame_of(definition : Crystal::Def) : Frame?
+      new(definition) { }.definition_frame
     end
 
     def initialize(@ast : Crystal::ASTNode, &@callback : Callback)
@@ -112,6 +118,7 @@ module Ameba::Security::Flow
         type_definition: @frame.type_definition,
         constants: @frame.constants,
       )
+      @definition_frame = frame if node.same?(@ast)
       within(frame) do
         declare_parameters(node.args, Binding::Kind::Parameter)
         node.double_splat.try { |arg| declare_parameter(arg, Binding::Kind::Parameter) }
