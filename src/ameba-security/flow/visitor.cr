@@ -57,16 +57,6 @@ module Ameba::Security::Flow
       @definition_scope = @current_scope if node.same?(@ast)
     end
 
-    # An assignment that is one statement of a list always runs before the later ones.
-    private def on_assign_end(target, node)
-      super
-      return unless node.is_a?(Crystal::Assign) || (node.is_a?(Crystal::MultiAssign) && node.values.size == node.targets.size)
-      return unless target.is_a?(Crystal::Var)
-
-      assignment = @current_scope.find_variable(target.name).try(&.assignments.last?)
-      assignment.statements = @visited_nodes[-2]?.as?(Crystal::Expressions) if assignment && assignment.node.same?(node)
-    end
-
     private def annotate(expression : Crystal::ASTNode, annotations : Array(Crystal::Annotation)) : Array(Crystal::Annotation)
       return annotations + [expression] if expression.is_a?(Crystal::Annotation)
 

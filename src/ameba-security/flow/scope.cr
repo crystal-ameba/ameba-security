@@ -2,39 +2,10 @@ module Ameba::Security::Flow
   # Shared by everything without annotations, so it is never changed.
   NO_ANNOTATIONS = Array(Crystal::Annotation).new
 
-  # Numbers the statement of every node once, so that a long list is not searched for each variable.
-  class StatementList < Crystal::Visitor
-    private getter positions : Hash(UInt64, Int32) { Hash(UInt64, Int32).new }
-    @position = 0
-
-    def initialize(@list : Crystal::Expressions)
-    end
-
-    def in_order?(first : Crystal::ASTNode, second : Crystal::ASTNode) : Bool
-      number_statements if positions.empty?
-      earlier, later = positions[first.object_id]?, positions[second.object_id]?
-      !earlier.nil? && !later.nil? && earlier < later
-    end
-
-    def visit(node : Crystal::ASTNode) : Bool
-      positions[node.object_id] = @position
-      true
-    end
-
-    private def number_statements : Nil
-      @list.expressions.each_with_index do |statement, position|
-        @position = position
-        statement.accept(self)
-      end
-    end
-  end
-
   # What the scopes of one walk share.
   class Walk
     getter constants : ConstantTable
-    private getter statement_lists : Hash(UInt64, StatementList) { Hash(UInt64, StatementList).new }
     private getter annotations : Hash(UInt64, Array(Crystal::Annotation)) { Hash(UInt64, Array(Crystal::Annotation)).new }
-    private getter answers : Hash(UInt64, Hash(UInt64, {Int32, Int32?})) { Hash(UInt64, Hash(UInt64, {Int32, Int32?})).new }
 
     def initialize(@constants)
     end
@@ -45,15 +16,6 @@ module Ameba::Security::Flow
 
     def annotate(node : Crystal::ASTNode, found : Array(Crystal::Annotation)) : Nil
       annotations[node.object_id] = found unless found.empty?
-    end
-
-    # What a variable has answered about the assignments that a node can still read.
-    def answers(variable : AST::Variable) : Hash(UInt64, {Int32, Int32?})
-      answers.put_if_absent(variable.object_id) { Hash(UInt64, {Int32, Int32?}).new }
-    end
-
-    def statement_list(list : Crystal::Expressions) : StatementList
-      statement_lists[list.object_id] ||= StatementList.new(list)
     end
   end
 
@@ -69,16 +31,6 @@ end
 
 # What the engine reads and `AST::Scope` does not have.
 module Ameba::AST
-  class Assignment
-    # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
-    property statements : Crystal::Expressions?
-
-    def replaces?(node : Crystal::ASTNode) : Bool
-      list = statements
-      !list.nil? && scope.statement_list(list).in_order?(value, node)
-    end
-  end
-
   class Variable
     enum Kind
       Local
@@ -103,33 +55,6 @@ module Ameba::AST
 
       call unless block.args.size > 1 && call.name.in?(INDEX_METHODS) && block.args.last.name == name
     end
-
-    def overwritten_before?(node : Crystal::ASTNode) : Bool
-      !first_after_overwrite(node).nil?
-    end
-
-    # The first assignment that `node` can still read. It can read the later ones too, in the next round of a loop.
-    def first_readable(node : Crystal::ASTNode) : Int32
-      return 0 if assignments.size < 2
-
-      first_after_overwrite(node) || 0
-    end
-
-    # A block may run after the overwrite, so an overwrite outside of it does not replace what it assigns.
-    def first_kept_by(overwrite : Int32) : Int32
-      scope = assignments[overwrite].scope
-      (0...overwrite).find { |index| !scope.within?(assignments[index].scope) } || overwrite
-    end
-
-    # Assignments are only added, so the next question about a node looks at the new ones.
-    private def first_after_overwrite(node : Crystal::ASTNode) : Int32?
-      answers = scope.walk.answers(self)
-      checked, first = answers[node.object_id]? || {0, nil}
-      overwrite = (checked...assignments.size).reverse_each.find { |index| assignments[index].replaces?(node) }
-      first = first_kept_by(overwrite) if overwrite
-      answers[node.object_id] = {assignments.size, first}
-      first
-    end
   end
 
   class Scope
@@ -144,10 +69,6 @@ module Ameba::AST
     # The annotations before a method.
     def annotations : Array(Crystal::Annotation)
       walk.annotations(node)
-    end
-
-    def statement_list(list : Crystal::Expressions) : Security::Flow::StatementList
-      walk.statement_list(list)
     end
 
     def argument?(variable : Variable) : Bool
@@ -186,7 +107,7 @@ module Ameba::AST
     end
 
     def ancestors : Array(Crystal::ASTNode)
-      root.enclosing_nodes
+      root.enclosing_nodes.to_a
     end
 
     def root? : Bool
@@ -195,10 +116,6 @@ module Ameba::AST
 
     def root : Scope
       parent.try(&.root) || self
-    end
-
-    def within?(outer : Scope) : Bool
-      same?(outer) || parent.try(&.within?(outer)) || false
     end
 
     def unit : Scope
