@@ -69,7 +69,7 @@ module Ameba::Security::Support::FileCalls
 
   INDEX = ENTRIES.group_by(&.method)
 
-  def self.find_variable(call : Crystal::Call, scope : AST::Scope) : Entry?
+  def self.lookup(call : Crystal::Call, scope : AST::Scope) : Entry?
     candidates = INDEX[call.name]?
     return unless candidates && call.obj
 
