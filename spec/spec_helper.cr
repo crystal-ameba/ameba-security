@@ -21,7 +21,7 @@ def scope_at_sink(code : String) : Ameba::AST::Scope
 end
 
 def sink_values(code : String, name : String) : Array(String)?
-  at_sink(code) { |scope| scope.find_variable(name).try(&.values.map(&.to_s)) }
+  at_sink(code) { |scope| scope.find_variable(name).try(&.assignments.map(&.value.to_s)) }
 end
 
 def origin_of(
