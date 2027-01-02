@@ -47,7 +47,7 @@ bin/ameba --only Security/PathTraversal  # one rule
 
 ## Rules
 
-Sorted by the number of findings worth acting on. Rules that are on come first.
+Sorted by the number of findings worth acting on. Rules that are on come first. Crossed-out rules moved to [Ameba](https://github.com/crystal-ameba/ameba).
 
 | Rule | What it flags | Default | [Worth acting on](#accuracy) |
 |---|---|---|---|
@@ -60,6 +60,7 @@ Sorted by the number of findings worth acting on. Rules that are on come first.
 | `CookieWithoutSecurityFlags` | Session cookies created without `secure` or `http_only` | on | 22 of 33 |
 | `SecretEnvFallback` | Literal fallbacks for secrets read from the environment | on | 21 of 36 |
 | `OpenRedirect` | Redirects to a target that comes from request data | on | 20 of 29 |
+| ~~`BidiControlCharacter`~~ | ~~Bidirectional control characters in source text~~ | ~~on~~ | ~~11 of 11~~ |
 | `UnsanitizedMarkdown` | Markdown rendered to HTML without sanitising | on | 9 of 11 |
 | `CorsCredentialsWithAnyOrigin` | CORS responses that allow credentials for any origin | on | rare |
 | `ExceptionDetailsInResponse` | Exception backtraces and messages sent to the client | on | rare |
@@ -104,6 +105,7 @@ The rules table says how often a finding of a rule is worth acting on. Of the fi
 - The reviewers read 2,590 findings, some of them of earlier versions. The table counts the ones that this version still shows. Copies of the same code in several projects count once.
 - A rule that is off is counted at the confidence that it reports once it is turned on.
 - `rare`: fewer than 10 findings in all projects, too few to judge.
+- Crossed-out rules are not in the total.
 - 30 of the 49 `TlsVerificationDisabled` findings that are worth acting on are in one project, and so are 15 of the 22 of `ShellCommandInterpolation` and 6 of the 9 of `UnsanitizedMarkdown`.
 - Not measured: how many weaknesses the rules miss.
 - Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
