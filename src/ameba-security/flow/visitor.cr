@@ -24,6 +24,15 @@ module Ameba::Security::Flow
       super(@ast, &callback)
     end
 
+    # Ameba's visitor passes on only the calls.
+    def visit_any(node)
+      case node
+      when Crystal::And, Crystal::Assign, Crystal::Case, Crystal::Def, Crystal::If, Crystal::OpAssign, Crystal::Or, Crystal::StringInterpolation, Crystal::Unless
+        @block.call(node, @current_scope)
+      end
+      super
+    end
+
     def visit(node : Crystal::Expressions) : Bool
       annotations = NO_ANNOTATIONS
       node.expressions.each do |expression|
