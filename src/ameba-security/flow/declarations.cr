@@ -22,7 +22,7 @@ module Ameba::Security::Flow
     # All methods with the name of the call, whatever type they belong to: one of them can be inherited or behind an alias.
     # None when the call reaches no method of the project, or when it has a value as its receiver. A member with the name can
     # come from a macro that writes a method, so it gives none too.
-    def methods(call : Crystal::Call, frame : Frame) : Array(DeclaredMethod)
+    def methods(call : Crystal::Call, frame : AST::Scope) : Array(DeclaredMethod)
       declared = named(call.name)
       !declared.member? && reached?(call, declared, frame) ? declared.methods : Array(DeclaredMethod).new
     end
@@ -34,7 +34,7 @@ module Ameba::Security::Flow
       named(name).member_types
     end
 
-    private def reached?(call : Crystal::Call, declared : NameDeclarations, frame : Frame) : Bool
+    private def reached?(call : Crystal::Call, declared : NameDeclarations, frame : AST::Scope) : Bool
       receiver = call.obj
       case
       when receiver.nil? || MethodOwner.self_reference?(receiver) then in_scope?(call, declared, frame.root.node)

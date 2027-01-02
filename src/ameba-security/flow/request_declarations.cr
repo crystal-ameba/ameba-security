@@ -247,6 +247,6 @@ class Ameba::AST::Scope
   end
 
   private def own_call?(call : Crystal::Call) : Bool
-    call.obj.nil? && call.args.empty? && call.block.nil? && call.block_arg.nil? && !call.named_args.try(&.present?) && lookup(call.name).nil?
+    call.obj.nil? && call.args.empty? && call.block.nil? && call.block_arg.nil? && !call.named_args.try(&.present?) && find_variable(call.name).nil?
   end
 end

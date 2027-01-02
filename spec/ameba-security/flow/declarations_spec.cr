@@ -29,7 +29,7 @@ module Ameba::Security::Flow
       empty = Declarations.empty
       call = Crystal::Parser.parse("known_name?(1)").as(Crystal::Call)
       empty.member_types("pinned").should be_empty
-      empty.methods(call, Frame.new(call)).should be_empty
+      empty.methods(call, AST::Scope.new(call)).should be_empty
     end
 
     it "does not ask for the project before the first question" do
@@ -125,7 +125,7 @@ module Ameba::Security::Flow
         files = {"src/main.cr" => "def known_name?(x)\n  1\nend\nknown_name?(2)"}
         declarations = on_disk(files, "src/main.cr")
         call = Crystal::Parser.parse("known_name?(2)").as(Crystal::Call)
-        declarations.methods(call, Frame.new(call)).map(&.definition.body.to_s).should eq %w[1]
+        declarations.methods(call, AST::Scope.new(call)).map(&.definition.body.to_s).should eq %w[1]
       end
 
       it "shares an answer between the files that are the same on disk" do
@@ -133,7 +133,7 @@ module Ameba::Security::Flow
         project = project_of(files)
         call = Crystal::Parser.parse("known_name?(0)").as(Crystal::Call)
         methods = files.map do |path, text|
-          Declarations.new(Crystal::Parser.parse(text), path, text) { project }.methods(call, Frame.new(call)).first.definition
+          Declarations.new(Crystal::Parser.parse(text), path, text) { project }.methods(call, AST::Scope.new(call)).first.definition
         end
         methods[0].should be(methods[1])
       end

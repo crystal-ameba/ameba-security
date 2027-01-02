@@ -79,7 +79,7 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources, Flow::CallPatternSet.new, ID_NEUTRAL) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       return unless node.name.in?(lookup_methods) && unscoped_chain?(node.obj)
       return unless reach = lookup_reach(node, frame)
 
@@ -89,7 +89,7 @@ module Ameba::Rule::Security
       confidence.lower.try { |lowered| report(source, node, MSG_MAY, lowered) }
     end
 
-    private def lookup_reach(call : Crystal::Call, frame : Flow::Frame) : Flow::Tracer::Reach?
+    private def lookup_reach(call : Crystal::Call, frame : AST::Scope) : Flow::Tracer::Reach?
       reaches = lookup_keys(call).compact_map { |key| tracer.reach(key, frame) }
       reaches.find(&.direct) || reaches.first?
     end
@@ -132,7 +132,7 @@ module Ameba::Rule::Security
       finder.found?
     end
 
-    private def verdict(lookup : Crystal::Call, frame : Flow::Frame) : {String, Confidence}
+    private def verdict(lookup : Crystal::Call, frame : AST::Scope) : {String, Confidence}
       route = enclosing_route(frame)
       return {MSG_LOW, Confidence::Low} unless route && route[:verb].in?(CHANGING_VERBS)
       return {MSG_LOW, Confidence::Low} if authorized?(lookup, route[:scope])
@@ -140,7 +140,7 @@ module Ameba::Rule::Security
       {MSG_MEDIUM, Confidence::Medium}
     end
 
-    private def enclosing_route(frame : Flow::Frame) : NamedTuple(verb: String, scope: Crystal::ASTNode)?
+    private def enclosing_route(frame : AST::Scope) : NamedTuple(verb: String, scope: Crystal::ASTNode)?
       frame.ancestors.reverse_each do |ancestor|
         next unless ancestor.is_a?(Crystal::Call) && ancestor.block && ancestor.obj.nil?
 
@@ -150,14 +150,14 @@ module Ameba::Rule::Security
       annotated_route(frame.root)
     end
 
-    private def annotated_route(root : Flow::Frame) : NamedTuple(verb: String, scope: Crystal::ASTNode)?
+    private def annotated_route(root : AST::Scope) : NamedTuple(verb: String, scope: Crystal::ASTNode)?
       root.annotations.each do |marker|
         verb = annotation_verb(marker, root)
         return {verb: verb, scope: root.node} if verb && verb.in?(ROUTE_VERBS)
       end
     end
 
-    private def annotation_verb(marker : Crystal::Annotation, root : Flow::Frame) : String?
+    private def annotation_verb(marker : Crystal::Annotation, root : AST::Scope) : String?
       Flow::RequestSource.route_name(marker, root).try(&.downcase)
     end
 

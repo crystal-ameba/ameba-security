@@ -1,9 +1,9 @@
 module Ameba::Security::Flow
-  def self.constant?(node : Crystal::ASTNode, frame : Frame) : Bool
+  def self.constant?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
     Constant.new.check(node, frame, 0)
   end
 
-  def self.constant_named?(node : Crystal::ASTNode?, name : String, frame : Frame) : Bool
+  def self.constant_named?(node : Crystal::ASTNode?, name : String, frame : AST::Scope) : Bool
     frame.constants.named?(node, name)
   end
 
@@ -15,9 +15,9 @@ module Ameba::Security::Flow
       Crystal::Path, Crystal::Nop,
     }
 
-    @visited = Set(Binding).new
+    @visited = Set(AST::Variable).new
 
-    def check(node : Crystal::ASTNode, frame : Frame, depth : Int32) : Bool
+    def check(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
@@ -29,7 +29,7 @@ module Ameba::Security::Flow
       end
     end
 
-    private def composite(node : Crystal::ASTNode, frame : Frame, depth : Int32) : Bool
+    private def composite(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       parts = parts(node)
       !parts.nil? && all?(parts, frame, depth)
     end
@@ -45,15 +45,15 @@ module Ameba::Security::Flow
       end
     end
 
-    private def variable(var : Crystal::Var, frame : Frame, depth : Int32) : Bool
-      binding = frame.lookup(var.name)
+    private def variable(var : Crystal::Var, frame : AST::Scope, depth : Int32) : Bool
+      binding = frame.find_variable(var.name)
       return false unless binding && binding.kind.local? && binding.assignments.present?
       return true unless @visited.add?(binding)
 
-      binding.assignments.all? { |assignment| check(assignment.value, assignment.frame, depth + 1) }
+      binding.assignments.all? { |assignment| check(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def all?(nodes : Array(Crystal::ASTNode), frame : Frame, depth : Int32) : Bool
+    private def all?(nodes : Array(Crystal::ASTNode), frame : AST::Scope, depth : Int32) : Bool
       nodes.all? { |node| check(node, frame, depth + 1) }
     end
   end

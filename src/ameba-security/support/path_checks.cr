@@ -5,7 +5,7 @@ module Ameba::Security::Support::PathChecks
     Rooted
   end
 
-  record Traced, node : Crystal::ASTNode, frame : Flow::Frame
+  record Traced, node : Crystal::ASTNode, frame : AST::Scope
 
   EXPANDERS      = %w[expand_path expand realpath real_path normalize]
   ROOT_EXPANDERS = %w[expand_path expand]
@@ -32,7 +32,7 @@ module Ameba::Security::Support::PathChecks
     Flow::Tracer.new(sources, patterns, argument_methods: ARGUMENT_METHODS)
   end
 
-  def guard(tracer : Flow::Tracer, argument : Crystal::ASTNode, call : Crystal::Call?, frame : Flow::Frame) : Guard
+  def guard(tracer : Flow::Tracer, argument : Crystal::ASTNode, call : Crystal::Call?, frame : AST::Scope) : Guard
     traced = Array(Traced).new
     collect(tracer, argument, frame, traced, Set(UInt64).new, 0)
     return Guard::Rooted if rooted?(argument, frame, traced)
@@ -43,13 +43,13 @@ module Ameba::Security::Support::PathChecks
 
   # Text before the value in the same path component: the component cannot be `..`, so the path leaves the folder
   # only through a folder with that name.
-  def prefixed?(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Bool
+  def prefixed?(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : AST::Scope, depth : Int32 = 0) : Bool
     return false if depth > MAX_DEPTH
 
     case node
     when Crystal::Var
-      values = frame.assignments(node.name).select { |assignment| tracer.reach(assignment.value, assignment.frame) }
-      !values.empty? && values.all? { |assignment| prefixed?(tracer, assignment.value, assignment.frame, depth + 1) }
+      values = frame.assignments(node.name).select { |assignment| tracer.reach(assignment.value, assignment.scope) }
+      !values.empty? && values.all? { |assignment| prefixed?(tracer, assignment.value, assignment.scope, depth + 1) }
     when Crystal::StringInterpolation
       pieces = node.expressions
       pieces.each_with_index.all? { |piece, index| !tracer.reach(piece, frame) || after_text?(pieces, index) }
@@ -65,7 +65,7 @@ module Ameba::Security::Support::PathChecks
     text.is_a?(Crystal::StringLiteral) && !text.value.empty? && !text.value.ends_with?(ROOT_FOLDER)
   end
 
-  private def collect(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced), seen : Set(UInt64), depth : Int32) : Nil
+  private def collect(tracer : Flow::Tracer, node : Crystal::ASTNode, frame : AST::Scope, traced : Array(Traced), seen : Set(UInt64), depth : Int32) : Nil
     return if depth > MAX_DEPTH || !seen.add?(node.object_id)
 
     gather(node).each do |part|
@@ -74,7 +74,7 @@ module Ameba::Security::Support::PathChecks
       traced << Traced.new(part, frame)
       next unless part.is_a?(Crystal::Var)
 
-      frame.lookup(part.name).try(&.assignments.each { |assignment| collect(tracer, assignment.value, assignment.frame, traced, seen, depth + 1) })
+      frame.find_variable(part.name).try(&.assignments.each { |assignment| collect(tracer, assignment.value, assignment.scope, traced, seen, depth + 1) })
     end
   end
 
@@ -84,7 +84,7 @@ module Ameba::Security::Support::PathChecks
     collector.nodes
   end
 
-  private def checked?(traced : Array(Traced), call : Crystal::Call?, scope : Flow::Frame) : Bool
+  private def checked?(traced : Array(Traced), call : Crystal::Call?, scope : AST::Scope) : Bool
     expansions = expansions(scope.node)
     checks = Flow::ValueChecks.new(scope.node) { |form| expansions[form]? || Array(String).new }
     seeds = Set(String).new
@@ -102,7 +102,7 @@ module Ameba::Security::Support::PathChecks
     found
   end
 
-  private def rooted?(argument : Crystal::ASTNode, frame : Flow::Frame, traced : Array(Traced)) : Bool
+  private def rooted?(argument : Crystal::ASTNode, frame : AST::Scope, traced : Array(Traced)) : Bool
     traced.any? do |entry|
       expansion = entry.node
       rooted_expansion?(expansion) && !whole?(argument, frame, expansion, 0)
@@ -117,14 +117,14 @@ module Ameba::Security::Support::PathChecks
     node.is_a?(Crystal::StringLiteral) && node.value == ROOT_FOLDER
   end
 
-  private def whole?(node : Crystal::ASTNode, frame : Flow::Frame, expansion : Crystal::ASTNode, depth : Int32) : Bool
+  private def whole?(node : Crystal::ASTNode, frame : AST::Scope, expansion : Crystal::ASTNode, depth : Int32) : Bool
     return false if depth > MAX_DEPTH
     return true if node.same?(expansion)
 
     case node
     when Crystal::Var
       assignments = frame.assignments(node.name)
-      !assignments.empty? && assignments.all? { |assignment| whole?(assignment.value, assignment.frame, expansion, depth + 1) }
+      !assignments.empty? && assignments.all? { |assignment| whole?(assignment.value, assignment.scope, expansion, depth + 1) }
     when Crystal::Call
       node.args.empty? && node.name.in?(PASS_THROUGH) && !!node.obj.try { |obj| whole?(obj, frame, expansion, depth + 1) }
     else false

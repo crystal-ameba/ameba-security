@@ -86,14 +86,14 @@ module Ameba::Rule::Security
       super || non_production_file?(source)
     end
 
-    def test(source, node : Crystal::Or, frame : Flow::Frame)
+    def test(source, node : Crystal::Or, frame : AST::Scope)
       return unless secret_read?(node.left, frame, 0)
       return unless confidence = or_confidence(node, frame)
 
       report_guarded(source, node, confidence, frame)
     end
 
-    def test(source, node : Crystal::OpAssign, frame : Flow::Frame)
+    def test(source, node : Crystal::OpAssign, frame : AST::Scope)
       return unless node.op == OR_ASSIGN
       return unless secret_variable?(node.target, frame, 0)
       return unless literal?(node.value, frame)
@@ -101,14 +101,14 @@ module Ameba::Rule::Security
       report_guarded(source, node, Confidence::High, frame)
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       return unless secret_fetch?(node, frame)
       return unless confidence = fetch_confidence(node, frame)
 
       report_guarded(source, node, confidence, frame)
     end
 
-    private def report_guarded(source : Source, node : Crystal::ASTNode, confidence : Confidence, frame : Flow::Frame) : Nil
+    private def report_guarded(source : Source, node : Crystal::ASTNode, confidence : Confidence, frame : AST::Scope) : Nil
       names = env_names(node, frame, 0)
       confidence = confidence.lower if environment_guarded?(node, frame)
       confidence = confidence.try(&.lower) if names.any? { |name| service_matcher.qualified?(name) }
@@ -118,7 +118,7 @@ module Ameba::Rule::Security
       report(source, node, MSG, confidence)
     end
 
-    private def env_names(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Array(String)
+    private def env_names(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Array(String)
       return Array(String).new if depth > MAX_DEPTH
 
       case node
@@ -130,7 +130,7 @@ module Ameba::Rule::Security
         name = string_value(node.args.first?) if env_read?(node, frame)
         name ? [name] : Array(String).new
       when Crystal::Var, Crystal::InstanceVar
-        frame.assignments(node.name).flat_map { |assignment| env_names(assignment.value, assignment.frame, depth + 1) }
+        frame.assignments(node.name).flat_map { |assignment| env_names(assignment.value, assignment.scope, depth + 1) }
       else
         Array(String).new
       end
@@ -146,7 +146,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def env_read?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def env_read?(call : Crystal::Call, frame : AST::Scope) : Bool
       call.name.in?(OPTIONAL_READ, FETCH) && env?(call.obj, frame)
     end
 
@@ -155,14 +155,14 @@ module Ameba::Rule::Security
       non_production_file_names.any? { |name| name.downcase == stem }
     end
 
-    private def or_confidence(node : Crystal::Or, frame : Flow::Frame) : Confidence?
+    private def or_confidence(node : Crystal::Or, frame : AST::Scope) : Confidence?
       right = node.right
       return Confidence::High if literal?(right, frame) && !node.left.is_a?(Crystal::Or)
 
       trailing_confidence(right, frame)
     end
 
-    private def fetch_confidence(call : Crystal::Call, frame : Flow::Frame) : Confidence?
+    private def fetch_confidence(call : Crystal::Call, frame : AST::Scope) : Confidence?
       fallback = call.args[1]? || call.block.try(&.body)
       return unless fallback
       return Confidence::High if literal?(fallback, frame)
@@ -170,7 +170,7 @@ module Ameba::Rule::Security
       trailing_confidence(fallback, frame)
     end
 
-    private def secret_read?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def secret_read?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
@@ -180,25 +180,25 @@ module Ameba::Rule::Security
       end
     end
 
-    private def secret_optional_read?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def secret_optional_read?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && node.name == OPTIONAL_READ && env?(node.obj, frame)
 
       secret_name?(string_value(node.args.first?))
     end
 
-    private def secret_variable?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def secret_variable?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       return false unless node.is_a?(Crystal::Var | Crystal::InstanceVar)
 
-      frame.assignments(node.name).any? { |assignment| secret_read?(assignment.value, assignment.frame, depth + 1) }
+      frame.assignments(node.name).any? { |assignment| secret_read?(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def secret_fetch?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def secret_fetch?(call : Crystal::Call, frame : AST::Scope) : Bool
       return false unless call.name == FETCH && env?(call.obj, frame)
 
       secret_name?(string_value(call.args.first?))
     end
 
-    private def env?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+    private def env?(node : Crystal::ASTNode?, frame : AST::Scope) : Bool
       Flow.constant_named?(node, ENV_NAME, frame)
     end
 
@@ -210,13 +210,13 @@ module Ameba::Rule::Security
       !name.nil? && matcher.secret?(name)
     end
 
-    private def literal?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def literal?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless value = literal_text(node, frame)
 
       !value.empty? && value.to_f64?.nil? && !value.in?(SWITCH_VALUES) && !allowed_literals.includes?(value)
     end
 
-    private def literal_text(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : String?
+    private def literal_text(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32 = 0) : String?
       return if depth > MAX_DEPTH
 
       case value = frame.constants.resolve(node)
@@ -229,16 +229,16 @@ module Ameba::Rule::Security
       end
     end
 
-    private def interpolated_text(node : Crystal::StringInterpolation, frame : Flow::Frame, depth : Int32) : String?
+    private def interpolated_text(node : Crystal::StringInterpolation, frame : AST::Scope, depth : Int32) : String?
       parts = node.expressions.map { |part| literal_text(part, frame, depth + 1) || constant_placeholder(part, frame) }
       parts.all? ? parts.join : nil
     end
 
-    private def constant_placeholder(node : Crystal::ASTNode, frame : Flow::Frame) : String?
+    private def constant_placeholder(node : Crystal::ASTNode, frame : AST::Scope) : String?
       CONSTANT_PLACEHOLDER if Flow.constant?(node, frame)
     end
 
-    private def concatenated_text(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : String?
+    private def concatenated_text(call : Crystal::Call, frame : AST::Scope, depth : Int32) : String?
       return unless Flow.concatenation?(call) && call.name == CONCATENATION
 
       left = literal_text(call.obj.as(Crystal::ASTNode), frame, depth + 1) || return
@@ -246,7 +246,7 @@ module Ameba::Rule::Security
       left + right
     end
 
-    private def trailing_confidence(node : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
+    private def trailing_confidence(node : Crystal::ASTNode, frame : AST::Scope) : Confidence?
       case node
       when Crystal::Or
         trailing_confidence(node.right, frame)
@@ -259,14 +259,14 @@ module Ameba::Rule::Security
       end
     end
 
-    private def branch_confidence(node : Crystal::If | Crystal::Unless, frame : Flow::Frame) : Confidence?
+    private def branch_confidence(node : Crystal::If | Crystal::Unless, frame : AST::Scope) : Confidence?
       confidence = [node.then, node.else].compact_map { |arm| trailing_confidence(arm, frame) }.max?
       return confidence unless environment_condition?(node.cond, frame)
 
       confidence.try(&.lower)
     end
 
-    private def environment_guarded?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def environment_guarded?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       chain = frame.ancestors + [node]
       chain.each_with_index.any? do |ancestor, index|
         branch = chain[index + 1]?
@@ -274,7 +274,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def guarded_branch?(ancestor : Crystal::ASTNode, branch : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def guarded_branch?(ancestor : Crystal::ASTNode, branch : Crystal::ASTNode, frame : AST::Scope) : Bool
       case ancestor
       when Crystal::If, Crystal::Unless
         !ancestor.cond.same?(branch) && environment_condition?(ancestor.cond, frame)
@@ -286,7 +286,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def environment_condition?(condition : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def environment_condition?(condition : Crystal::ASTNode, frame : AST::Scope) : Bool
       scan = EnvironmentScan.new(environment_predicates, frame)
       condition.accept(scan)
       scan.found?
@@ -295,7 +295,7 @@ module Ameba::Rule::Security
     private class EnvironmentScan < Crystal::Visitor
       getter? found = false
 
-      def initialize(@predicates : Array(String), @frame : Flow::Frame)
+      def initialize(@predicates : Array(String), @frame : AST::Scope)
       end
 
       def visit(node : Crystal::Call)

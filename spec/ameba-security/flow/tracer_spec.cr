@@ -21,7 +21,7 @@ module Ameba::Security::Flow
     def initialize(@text : String)
     end
 
-    def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+    def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       @count += 1 if node.to_s == @text
       false
     end
@@ -294,7 +294,7 @@ module Ameba::Security::Flow
         origin_of("sink(Hash(String, Int32).from_json(params[\"b\"]))").should eq "params[\"b\"]"
         origin_of("sink(Array(Array(String)).from_json(params[\"b\"]))").should eq "params[\"b\"]"
         origin_of("sink(Array(Int64).from_json(params[\"b\"]))").should be_nil
-        origin_of("sink(Repository(String).lookup(params[\"b\"]))").should be_nil
+        origin_of("sink(Repository(String).find_variable(params[\"b\"]))").should be_nil
       end
 
       it "follows arguments of propagating methods" do

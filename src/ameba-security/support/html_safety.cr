@@ -5,11 +5,11 @@ module Ameba::Security::Support::SanitizePolicy
   PROCESS_METHOD = "process"
   MAX_HOPS       = 8
 
-  def self.output?(node : Crystal::ASTNode, frame : Flow::Frame, instance_names : Set(String) = Set(String).new) : Bool
+  def self.output?(node : Crystal::ASTNode, frame : AST::Scope, instance_names : Set(String) = Set(String).new) : Bool
     node.is_a?(Crystal::Call) && node.name == PROCESS_METHOD && policy?(node.obj, frame, instance_names, 0)
   end
 
-  def self.policy?(node : Crystal::ASTNode?, frame : Flow::Frame, instance_names : Set(String) = Set(String).new, depth : Int32 = 0) : Bool
+  def self.policy?(node : Crystal::ASTNode?, frame : AST::Scope, instance_names : Set(String) = Set(String).new, depth : Int32 = 0) : Bool
     return false if node.nil? || depth > MAX_HOPS
 
     case node
@@ -21,20 +21,20 @@ module Ameba::Security::Support::SanitizePolicy
     end
   end
 
-  private def self.namespace?(path : Crystal::Path, frame : Flow::Frame) : Bool
+  private def self.namespace?(path : Crystal::Path, frame : AST::Scope) : Bool
     frame.constants.canonical(path).try(&.first?) == NAMESPACE
   end
 
-  private def self.constant_policy?(path : Crystal::Path, frame : Flow::Frame, instance_names : Set(String), depth : Int32) : Bool
+  private def self.constant_policy?(path : Crystal::Path, frame : AST::Scope, instance_names : Set(String), depth : Int32) : Bool
     value = frame.constants.resolve(path)
     !value.same?(path) && policy?(value, frame, instance_names, depth + 1)
   end
 
-  private def self.variable_policy?(node : Crystal::Var | Crystal::InstanceVar, frame : Flow::Frame, instance_names : Set(String), depth : Int32) : Bool
+  private def self.variable_policy?(node : Crystal::Var | Crystal::InstanceVar, frame : AST::Scope, instance_names : Set(String), depth : Int32) : Bool
     assignments = frame.assignments(node.name)
     return false if assignments.empty?
 
-    assignments.all? { |assignment| policy?(assignment.value, assignment.frame, instance_names, depth + 1) }
+    assignments.all? { |assignment| policy?(assignment.value, assignment.scope, instance_names, depth + 1) }
   end
 
   class PolicyAwareSet < Flow::CallPatternSet
@@ -46,7 +46,7 @@ module Ameba::Security::Support::SanitizePolicy
       @inner.matches?(node)
     end
 
-    def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       @inner.matches?(node, frame) || SanitizePolicy.output?(node, frame)
     end
   end
@@ -90,7 +90,7 @@ module Ameba::Security::Support::HtmlSafety
 
   record RequestFinding, confidence : Confidence, direct : Bool, escaped : Bool
 
-  def self.raw_request_member?(origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
+  def self.raw_request_member?(origin : Crystal::ASTNode, frame : AST::Scope) : Bool
     node = origin
     while node.is_a?(Crystal::Call) && (receiver = node.obj)
       return node.name.in?(RAW_REQUEST_MEMBERS) if Flow::Roots.request?(receiver, frame)
@@ -106,11 +106,11 @@ module Ameba::Security::Support::HtmlSafety
       super()
     end
 
-    def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       @inner.matches?(node, frame) || HtmlSafety.raw_request_member?(node, frame) || visitor_header?(node, frame)
     end
 
-    private def visitor_header?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def visitor_header?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && node.name.in?(HEADER_LOOKUPS)
       return false if node.block || node.block_arg
 
@@ -125,7 +125,7 @@ module Ameba::Security::Support::HtmlSafety
     end
 
     # A request in a variable can be one of a list, sent by somebody else.
-    private def own_request?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+    private def own_request?(node : Crystal::ASTNode?, frame : AST::Scope) : Bool
       node.is_a?(Crystal::Call) && node.name == Flow::Roots::REQUEST_MEMBER && Flow::Roots.request?(node, frame)
     end
   end
@@ -147,7 +147,7 @@ module Ameba::Security::Support::HtmlSafety
   @[YAML::Field(ignore: true)]
   private getter script_tracer : Flow::Tracer { Flow::Tracer.new(request_sources, sanitizer_patterns) }
 
-  protected def request_finding(expression : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : RequestFinding?
+  protected def request_finding(expression : Crystal::ASTNode, frame : AST::Scope, script : Bool = false) : RequestFinding?
     return if encoded_for_html?(expression, frame, script)
 
     reach = (script ? script_tracer : html_tracer).reach(expression, frame)
@@ -161,13 +161,13 @@ module Ameba::Security::Support::HtmlSafety
     RequestFinding.new(level, reach.direct, escaped)
   end
 
-  protected def html_safe?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool = false) : Bool
+  protected def html_safe?(node : Crystal::ASTNode, frame : AST::Scope, script : Bool = false) : Bool
     return true if encoded_for_html?(node, frame, script)
 
-    html_safe?(node, frame, script, Set(Flow::Binding).new)
+    html_safe?(node, frame, script, Set(AST::Variable).new)
   end
 
-  protected def escaped_for_script?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+  protected def escaped_for_script?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
     html_safe?(node, frame, false) && !html_safe?(node, frame, true)
   end
 
@@ -179,7 +179,7 @@ module Ameba::Security::Support::HtmlSafety
     end
   end
 
-  private def hard_to_exploit?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+  private def hard_to_exploit?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Bool
     # The tracer returns the first request data, so a raw path would hide a parameter printed after it.
     printed = HtmlSafety.raw_request_member?(origin, frame) ? Flow.opened_pieces(expression, frame) : [{expression, frame}]
     tracer = Flow::Tracer.new(request_sources, VisitorDataSet.new(script ? sanitizer_patterns : html_stops))
@@ -189,7 +189,7 @@ module Ameba::Security::Support::HtmlSafety
     end
   end
 
-  private def whole_parameters?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : Flow::Frame) : Bool
+  private def whole_parameters?(expression : Crystal::ASTNode, origin : Crystal::ASTNode, frame : AST::Scope) : Bool
     node = strip_pass_through(origin)
     return false unless node.is_a?(Crystal::Call) && node.args.empty? && strip_pass_through(expression).same?(node)
 
@@ -200,22 +200,22 @@ module Ameba::Security::Support::HtmlSafety
     node.name == QUERY_MEMBER && receiver.is_a?(Crystal::Call) && receiver.name == PARAMETERS_MEMBER
   end
 
-  private def encoded_for_html?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
-    !script && encoded_set?(node, frame, Set(Flow::Binding).new)
+  private def encoded_for_html?(node : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Bool
+    !script && encoded_set?(node, frame, Set(AST::Variable).new)
   end
 
-  private def encoded_set?(node : Crystal::ASTNode, frame : Flow::Frame, visited : Set(Flow::Binding)) : Bool
+  private def encoded_set?(node : Crystal::ASTNode, frame : AST::Scope, visited : Set(AST::Variable)) : Bool
     case node
     when Crystal::Call then context_parameters?(node, frame) || encoded_copy?(node, frame, visited)
     when Crystal::Var
-      every_assignment?(node, frame, visited) { |assignment| encoded_set?(assignment.value, assignment.frame, visited) }
+      every_assignment?(node, frame, visited) { |assignment| encoded_set?(assignment.value, assignment.scope, visited) }
     else
       false
     end
   end
 
   # Only the context surely holds the request of the standard library: Marten prints its `query_params` as raw text.
-  private def context_parameters?(call : Crystal::Call, frame : Flow::Frame) : Bool
+  private def context_parameters?(call : Crystal::Call, frame : AST::Scope) : Bool
     member = call.obj
     return false unless call.args.empty? && member.is_a?(Crystal::Call)
     return false unless (context = member.obj) && Flow::Roots.context?(context, frame)
@@ -227,7 +227,7 @@ module Ameba::Security::Support::HtmlSafety
     end
   end
 
-  private def encoded_copy?(call : Crystal::Call, frame : Flow::Frame, visited : Set(Flow::Binding)) : Bool
+  private def encoded_copy?(call : Crystal::Call, frame : AST::Scope, visited : Set(AST::Variable)) : Bool
     receiver = call.obj
     return false unless receiver && call.args.empty? && call.name.in?(SET_COPIES)
 
@@ -241,7 +241,7 @@ module Ameba::Security::Support::HtmlSafety
     node
   end
 
-  private def html_safe?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+  private def html_safe?(node : Crystal::ASTNode, frame : AST::Scope, script : Bool, visited : Set(AST::Variable)) : Bool
     return true if neutral_value?(node, frame, script)
 
     case node
@@ -256,27 +256,27 @@ module Ameba::Security::Support::HtmlSafety
     end
   end
 
-  private def safe_fallback?(node : Crystal::Or, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+  private def safe_fallback?(node : Crystal::Or, frame : AST::Scope, script : Bool, visited : Set(AST::Variable)) : Bool
     return false if nilable_value?(node.left, frame, script)
 
     html_safe?(node.left, frame, script, visited) && html_safe?(node.right, frame, script, visited)
   end
 
-  private def nilable_value?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+  private def nilable_value?(node : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Bool
     predicate?(node) && !known_value?(node, frame, script)
   end
 
-  private def neutral_value?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+  private def neutral_value?(node : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Bool
     known_value?(node, frame, script) || predicate?(node)
   end
 
-  private def known_value?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+  private def known_value?(node : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Bool
     return true if helper_call?(node, frame, script) || Flow.constant?(node, frame) || Flow::Tracer.neutral?(node)
 
     safe_name?(node) || constant_lookup?(node, frame)
   end
 
-  private def helper_call?(node : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Bool
+  private def helper_call?(node : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Bool
     return false unless node.is_a?(Crystal::Call)
     return true if sanitizer_patterns.matches?(node, frame) || route_helper?(node)
 
@@ -287,19 +287,19 @@ module Ameba::Security::Support::HtmlSafety
     call.obj.nil? && route_helper_suffixes.any? { |suffix| call.name.ends_with?(suffix) }
   end
 
-  private def safe_call_result?(call : Crystal::Call, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
+  private def safe_call_result?(call : Crystal::Call, frame : AST::Scope, script : Bool, visited : Set(AST::Variable)) : Bool
     receiver = call.obj
     return false unless receiver && pass_through?(call)
 
     call.args.all? { |argument| Flow.constant?(argument, frame) } && html_safe?(receiver, frame, script, visited)
   end
 
-  private def safe_variable?(var : Crystal::Var, frame : Flow::Frame, script : Bool, visited : Set(Flow::Binding)) : Bool
-    every_assignment?(var, frame, visited) { |assignment| html_safe?(assignment.value, assignment.frame, script, visited) }
+  private def safe_variable?(var : Crystal::Var, frame : AST::Scope, script : Bool, visited : Set(AST::Variable)) : Bool
+    every_assignment?(var, frame, visited) { |assignment| html_safe?(assignment.value, assignment.scope, script, visited) }
   end
 
-  private def every_assignment?(var : Crystal::Var, frame : Flow::Frame, visited : Set(Flow::Binding), & : Flow::Assignment -> Bool) : Bool
-    binding = frame.lookup(var.name)
+  private def every_assignment?(var : Crystal::Var, frame : AST::Scope, visited : Set(AST::Variable), & : AST::Assignment -> Bool) : Bool
+    binding = frame.find_variable(var.name)
     return false unless binding && binding.kind.local? && visited.add?(binding)
 
     binding.assignments.present? && binding.assignments.all? { |assignment| yield assignment }
@@ -314,7 +314,7 @@ module Ameba::Security::Support::HtmlSafety
     node.is_a?(Crystal::Call) && node.name.ends_with?(PREDICATE_SUFFIX) && !node.name.in?(VALUE_GETTERS)
   end
 
-  private def constant_lookup?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+  private def constant_lookup?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
     node.is_a?(Crystal::Call) && node.obj.is_a?(Crystal::Path) && node.args.all? { |argument| Flow.constant?(argument, frame) }
   end
 

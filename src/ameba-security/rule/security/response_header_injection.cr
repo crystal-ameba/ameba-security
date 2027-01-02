@@ -95,11 +95,11 @@ module Ameba::Rule::Security
       )
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       writes(node, frame).each { |write| check(source, node, write, frame) }
     end
 
-    private def writes(call : Crystal::Call, frame : Flow::Frame) : Array(Support::HeaderWrites::Write)
+    private def writes(call : Crystal::Call, frame : AST::Scope) : Array(Support::HeaderWrites::Write)
       return Support::HeaderWrites.of(call, frame) unless call.name == CONTENT_TYPE_SETTER
 
       receiver = call.obj
@@ -109,7 +109,7 @@ module Ameba::Rule::Security
       [Support::HeaderWrites::Write.new(Crystal::StringLiteral.new(CONTENT_TYPE), value)]
     end
 
-    private def check(source : Source, call : Crystal::Call, write : Support::HeaderWrites::Write, frame : Flow::Frame) : Nil
+    private def check(source : Source, call : Crystal::Call, write : Support::HeaderWrites::Write, frame : AST::Scope) : Nil
       return unless name = write.text(frame)
       return if left_to_other_rules?(name.downcase)
 
@@ -151,13 +151,13 @@ module Ameba::Rule::Security
       headers.any? { |header| header.compare(name, case_insensitive: true) == 0 }
     end
 
-    private def unencoded_file_name?(name : String, value : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def unencoded_file_name?(name : String, value : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless name.downcase == DISPOSITION && Flow.composed?(value)
 
       Flow.pieces(value).any? { |piece| !Flow.constant?(piece, frame) && !harmless?(piece, frame, 0) }
     end
 
-    private def harmless?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def harmless?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
       return true if sanitizer_patterns.matches?(node, frame) || Flow::Tracer.neutral?(node) || Flow.constant?(node, frame)
 
@@ -169,7 +169,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def time_value?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def time_value?(call : Crystal::Call, frame : AST::Scope) : Bool
       return true if HTTP_TIME_FORMATTER.matches?(call, frame)
       return true if call.name.in?(TIME_FORMATTERS) && !call.obj.nil?
       return true if call.name == TIME_FORMAT_METHOD && call.args.first?.is_a?(Crystal::StringLiteral)
@@ -177,7 +177,7 @@ module Ameba::Rule::Security
       time_constructor_chain?(call, frame)
     end
 
-    private def time_constructor_chain?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def time_constructor_chain?(call : Crystal::Call, frame : AST::Scope) : Bool
       current = call
       while (receiver = current.obj).is_a?(Crystal::Call)
         current = receiver
@@ -189,12 +189,12 @@ module Ameba::Rule::Security
       call.name.in?(UNWRAPPED_METHODS) && !call.obj.nil?
     end
 
-    private def harmless_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
+    private def harmless_variable?(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : Bool
       assignments = frame.assignments(variable.name)
-      !assignments.empty? && assignments.all? { |assignment| harmless?(assignment.value, assignment.frame, depth + 1) }
+      !assignments.empty? && assignments.all? { |assignment| harmless?(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def checked?(value : Crystal::ASTNode, origin : Crystal::ASTNode?, call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def checked?(value : Crystal::ASTNode, origin : Crystal::ASTNode?, call : Crystal::Call, frame : AST::Scope) : Bool
       checks = Flow::ValueChecks.new(frame.unit.node)
       seeds = Set(String).new
       ([value, origin].compact + Flow.pieces(value)).each { |node| seeds.concat(checks.seeds(node, frame)) }

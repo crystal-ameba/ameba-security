@@ -100,7 +100,7 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter text_tracer : Flow::Tracer { tracer(TextSource.new) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       return unless size = size_argument(node, frame)
       return unless confidence = confidence_for(node, size, frame)
       return if bounded?(node, size, frame)
@@ -108,13 +108,13 @@ module Ameba::Rule::Security
       report(source, node, confidence.medium? ? MSG : MSG_MAY, confidence)
     end
 
-    private def size_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+    private def size_argument(call : Crystal::Call, frame : AST::Scope) : Crystal::ASTNode?
       return unless allocation?(call, frame)
 
       call.args.first?
     end
 
-    private def allocation?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def allocation?(call : Crystal::Call, frame : AST::Scope) : Bool
       return true if extra_sink_patterns.matches?(call, frame)
 
       type = type_name(call.obj, frame)
@@ -132,12 +132,12 @@ module Ameba::Rule::Security
       call.args.size == 1 || (type == ARRAY_TYPE && call.args.size == 2)
     end
 
-    private def type_name(node : Crystal::ASTNode?, frame : Flow::Frame) : String?
+    private def type_name(node : Crystal::ASTNode?, frame : AST::Scope) : String?
       target = node.is_a?(Crystal::Generic) ? node.name : node
       ALLOCATION_TYPES.find { |name| Flow.constant_named?(target, name, frame) }
     end
 
-    private def confidence_for(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Confidence?
+    private def confidence_for(call : Crystal::Call, size : Crystal::ASTNode, frame : AST::Scope) : Confidence?
       return if narrow_tracer.origin(size, frame)
 
       wire = wire_tracer.origin(size, frame)
@@ -154,13 +154,13 @@ module Ameba::Rule::Security
       Flow::Tracer.new(sources.to_a.map(&.as(Flow::TaintSource)), SANITIZERS, NEUTRAL_METHODS)
     end
 
-    private def parameter?(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def parameter?(call : Crystal::Call, size : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false if type_name(call.obj, frame) == ARRAY_TYPE
 
-      size.is_a?(Crystal::Var) && frame.lookup(size.name).try(&.kind.parameter?) == true
+      size.is_a?(Crystal::Var) && frame.find_variable(size.name).try(&.kind.parameter?) == true
     end
 
-    private def fills_buffer?(call : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def fills_buffer?(call : Crystal::Call, size : Crystal::ASTNode, frame : AST::Scope) : Bool
       names = collect(size).variables
       block = call.block
       return fills?(block.body, names) if block
@@ -172,16 +172,16 @@ module Ameba::Rule::Security
       fills?(statement, names)
     end
 
-    private def untrusted_variable?(var : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def untrusted_variable?(var : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless var.is_a?(Crystal::Var)
 
-      binding = frame.lookup(var.name)
+      binding = frame.find_variable(var.name)
       return false unless binding && (binding.kind.local? || binding.kind.parameter?)
 
-      binding.assignments.any? { |assignment| !derived_from_collection?(assignment.value, assignment.frame) }
+      binding.assignments.any? { |assignment| !derived_from_collection?(assignment.value, assignment.scope) }
     end
 
-    private def derived_from_collection?(value : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def derived_from_collection?(value : Crystal::ASTNode, frame : AST::Scope) : Bool
       return true if Flow.constant?(value, frame) || SANITIZERS.matches?(value, frame) || value.is_a?(Crystal::InstanceVar)
       return false unless value.is_a?(Crystal::Call)
       return true if value.name.in?(SIZE_METHODS)
@@ -196,7 +196,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def next_statement(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+    private def next_statement(call : Crystal::Call, frame : AST::Scope) : Crystal::ASTNode?
       enclosing = frame.enclosing
       index = enclosing.rindex(&.is_a?(Crystal::Expressions))
       return unless index
@@ -209,7 +209,7 @@ module Ameba::Rule::Security
       position.try { |found| statements[found + 1]? }
     end
 
-    private def assigned_name(frame : Flow::Frame) : String?
+    private def assigned_name(frame : AST::Scope) : String?
       case assign = frame.enclosing.last?
       when Crystal::Assign
         target = assign.target
@@ -217,24 +217,24 @@ module Ameba::Rule::Security
       end
     end
 
-    private def bounded?(allocation : Crystal::Call, size : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def bounded?(allocation : Crystal::Call, size : Crystal::ASTNode, frame : AST::Scope) : Bool
       forms = SizeForms.new(Set(String).new, Set{size.to_s})
       expand_variables(size, frame, forms)
       collect(frame.unit.node).calls.any? { |call| bound_check?(call, forms, allocation, frame) }
     end
 
-    private def expand_variables(node : Crystal::ASTNode, frame : Flow::Frame, forms : SizeForms) : Nil
+    private def expand_variables(node : Crystal::ASTNode, frame : AST::Scope, forms : SizeForms) : Nil
       collect(node).variables.each do |name|
         next unless forms.variables.add?(name)
 
-        frame.lookup(name).try(&.assignments.each do |assignment|
+        frame.find_variable(name).try(&.assignments.each do |assignment|
           forms.texts << assignment.value.to_s
-          expand_variables(assignment.value, assignment.frame, forms)
+          expand_variables(assignment.value, assignment.scope, forms)
         end)
       end
     end
 
-    private def bound_check?(call : Crystal::Call, forms : SizeForms, allocation : Crystal::Call, frame : Flow::Frame) : Bool
+    private def bound_check?(call : Crystal::Call, forms : SizeForms, allocation : Crystal::Call, frame : AST::Scope) : Bool
       return false unless call.name.in?(COMPARISONS) || call.name == MEMBERSHIP
       return false unless guards?(call, allocation, frame)
 
@@ -246,7 +246,7 @@ module Ameba::Rule::Security
       limits.size < operands.size && limits.none? { |limit| trivial_limit?(limit) }
     end
 
-    private def guards?(check : Crystal::Call, allocation : Crystal::Call, frame : Flow::Frame) : Bool
+    private def guards?(check : Crystal::Call, allocation : Crystal::Call, frame : AST::Scope) : Bool
       return true if precedes?(check, allocation)
 
       frame.ancestors.any? do |ancestor|
@@ -315,13 +315,13 @@ module Ameba::Rule::Security
       def initialize(@read_methods : Array(String), @integers : Array(String))
       end
 
-      def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
         return false unless node.is_a?(Crystal::Call)
 
         node.name.in?(@read_methods) || binary_read?(node, frame)
       end
 
-      private def binary_read?(call : Crystal::Call, frame : Flow::Frame) : Bool
+      private def binary_read?(call : Crystal::Call, frame : AST::Scope) : Bool
         case call.name
         when READ_BYTES     then integer?(call.args.first?, frame)
         when DECODE_METHOD  then integer?(call.args.first?, frame) && byte_format?(call.obj, frame)
@@ -330,17 +330,17 @@ module Ameba::Rule::Security
         end
       end
 
-      private def integer?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+      private def integer?(node : Crystal::ASTNode?, frame : AST::Scope) : Bool
         @integers.any? { |name| Flow.constant_named?(node, name, frame) }
       end
 
-      private def byte_format?(node : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+      private def byte_format?(node : Crystal::ASTNode?, frame : AST::Scope) : Bool
         BYTE_FORMATS.any? { |name| Flow.constant_named?(node, name, frame) }
       end
     end
 
     private class TextSource < Flow::TaintSource
-      def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
         node.is_a?(Crystal::Call) && node.name.in?(TEXT_READS)
       end
     end

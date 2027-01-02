@@ -1,7 +1,7 @@
 require "../../spec_helper"
 
-private def sink_binding(code : String, name : String) : Flow::Binding?
-  frame_at_sink(code).lookup(name)
+private def sink_binding(code : String, name : String) : Ameba::AST::Variable?
+  frame_at_sink(code).find_variable(name)
 end
 
 private def overwritten_at_sink?(code : String) : Bool?
@@ -10,7 +10,7 @@ private def overwritten_at_sink?(code : String) : Bool?
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
     argument = node.args.first
-    result = frame.lookup(argument.to_s).try(&.overwritten_before?(argument))
+    result = frame.find_variable(argument.to_s).try(&.overwritten_before?(argument))
   end
   result
 end
@@ -25,12 +25,12 @@ module Ameba::Security::Flow
 
     getter names = Array(String).new
 
-    def on_node(node : Crystal::Call, frame : Frame) : Nil
+    def on_node(node : Crystal::Call, frame : AST::Scope) : Nil
       names << node.name
     end
   end
 
-  describe Frame do
+  describe AST::Scope do
     describe "assignments" do
       it "records plain assignments" do
         sink_values("x = 1\nx = 2\nsink", "x").should eq %w[1 2]
@@ -144,7 +144,7 @@ module Ameba::Security::Flow
       it "declares parameters" do
         frame = frame_at_sink("def run(a, *rest, b = 1, &block)\n  sink\nend")
         %w[a rest b block].each do |name|
-          frame.lookup(name).should_not(be_nil).kind.parameter?.should be_true
+          frame.find_variable(name).should_not(be_nil).kind.parameter?.should be_true
         end
       end
 
@@ -158,7 +158,7 @@ module Ameba::Security::Flow
         "an argument with an outer name" => "def run(with a)\n  sink\nend",
       }.each do |slot, code|
         it "declares #{slot} as a parameter" do
-          frame_at_sink(code).lookup("a").should_not(be_nil).kind.parameter?.should be_true
+          frame_at_sink(code).find_variable("a").should_not(be_nil).kind.parameter?.should be_true
         end
       end
 
@@ -167,7 +167,7 @@ module Ameba::Security::Flow
       end
 
       it "does not see the outer scope" do
-        frame_at_sink("x = 1\ndef run\n  sink\nend").lookup("x").should be_nil
+        frame_at_sink("x = 1\ndef run\n  sink\nend").find_variable("x").should be_nil
       end
 
       it "does not share names between defs" do
@@ -262,7 +262,7 @@ module Ameba::Security::Flow
       it "remembers the frame of an assignment made in a block" do
         code = "x = 1\n[1].each { |i| x = i }\nsink"
         assignment = sink_binding(code, "x").should_not(be_nil).assignments.last
-        assignment.frame.lookup("i").should_not be_nil
+        assignment.scope.find_variable("i").should_not be_nil
       end
     end
 
@@ -445,13 +445,13 @@ module Ameba::Security::Flow
     it "gives the frame of a method that is walked on its own" do
       definition = Crystal::Parser.new("def token(user)\n  claims = {a: 1}\n  claims\nend").parse.as(Crystal::Def)
       frame = Visitor.frame_of(definition).should_not be_nil
-      frame.lookup("user").should_not(be_nil).kind.parameter?.should be_true
+      frame.find_variable("user").should_not(be_nil).kind.parameter?.should be_true
       frame.assignments("claims").map(&.value.to_s).should eq ["{a: 1}"]
       Visitor.frame_of(Crystal::Parser.new("def empty(user)\nend").parse.as(Crystal::Def)).should_not be_nil
     end
 
     it "passes the enclosing frame to calls" do
-      frames = Array(Frame).new
+      frames = Array(AST::Scope).new
       visit_flow("foo\n[1].each { bar }") do |node, frame|
         frames << frame if node.is_a?(Crystal::Call) && node.name.in?("foo", "bar")
       end

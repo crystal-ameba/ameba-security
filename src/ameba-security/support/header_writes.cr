@@ -6,13 +6,13 @@ module Ameba::Security::Support
     MAX_DEPTH      = 8
 
     record Write, name : Crystal::ASTNode, value : Crystal::ASTNode do
-      def text(frame : Flow::Frame) : String?
+      def text(frame : AST::Scope) : String?
         resolved = frame.constants.resolve(name)
         resolved.value if resolved.is_a?(Crystal::StringLiteral)
       end
     end
 
-    def self.of(call : Crystal::Call, frame : Flow::Frame) : Array(Write)
+    def self.of(call : Crystal::Call, frame : AST::Scope) : Array(Write)
       receiver = call.obj
       return Array(Write).new unless receiver && headers?(receiver, frame, 0)
 
@@ -23,7 +23,7 @@ module Ameba::Security::Support
       end
     end
 
-    def self.headers?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    def self.headers?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
@@ -34,14 +34,14 @@ module Ameba::Security::Support
       end
     end
 
-    private def self.headers_call?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def self.headers_call?(call : Crystal::Call, frame : AST::Scope) : Bool
       receiver = call.obj
       call.name == HEADERS && call.args.empty? && !receiver.nil? && Flow::Roots.response?(receiver, frame)
     end
 
-    private def self.headers_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
+    private def self.headers_variable?(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : Bool
       assignments = frame.assignments(variable.name)
-      !assignments.empty? && assignments.all? { |assignment| headers?(assignment.value, assignment.frame, depth + 1) }
+      !assignments.empty? && assignments.all? { |assignment| headers?(assignment.value, assignment.scope, depth + 1) }
     end
 
     private def self.single(call : Crystal::Call) : Array(Write)

@@ -63,7 +63,7 @@ module Ameba::Rule::Security
       def initialize(@rule : LowBcryptCost, @source : Source)
       end
 
-      def on_node(node : Crystal::ASTNode, frame : Flow::Frame) : Nil
+      def on_node(node : Crystal::ASTNode, frame : AST::Scope) : Nil
         return unless node.is_a?(Crystal::Call)
         return unless position = cost_position(node, frame)
         return unless argument = cost_argument(node, position)
@@ -72,7 +72,7 @@ module Ameba::Rule::Security
         @rule.report_cost(@source, argument, cost)
       end
 
-      private def cost_position(call : Crystal::Call, frame : Flow::Frame) : Int32?
+      private def cost_position(call : Crystal::Call, frame : AST::Scope) : Int32?
         COST_CALLS.find { |pattern, _| pattern.matches?(call, frame) }.try(&.last)
       end
 
@@ -81,7 +81,7 @@ module Ameba::Rule::Security
         named ? named.value : call.args[position]?
       end
 
-      private def literal_cost(argument : Crystal::ASTNode, frame : Flow::Frame) : Int64?
+      private def literal_cost(argument : Crystal::ASTNode, frame : AST::Scope) : Int64?
         literal = frame.constants.resolve(argument)
         literal.value.to_i64? if literal.is_a?(Crystal::NumberLiteral)
       end

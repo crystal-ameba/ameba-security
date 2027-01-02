@@ -53,7 +53,7 @@ module Ameba::Security::Flow
       @clean = Array(Int32).new
       @running = false
 
-      def initialize(@binding : Binding)
+      def initialize(@binding : AST::Variable)
         @first = @read = @unchecked = @binding.assignments.size
       end
 
@@ -75,7 +75,7 @@ module Ameba::Security::Flow
       end
 
       # The last assignment that replaced the old value for `node` with one that the block calls clean.
-      def last_clean(node : Crystal::ASTNode, & : Assignment -> Bool) : Int32?
+      def last_clean(node : Crystal::ASTNode, & : AST::Assignment -> Bool) : Int32?
         known = @clean.find { |index| @binding.assignments[index].replaces?(node) }
         return known if known
 
@@ -93,13 +93,13 @@ module Ameba::Security::Flow
     private record State,
       route : Route,
       depth : Int32 = 0,
-      visited : Set(Binding | Frame) = Set(Binding | Frame).new.compare_by_identity,
-      readings : Hash(Binding, Reading) = Hash(Binding, Reading).new do
+      visited : Set(AST::Variable | AST::Scope) = Set(AST::Variable | AST::Scope).new.compare_by_identity,
+      readings : Hash(AST::Variable, Reading) = Hash(AST::Variable, Reading).new do
       def deeper : State
         State.new(route, depth + 1, visited, readings)
       end
 
-      def reading(binding : Binding) : Reading
+      def reading(binding : AST::Variable) : Reading
         readings[binding] ||= Reading.new(binding)
       end
 
@@ -124,18 +124,18 @@ module Ameba::Security::Flow
     )
     end
 
-    def origin(node : Crystal::ASTNode, frame : Frame) : Crystal::ASTNode?
+    def origin(node : Crystal::ASTNode, frame : AST::Scope) : Crystal::ASTNode?
       trace(node, frame, State.new(Route::Direct))
     end
 
-    def reach(node : Crystal::ASTNode, frame : Frame) : Reach?
+    def reach(node : Crystal::ASTNode, frame : AST::Scope) : Reach?
       Route.each do |route|
         found = trace(node, frame, State.new(route))
         return Reach.new(found, route) if found
       end
     end
 
-    private def trace(node : Crystal::ASTNode, frame : Frame, state : State) : Crystal::ASTNode?
+    private def trace(node : Crystal::ASTNode, frame : AST::Scope, state : State) : Crystal::ASTNode?
       return if state.exhausted? || @sanitizers.matches?(node, frame) || neutral?(node)
       return node if @sources.any?(&.matches?(node, frame))
       return node if state.accepts_handed_in? && @sources.any?(&.handed_in?(node, frame))
@@ -148,15 +148,15 @@ module Ameba::Security::Flow
       first_origin(children(node), frame, state)
     end
 
-    private def variable_name(node : Crystal::ASTNode, frame : Frame) : String?
+    private def variable_name(node : Crystal::ASTNode, frame : AST::Scope) : String?
       case node
       when Crystal::Var, Crystal::InstanceVar then node.name
       when Crystal::Call                      then frame.accessor_variable(node)
       end
     end
 
-    private def trace_variable(node : Crystal::ASTNode, name : String, frame : Frame, state : State) : Crystal::ASTNode?
-      binding = frame.lookup(name)
+    private def trace_variable(node : Crystal::ASTNode, name : String, frame : AST::Scope, state : State) : Crystal::ASTNode?
+      binding = frame.find_variable(name)
       return unless binding
 
       case binding.kind
@@ -169,38 +169,38 @@ module Ameba::Security::Flow
       end
     end
 
-    private def trace_parameter(node : Crystal::ASTNode, binding : Binding, frame : Frame, state : State) : Crystal::ASTNode?
+    private def trace_parameter(node : Crystal::ASTNode, binding : AST::Variable, frame : AST::Scope, state : State) : Crystal::ASTNode?
       origin = trace_assignments(node, binding, state)
       return origin if origin || !state.through_call? || last_clean(node, binding, state)
 
       node if @sources.any?(&.parameter?(binding, frame))
     end
 
-    private def trace_assignments(node : Crystal::ASTNode, binding : Binding, state : State) : Crystal::ASTNode?
+    private def trace_assignments(node : Crystal::ASTNode, binding : AST::Variable, state : State) : Crystal::ASTNode?
       reading = state.reading(binding)
       return if reading.all?
 
       reading.each_from(first_readable(node, binding, state)) do |index|
         assignment = binding.assignments[index]
-        origin = trace(assignment.value, assignment.frame, state)
+        origin = trace(assignment.value, assignment.scope, state)
         return origin if origin
       end
     end
 
     # A new value may hold the old one in a way that the tracer cannot see, so here only a clean one replaces it.
-    private def first_readable(node : Crystal::ASTNode, binding : Binding, state : State) : Int32
+    private def first_readable(node : Crystal::ASTNode, binding : AST::Variable, state : State) : Int32
       return binding.first_readable(node) unless state.through_call?
 
       clean = last_clean(node, binding, state)
       clean ? binding.first_kept_by(clean) : 0
     end
 
-    private def last_clean(node : Crystal::ASTNode, binding : Binding, state : State) : Int32?
-      state.reading(binding).last_clean(node) { |assignment| clean?(assignment.value, assignment.frame) }
+    private def last_clean(node : Crystal::ASTNode, binding : AST::Variable, state : State) : Int32?
+      state.reading(binding).last_clean(node) { |assignment| clean?(assignment.value, assignment.scope) }
     end
 
     # Nothing of an old value is left in it. A variable is not clean, it may hold a list that got the old value.
-    private def clean?(node : Crystal::ASTNode, frame : Frame) : Bool
+    private def clean?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return true if @sanitizers.matches?(node, frame) || neutral?(node)
       return false if node.is_a?(Crystal::Var | Crystal::Call)
 
@@ -208,28 +208,28 @@ module Ameba::Security::Flow
       parts.empty? ? Flow.constant?(node, frame) : parts.all? { |part| clean?(part, frame) }
     end
 
-    private def trace_block_parameter(binding : Binding, state : State) : Crystal::ASTNode?
+    private def trace_block_parameter(binding : AST::Variable, state : State) : Crystal::ASTNode?
       owner = binding.owner
-      return if owner.nil? || state.visited.includes?(binding.frame)
+      return if owner.nil? || state.visited.includes?(binding.scope)
 
-      frame = binding.frame.parent || binding.frame
+      frame = binding.scope.parent || binding.scope
       return trace(owner, frame, state) if !owner.name.in?(BLOCK_VALUE_METHODS) || configured?(owner, frame)
 
       trace_receiver(owner, frame, state) || trace_arguments(owner, frame, state)
     end
 
-    private def configured?(call : Crystal::Call, frame : Frame) : Bool
+    private def configured?(call : Crystal::Call, frame : AST::Scope) : Bool
       @sanitizers.matches?(call, frame) || @sources.any?(&.matches?(call, frame))
     end
 
-    private def trace_call(call : Crystal::Call, frame : Frame, state : State) : Crystal::ASTNode?
+    private def trace_call(call : Crystal::Call, frame : AST::Scope, state : State) : Crystal::ASTNode?
       block = value_block(call)
       origin = block ? trace_block(call, block, frame, state) : trace_receiver(call, frame, state)
       origin || trace_arguments(call, frame, state)
     end
 
     # The parameters stand for the receiver, which is followed once, after the block.
-    private def trace_block(call : Crystal::Call, block : Crystal::Block, frame : Frame, state : State) : Crystal::ASTNode?
+    private def trace_block(call : Crystal::Call, block : Crystal::Block, frame : AST::Scope, state : State) : Crystal::ASTNode?
       inner = frame.child(block)
       state.visited << inner
       origin = trace(block.body, inner, state)
@@ -239,11 +239,11 @@ module Ameba::Security::Flow
       trace_receiver(call, frame, state) if reached
     end
 
-    private def trace_receiver(call : Crystal::Call, frame : Frame, state : State) : Crystal::ASTNode?
+    private def trace_receiver(call : Crystal::Call, frame : AST::Scope, state : State) : Crystal::ASTNode?
       call.obj.try { |receiver| trace(receiver, frame, state) }
     end
 
-    private def trace_arguments(call : Crystal::Call, frame : Frame, state : State) : Crystal::ASTNode?
+    private def trace_arguments(call : Crystal::Call, frame : AST::Scope, state : State) : Crystal::ASTNode?
       first_origin(Flow.argument_values(call), frame, state) if carries_arguments?(call, frame, state)
     end
 
@@ -253,7 +253,7 @@ module Ameba::Security::Flow
     end
 
     private def readable?(block : Crystal::Block) : Bool
-      names = Frame.parameter_names(block)
+      names = AST::Scope.parameter_names(block)
       !NodeFinder.found_in?(block.body) do |node|
         UNREADABLE_NODES.any? { |type| type === node } || used_in_other_block?(names, node)
       end
@@ -278,7 +278,7 @@ module Ameba::Security::Flow
       node.is_a?(Crystal::Call) && node.name.in?(@neutral_methods)
     end
 
-    private def first_origin(nodes : Array(Crystal::ASTNode), frame : Frame, state : State) : Crystal::ASTNode?
+    private def first_origin(nodes : Array(Crystal::ASTNode), frame : AST::Scope, state : State) : Crystal::ASTNode?
       nodes.each do |node|
         origin = trace(node, frame, state)
         return origin if origin
@@ -326,13 +326,13 @@ module Ameba::Security::Flow
       node.else.try { |branch| nodes << branch }
     end
 
-    private def carries_arguments?(call : Crystal::Call, frame : Frame, state : State) : Bool
+    private def carries_arguments?(call : Crystal::Call, frame : AST::Scope, state : State) : Bool
       return true if call.name.in?(@argument_methods) || stdlib_type?(call.obj, frame)
 
       state.through_call? && !call.name.in?(LOOKUP_METHODS)
     end
 
-    private def stdlib_type?(obj : Crystal::ASTNode?, frame : Frame) : Bool
+    private def stdlib_type?(obj : Crystal::ASTNode?, frame : AST::Scope) : Bool
       obj = obj.name if obj.is_a?(Crystal::Generic) && RequestTypes.text?(obj)
       return false unless obj.is_a?(Crystal::Path)
 

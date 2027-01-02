@@ -17,7 +17,7 @@ module Ameba::Security::Flow
       found.values
     end
 
-    private def visit_inside_method(node : Crystal::ASTNode, frame : Frame, found : Hash(Crystal::Def, HelperDraft)) : Nil
+    private def visit_inside_method(node : Crystal::ASTNode, frame : AST::Scope, found : Hash(Crystal::Def, HelperDraft)) : Nil
       definition = frame.root.node
       return unless definition.is_a?(Crystal::Def) && (draft = found[definition]?)
 
@@ -27,14 +27,14 @@ module Ameba::Security::Flow
       @sink.call(node, frame).each { |dangerous| record_places(dangerous, frame, draft.method) }
     end
 
-    private def record_call(node : Crystal::ASTNode, frame : Frame, draft : HelperDraft) : Nil
+    private def record_call(node : Crystal::ASTNode, frame : AST::Scope, draft : HelperDraft) : Nil
       return unless node.is_a?(Crystal::Call) && draft.method.accepts_arguments?
       return if node.args.empty? && !node.named_args.try(&.present?)
 
       draft.calls << HelperCall.new(node, frame)
     end
 
-    private def record_places(dangerous : Crystal::ASTNode, frame : Frame, method : HelperMethod) : Nil
+    private def record_places(dangerous : Crystal::ASTNode, frame : AST::Scope, method : HelperMethod) : Nil
       line = dangerous.location.try(&.line_number) || 0
       method.parameter_names.each do |name|
         next if method.places.has_key?(name)
@@ -43,7 +43,7 @@ module Ameba::Security::Flow
       end
     end
 
-    private def method_of(definition : Crystal::Def, frame : Frame) : HelperMethod
+    private def method_of(definition : Crystal::Def, frame : AST::Scope) : HelperMethod
       owner = MethodOwner.new(frame.ancestors)
       HelperMethod.new(definition.name, owner.type_name, @path, owner.class_method?(definition), parameters_of(definition), definition.splat_index)
     end

@@ -101,7 +101,7 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter folder_matcher : Support::SecretNames::Matcher { Support::SecretNames::Matcher.new(secret_names) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       return unless sink = SINKS.find(&.pattern.matches?(node, frame))
       return unless creating?(node, sink)
       return unless path = node.args.first?
@@ -121,7 +121,7 @@ module Ameba::Rule::Security
       !mode.nil? && CREATING_MODE.matches?(mode.scrub)
     end
 
-    private def permissive?(call : Crystal::Call, sink : Sink, frame : Flow::Frame) : Bool
+    private def permissive?(call : Crystal::Call, sink : Sink, frame : AST::Scope) : Bool
       permission = named_argument(call, sink.permission) || call.args[sink.position]?
       return true unless permission
 
@@ -129,7 +129,7 @@ module Ameba::Rule::Security
       !bits.nil? && (bits & GROUP_AND_OTHERS) != 0
     end
 
-    private def restricted_afterwards?(path : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def restricted_afterwards?(path : Crystal::ASTNode, frame : AST::Scope) : Bool
       target = path.to_s
       Flow::NodeFinder.found_in?(frame.unit.node) do |node|
         next false unless node.is_a?(Crystal::Call) && CHMOD.matches?(node, frame) && node.args.first?.to_s == target
@@ -143,7 +143,7 @@ module Ameba::Rule::Security
       call.named_args.try(&.find { |arg| arg.name == name }).try(&.value)
     end
 
-    private def permission_bits(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Int32?
+    private def permission_bits(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32 = 0) : Int32?
       return if depth > MAX_DEPTH
 
       case value = frame.constants.resolve(node)
@@ -154,13 +154,13 @@ module Ameba::Rule::Security
       end
     end
 
-    private def flag_bits(node : Crystal::Path, frame : Flow::Frame) : Int32?
+    private def flag_bits(node : Crystal::Path, frame : AST::Scope) : Int32?
       PERMISSION_BITS.each do |name, bits|
         return bits if Flow.constant_named?(node, "#{PERMISSIONS_TYPE}::#{name}", frame)
       end
     end
 
-    private def call_bits(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : Int32?
+    private def call_bits(call : Crystal::Call, frame : AST::Scope, depth : Int32) : Int32?
       obj = call.obj
       return unless obj && call.args.size == 1
 
@@ -172,31 +172,31 @@ module Ameba::Rule::Security
       end
     end
 
-    private def combined_bits(left : Crystal::ASTNode, right : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Int32?
+    private def combined_bits(left : Crystal::ASTNode, right : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Int32?
       first = permission_bits(left, frame, depth + 1) || return
       second = permission_bits(right, frame, depth + 1) || return
       first | second
     end
 
-    private def variable_bits(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Int32?
+    private def variable_bits(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : Int32?
       assignments = frame.assignments(variable.name)
       return if assignments.empty?
 
       total = 0
       assignments.each do |assignment|
-        bits = permission_bits(assignment.value, assignment.frame, depth + 1) || return
+        bits = permission_bits(assignment.value, assignment.scope, depth + 1) || return
         total |= bits
       end
       total
     end
 
-    private def secret_path?(path : Crystal::ASTNode, matcher : Support::SecretNames::Matcher, frame : Flow::Frame) : Bool
+    private def secret_path?(path : Crystal::ASTNode, matcher : Support::SecretNames::Matcher, frame : AST::Scope) : Bool
       names = Array(String).new
       collect_names(path, frame, names, 0)
       names.any? { |name| matcher.secret?(name) }
     end
 
-    private def collect_names(node : Crystal::ASTNode, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
+    private def collect_names(node : Crystal::ASTNode, frame : AST::Scope, names : Array(String), depth : Int32) : Nil
       return if depth > MAX_DEPTH
 
       case node
@@ -217,7 +217,7 @@ module Ameba::Rule::Security
     end
 
     # A value after other text of the same path component only makes the name unique.
-    private def collect_interpolated_names(node : Crystal::StringInterpolation, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
+    private def collect_interpolated_names(node : Crystal::StringInterpolation, frame : AST::Scope, names : Array(String), depth : Int32) : Nil
       leading = true
       node.expressions.each do |piece|
         if piece.is_a?(Crystal::StringLiteral)
@@ -230,11 +230,11 @@ module Ameba::Rule::Security
       end
     end
 
-    private def collect_assigned_names(variable : Crystal::Var, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
-      frame.assignments(variable.name).each { |assignment| collect_names(assignment.value, assignment.frame, names, depth + 1) }
+    private def collect_assigned_names(variable : Crystal::Var, frame : AST::Scope, names : Array(String), depth : Int32) : Nil
+      frame.assignments(variable.name).each { |assignment| collect_names(assignment.value, assignment.scope, names, depth + 1) }
     end
 
-    private def collect_call_names(call : Crystal::Call, frame : Flow::Frame, names : Array(String), depth : Int32) : Nil
+    private def collect_call_names(call : Crystal::Call, frame : AST::Scope, names : Array(String), depth : Int32) : Nil
       names << call.name
       call.obj.try { |receiver| collect_names(receiver, frame, names, depth + 1) }
       return unless path_composition?(call, frame)
@@ -242,7 +242,7 @@ module Ameba::Rule::Security
       call.args.each { |argument| collect_names(argument, frame, names, depth + 1) }
     end
 
-    private def path_composition?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def path_composition?(call : Crystal::Call, frame : AST::Scope) : Bool
       return true if JOIN.matches?(call, frame) || Flow.concatenation?(call)
       obj = call.obj
       return false unless obj

@@ -73,14 +73,14 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter opt_in_name_regex : Regex { Regex.new(opt_in_name_pattern, Regex::Options::IGNORE_CASE) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       return if server_context?(node, frame)
       return unless confidence = confidence_for(node, frame)
 
       report(source, node, message_for(confidence, node), confidence)
     end
 
-    private def confidence_for(call : Crystal::Call, frame : Flow::Frame) : Confidence?
+    private def confidence_for(call : Crystal::Call, frame : AST::Scope) : Confidence?
       confidence = shape_confidence(call, frame) || return
       return if verified_later?(call, frame)
 
@@ -88,7 +88,7 @@ module Ameba::Rule::Security
     end
 
     # `insecure` only leaves the mode unset, so a later `verify_mode =` with another mode on the same context turns the check on.
-    private def verified_later?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def verified_later?(call : Crystal::Call, frame : AST::Scope) : Bool
       return false unless call.name == INSECURE_CALL
 
       unit = frame.unit.node
@@ -103,14 +103,14 @@ module Ameba::Rule::Security
       Flow::NodeFinder.found_in?(unit) { |node| node.is_a?(Crystal::Call) && verifying_setter?(node, context, frame) }
     end
 
-    private def verifying_setter?(call : Crystal::Call, context : String, frame : Flow::Frame) : Bool
+    private def verifying_setter?(call : Crystal::Call, context : String, frame : AST::Scope) : Bool
       receiver = call.obj
       return false unless call.name == VERIFY_MODE_SETTER && receiver.is_a?(Crystal::Var) && receiver.name == context
 
       call.args.size == 1 && none_resolution(call.args.first, frame).nil?
     end
 
-    private def shape_confidence(call : Crystal::Call, frame : Flow::Frame) : Confidence?
+    private def shape_confidence(call : Crystal::Call, frame : AST::Scope) : Confidence?
       if resolution = disabling(call, frame)
         return resolution.direct? ? Confidence::High : Confidence::Medium
       end
@@ -118,23 +118,23 @@ module Ameba::Rule::Security
       Confidence::Medium if passes_none?(call, frame)
     end
 
-    private def disabling(call : Crystal::Call, frame : Flow::Frame) : Resolution?
+    private def disabling(call : Crystal::Call, frame : AST::Scope) : Resolution?
       return setter_resolution(call, frame) if call.name == VERIFY_MODE_SETTER
 
       Resolution::Direct if insecure_client?(call, frame) || hash_without_verification?(call, frame)
     end
 
-    private def setter_resolution(call : Crystal::Call, frame : Flow::Frame) : Resolution?
+    private def setter_resolution(call : Crystal::Call, frame : AST::Scope) : Resolution?
       return if call.obj.nil? || call.args.size != 1
 
       none_resolution(call.args.first, frame)
     end
 
-    private def insecure_client?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def insecure_client?(call : Crystal::Call, frame : AST::Scope) : Bool
       call.name == INSECURE_CALL && Flow.constant_named?(call.obj, CLIENT_CONTEXT, frame)
     end
 
-    private def hash_without_verification?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def hash_without_verification?(call : Crystal::Call, frame : AST::Scope) : Bool
       return false unless call.name == FROM_HASH && Flow.constant_named?(call.obj, CLIENT_CONTEXT, frame)
 
       params = call.args.first?
@@ -154,7 +154,7 @@ module Ameba::Rule::Security
       name == VERIFY_MODE_KEY && text == NONE_VALUE
     end
 
-    private def none_resolution(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32 = 0) : Resolution?
+    private def none_resolution(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32 = 0) : Resolution?
       return if depth > MAX_DEPTH
       return Resolution::Direct if Flow.constant_named?(node, VERIFY_NONE, frame)
 
@@ -168,23 +168,23 @@ module Ameba::Rule::Security
       end
     end
 
-    private def variable_resolution(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Resolution?
-      results = frame.assignments(variable.name).compact_map { |assignment| none_resolution(assignment.value, assignment.frame, depth + 1) }
+    private def variable_resolution(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : Resolution?
+      results = frame.assignments(variable.name).compact_map { |assignment| none_resolution(assignment.value, assignment.scope, depth + 1) }
       results.includes?(Resolution::Direct) ? Resolution::Direct : results.first?
     end
 
-    private def branch_resolution(node : Crystal::If, frame : Flow::Frame, depth : Int32) : Resolution?
+    private def branch_resolution(node : Crystal::If, frame : AST::Scope, depth : Int32) : Resolution?
       arms = [node.then, node.else].compact_map { |arm| none_resolution(arm, frame, depth + 1) }
       Resolution::Branch unless arms.empty?
     end
 
-    private def passes_none?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def passes_none?(call : Crystal::Call, frame : AST::Scope) : Bool
       return false if call.name == VERIFY_MODE_SETTER || call.name.in?(COMPARISONS)
 
       Flow.argument_values(call).any? { |value| none_value?(value, frame) }
     end
 
-    private def none_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def none_value?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       case node
       when Crystal::HashLiteral
         node.entries.any? { |entry| none_value?(entry.value, frame) }
@@ -195,16 +195,16 @@ module Ameba::Rule::Security
       end
     end
 
-    private def server_context?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def server_context?(call : Crystal::Call, frame : AST::Scope) : Bool
       server_return_type?(frame) || server_receiver?(call.obj, frame, 0)
     end
 
-    private def server_return_type?(frame : Flow::Frame) : Bool
+    private def server_return_type?(frame : AST::Scope) : Bool
       root = frame.root.node
       root.is_a?(Crystal::Def) && Flow.constant_named?(root.return_type, SERVER_CONTEXT, frame)
     end
 
-    private def server_receiver?(receiver : Crystal::ASTNode?, frame : Flow::Frame, depth : Int32) : Bool
+    private def server_receiver?(receiver : Crystal::ASTNode?, frame : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case receiver
@@ -212,19 +212,19 @@ module Ameba::Rule::Security
         receiver.name == NEW && Flow.constant_named?(receiver.obj, SERVER_CONTEXT, frame)
       when Crystal::Var
         assignments = frame.assignments(receiver.name)
-        assignments.any? { |assignment| server_receiver?(assignment.value, assignment.frame, depth + 1) }
+        assignments.any? { |assignment| server_receiver?(assignment.value, assignment.scope, depth + 1) }
       else
         false
       end
     end
 
-    private def conditional?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def conditional?(call : Crystal::Call, frame : AST::Scope) : Bool
       frame.ancestors.any? { |node| node.is_a?(Crystal::If | Crystal::Unless | Crystal::Case | Crystal::And | Crystal::Or) } ||
         after_guard_clause?(call, frame)
     end
 
     # `return context if verify` before the call leaves the rest of the method under a condition.
-    private def after_guard_clause?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def after_guard_clause?(call : Crystal::Call, frame : AST::Scope) : Bool
       scope = frame.root.node
       limit = call.location
       return false unless scope.is_a?(Crystal::Def) && limit
@@ -246,7 +246,7 @@ module Ameba::Rule::Security
       node.is_a?(Crystal::Return)
     end
 
-    private def opt_in_method?(frame : Flow::Frame) : Bool
+    private def opt_in_method?(frame : AST::Scope) : Bool
       scope = frame.root.node
       scope.is_a?(Crystal::Def) && opt_in_name_regex.matches?(scope.name)
     end

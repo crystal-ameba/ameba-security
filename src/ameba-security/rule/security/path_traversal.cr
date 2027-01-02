@@ -86,14 +86,14 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter strict_tracer : Flow::Tracer { Support::PathChecks.tracer(request_sources, extra_sanitizers, base_names: false) }
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       target = target_of(node, frame)
       return report_builder(source, node, frame) unless target
 
       report_sink(source, node, target, frame)
     end
 
-    private def report_sink(source : Source, node : Crystal::Call, target : Target, frame : Flow::Frame) : Nil
+    private def report_sink(source : Source, node : Crystal::Call, target : Target, frame : AST::Scope) : Nil
       tracer = tracer_for(target)
       findings = target.arguments.compact_map { |argument| finding(tracer, argument, target.level, node, frame) }
       found = findings.max_by?(&.confidence)
@@ -102,7 +102,7 @@ module Ameba::Rule::Security
       report(source, node, message(target, found), found.confidence)
     end
 
-    private def report_builder(source : Source, node : Crystal::Call, frame : Flow::Frame) : Nil
+    private def report_builder(source : Source, node : Crystal::Call, frame : AST::Scope) : Nil
       return unless builder?(node, frame)
       return if frame.enclosing.any? { |outer| builder?(outer, frame) }
       return if sink_in_scope?(frame)
@@ -113,7 +113,7 @@ module Ameba::Rule::Security
       report(source, node, MSG_MEDIUM, found.confidence)
     end
 
-    private def finding(tracer : Flow::Tracer, argument : Crystal::ASTNode, level : Confidence, call : Crystal::Call?, frame : Flow::Frame) : Finding?
+    private def finding(tracer : Flow::Tracer, argument : Crystal::ASTNode, level : Confidence, call : Crystal::Call?, frame : AST::Scope) : Finding?
       reach = tracer.reach(argument, frame)
       return unless reach
 
@@ -137,14 +137,14 @@ module Ameba::Rule::Security
       seen ? MSG : MSG_MAY
     end
 
-    private def sink_in_scope?(frame : Flow::Frame) : Bool
+    private def sink_in_scope?(frame : AST::Scope) : Bool
       Flow::NodeFinder.found_in?(frame.unit.node) do |node|
         node.is_a?(Crystal::Call) && !target_of(node, frame).nil?
       end
     end
 
-    private def target_of(call : Crystal::Call, frame : Flow::Frame) : Target?
-      if entry = Support::FileCalls.lookup(call, frame)
+    private def target_of(call : Crystal::Call, frame : AST::Scope) : Target?
+      if entry = Support::FileCalls.find_variable(call, frame)
         paths = entry.paths(call)
         return if paths.empty?
 
@@ -155,7 +155,7 @@ module Ameba::Rule::Security
       Target.new(arguments, DEFAULT_LEVEL, nil, false) unless arguments.empty?
     end
 
-    private def other_arguments(call : Crystal::Call, frame : Flow::Frame) : Array(Crystal::ASTNode)
+    private def other_arguments(call : Crystal::Call, frame : AST::Scope) : Array(Crystal::ASTNode)
       case
       when SEND_FILE_SET.matches?(call, frame)       then send_file_arguments(call)
       when context_send_file?(call, frame)           then call.args.first(1)
@@ -168,16 +168,16 @@ module Ameba::Rule::Security
       call.args.size > 1 ? call.args[1, 1] : call.args
     end
 
-    private def context_send_file?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def context_send_file?(call : Crystal::Call, frame : AST::Scope) : Bool
       receiver = call.obj
       call.name == SEND_FILE && !receiver.nil? && Flow::Roots.context?(receiver, frame)
     end
 
-    private def builder?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def builder?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       node.is_a?(Crystal::Call) && call_builder?(node, frame)
     end
 
-    private def call_builder?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def call_builder?(call : Crystal::Call, frame : AST::Scope) : Bool
       return true if Support::PathChecks::BUILDERS.matches?(call, frame)
 
       obj = call.obj

@@ -63,7 +63,7 @@ module Ameba::Security::Support
     end
 
     # True when all request data in the value is limited. With `direct`, data that went through an unknown method may be left.
-    def checked?(value : Crystal::ASTNode, value_frame : Flow::Frame, use : Crystal::ASTNode, frame : Flow::Frame, direct : Bool) : Bool
+    def checked?(value : Crystal::ASTNode, value_frame : AST::Scope, use : Crystal::ASTNode, frame : AST::Scope, direct : Bool) : Bool
       code = code_before(use, frame)
       limited = LimitedValues.new(@sanitizers) do |node, node_frame|
         limited_when_read?(node, node_frame) || limited_after_read?(node, node_frame, code, frame)
@@ -72,10 +72,10 @@ module Ameba::Security::Support
       rest.nil? || (direct && !rest.direct)
     end
 
-    private def limited_when_read?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def limited_when_read?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       @limited_when_read.put_if_absent(node.object_id) do
         name = node.to_s
-        binding = frame.lookup(name)
+        binding = frame.find_variable(name)
         steps = code_before(node, frame).steps
         start = steps.rindex { |step| step.is_a?(Write) && step.about?(name) && new_value?(step, binding) }
         limited?(name, start ? steps.skip(start + 1) : steps)
@@ -101,40 +101,40 @@ module Ameba::Security::Support
     end
 
     # A later check of the name is a check of this value only while the name holds it.
-    private def limited_after_read?(node : Crystal::ASTNode, node_frame : Flow::Frame, code : CodeReader, frame : Flow::Frame) : Bool
+    private def limited_after_read?(node : Crystal::ASTNode, node_frame : AST::Scope, code : CodeReader, frame : AST::Scope) : Bool
       name = node.to_s
       place = code.places[node.object_id]?
-      return false unless place && node_frame.lookup(name) == frame.lookup(name)
+      return false unless place && node_frame.find_variable(name) == frame.find_variable(name)
 
       later = code.steps.skip(place).select(&.about?(name))
       !later.empty? && later.all?(Check)
     end
 
-    private def new_value?(step : Write, binding : Flow::Binding?) : Bool
+    private def new_value?(step : Write, binding : AST::Variable?) : Bool
       value = step.value
       return true unless value
 
       assignment = binding.try(&.assignments.find(&.value.same?(value)))
       return false unless assignment
 
-      @request_values.put_if_absent(value.object_id) { !@tracer.reach(value, assignment.frame).nil? }
+      @request_values.put_if_absent(value.object_id) { !@tracer.reach(value, assignment.scope).nil? }
     end
 
-    private def code_before(use : Crystal::ASTNode, frame : Flow::Frame) : CodeReader
+    private def code_before(use : Crystal::ASTNode, frame : AST::Scope) : CodeReader
       CodeReader.new(use, scopes(frame)).tap { |reader| frame.root.node.accept(reader) }
     end
 
-    private def scopes(frame : Flow::Frame) : Array(Crystal::ASTNode)
+    private def scopes(frame : AST::Scope) : Array(Crystal::ASTNode)
       outer = frame.parent
       outer ? scopes(outer) << frame.node : [frame.node]
     end
 
     private class LimitedValues < Flow::CallPatternSet
-      def initialize(sanitizers : Flow::CallPatternSet, &@limited : Crystal::ASTNode, Flow::Frame -> Bool)
+      def initialize(sanitizers : Flow::CallPatternSet, &@limited : Crystal::ASTNode, AST::Scope -> Bool)
         super(sanitizers.to_a)
       end
 
-      def matches?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+      def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
         super || @limited.call(node, frame)
       end
     end
@@ -224,7 +224,7 @@ module Ameba::Security::Support
       end
 
       def visit(node : Crystal::Block) : Bool
-        enter(node, Flow::Frame.parameter_names(node), node.body)
+        enter(node, AST::Scope.parameter_names(node), node.body)
       end
 
       def visit(node : Crystal::ProcLiteral) : Bool

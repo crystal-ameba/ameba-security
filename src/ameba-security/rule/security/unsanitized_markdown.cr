@@ -108,7 +108,7 @@ module Ameba::Rule::Security
       names
     end
 
-    private def check(source : Source, call : Crystal::Call, frame : Flow::Frame, policies : Set(String)) : Nil
+    private def check(source : Source, call : Crystal::Call, frame : AST::Scope, policies : Set(String)) : Nil
       return unless renderer_patterns.matches?(call, frame)
       return unless markdown = call.args.first?
       return if safe_options?(options_argument(call), frame, 0)
@@ -120,7 +120,7 @@ module Ameba::Rule::Security
       report(source, call, message, confidence) if confidence
     end
 
-    private def finding_for(markdown : Crystal::ASTNode, frame : Flow::Frame) : {Confidence, String}?
+    private def finding_for(markdown : Crystal::ASTNode, frame : AST::Scope) : {Confidence, String}?
       if reach = tracer.reach(markdown, frame)
         return reach.direct ? {Confidence::High, MSG} : {Confidence::Medium, MSG_MAY}
       end
@@ -134,7 +134,7 @@ module Ameba::Rule::Security
 
     # `raw Markd.to_html(post.body)` and `<%= Markd.to_html(post.body) %>`: the
     # stored text of a record reaches the page as HTML.
-    private def page_field?(markdown : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def page_field?(markdown : Crystal::ASTNode, frame : AST::Scope) : Bool
       record_field?(markdown) && written_to_page?(frame)
     end
 
@@ -152,7 +152,7 @@ module Ameba::Rule::Security
       node.is_a?(Crystal::Call) && node.args.empty? && node.named_args.nil? && node.block.nil?
     end
 
-    private def written_to_page?(frame : Flow::Frame) : Bool
+    private def written_to_page?(frame : AST::Scope) : Bool
       parent = frame.enclosing.reverse_each.find { |node| !node.is_a?(Crystal::Expressions) }
       return false unless parent.is_a?(Crystal::Call)
 
@@ -172,7 +172,7 @@ module Ameba::Rule::Security
       call.args[1]? || call.named_args.try(&.find { |argument| argument.name == OPTIONS_ARGUMENT }).try(&.value)
     end
 
-    private def safe_options?(node : Crystal::ASTNode?, frame : Flow::Frame, depth : Int32) : Bool
+    private def safe_options?(node : Crystal::ASTNode?, frame : AST::Scope, depth : Int32) : Bool
       return false if node.nil? || depth > MAX_DEPTH
 
       case resolved = frame.constants.resolve(node)
@@ -183,35 +183,35 @@ module Ameba::Rule::Security
       end
     end
 
-    private def safe_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
+    private def safe_variable?(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : Bool
       return true if calls_with(variable.name, frame).any? { |call| safe_setter?(call, frame) }
 
       assignments = frame.assignments(variable.name)
       !assignments.empty? && assignments.all? do |assignment|
-        safe_options?(assignment.value, assignment.frame, depth + 1)
+        safe_options?(assignment.value, assignment.scope, depth + 1)
       end
     end
 
-    private def safe_constructor?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def safe_constructor?(call : Crystal::Call, frame : AST::Scope) : Bool
       OPTIONS_CONSTRUCTOR.matches?(call, frame) && safe_argument?(call, frame)
     end
 
-    private def safe_argument?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def safe_argument?(call : Crystal::Call, frame : AST::Scope) : Bool
       enabled?(call.named_args.try(&.find { |named| named.name == SAFE_ARGUMENT }).try(&.value), frame)
     end
 
-    private def safe_setter?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def safe_setter?(call : Crystal::Call, frame : AST::Scope) : Bool
       call.name == SAFE_SETTER && enabled?(call.args.first?, frame)
     end
 
-    private def enabled?(value : Crystal::ASTNode?, frame : Flow::Frame) : Bool
+    private def enabled?(value : Crystal::ASTNode?, frame : AST::Scope) : Bool
       return false unless value
 
       resolved = frame.constants.resolve(value)
       resolved.is_a?(Crystal::BoolLiteral) && resolved.value
     end
 
-    private def source_kind(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : SourceKind
+    private def source_kind(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : SourceKind
       return SourceKind::Unknown if depth > MAX_DEPTH
 
       case node
@@ -223,7 +223,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def call_kind(call : Crystal::Call, frame : Flow::Frame, depth : Int32) : SourceKind
+    private def call_kind(call : Crystal::Call, frame : AST::Scope, depth : Int32) : SourceKind
       return SourceKind::LocalFile if FILE_READS.matches?(call, frame)
       return SourceKind::Unknown unless receiver = call.obj
       return SourceKind::Unknown unless call.args.all? { |argument| Flow.constant?(argument, frame) }
@@ -232,26 +232,26 @@ module Ameba::Rule::Security
       source_kind(receiver, frame, depth + 1)
     end
 
-    private def held_value?(path : Crystal::Path, frame : Flow::Frame) : Bool
+    private def held_value?(path : Crystal::Path, frame : AST::Scope) : Bool
       !frame.constants.resolve(path).same?(path)
     end
 
-    private def variable_kind(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : SourceKind
+    private def variable_kind(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : SourceKind
       assignments = frame.assignments(variable.name)
       return SourceKind::Unknown if assignments.empty?
 
-      assignments.max_of { |assignment| source_kind(assignment.value, assignment.frame, depth + 1) }
+      assignments.max_of { |assignment| source_kind(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def sanitized?(frame : Flow::Frame, policies : Set(String)) : Bool
+    private def sanitized?(frame : AST::Scope, policies : Set(String)) : Bool
       passed_to?(frame) { |node| sanitizing?(node, frame, policies) }
     end
 
-    private def processed?(frame : Flow::Frame) : Bool
+    private def processed?(frame : AST::Scope) : Bool
       passed_to?(frame) { |node| node.is_a?(Crystal::Call) && node.name == Support::SanitizePolicy::PROCESS_METHOD }
     end
 
-    private def passed_to?(frame : Flow::Frame, & : Crystal::ASTNode -> Bool) : Bool
+    private def passed_to?(frame : AST::Scope, & : Crystal::ASTNode -> Bool) : Bool
       return true if frame.ancestors.any? { |node| yield node }
 
       assignment = frame.enclosing.last?
@@ -263,13 +263,13 @@ module Ameba::Rule::Security
       calls_with(target.name, frame).any? { |node| yield node }
     end
 
-    private def calls_with(name : String, frame : Flow::Frame) : Array(Crystal::Call)
+    private def calls_with(name : String, frame : AST::Scope) : Array(Crystal::Call)
       finder = VariableCalls.new(name)
       frame.unit.node.accept(finder)
       finder.calls
     end
 
-    private def sanitizing?(node : Crystal::ASTNode, frame : Flow::Frame, policies : Set(String)) : Bool
+    private def sanitizing?(node : Crystal::ASTNode, frame : AST::Scope, policies : Set(String)) : Bool
       sanitizer_patterns.matches?(node, frame) || Support::SanitizePolicy.output?(node, frame, policies)
     end
 

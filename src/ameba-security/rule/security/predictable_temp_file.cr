@@ -74,13 +74,13 @@ module Ameba::Rule::Security
       GeneratedName
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       return unless shape = shape_of(node, frame)
 
       report(source, node, shape.generated_name? ? MSG_TEMPNAME : MSG_LITERAL, Confidence::Low)
     end
 
-    private def shape_of(call : Crystal::Call, frame : Flow::Frame) : Shape?
+    private def shape_of(call : Crystal::Call, frame : AST::Scope) : Shape?
       paths, fixed_only = created_paths(call, frame)
       return if paths.empty?
 
@@ -90,8 +90,8 @@ module Ameba::Rule::Security
       shape if shape.try(&.fixed_path?)
     end
 
-    private def created_paths(call : Crystal::Call, frame : Flow::Frame) : {Array(Crystal::ASTNode), Bool}
-      entry = Support::FileCalls.lookup(call, frame)
+    private def created_paths(call : Crystal::Call, frame : AST::Scope) : {Array(Crystal::ASTNode), Bool}
+      entry = Support::FileCalls.find_variable(call, frame)
       return {socket_paths(call, frame), false} unless entry
       return {Array(Crystal::ASTNode).new, false} unless creating?(entry)
 
@@ -102,11 +102,11 @@ module Ameba::Rule::Security
       (entry.kind.write? || entry.kind.move?) && !entry.name.in?(UNSHARED_CREATORS)
     end
 
-    private def socket_paths(call : Crystal::Call, frame : Flow::Frame) : Array(Crystal::ASTNode)
+    private def socket_paths(call : Crystal::Call, frame : AST::Scope) : Array(Crystal::ASTNode)
       SOCKET_SERVER.matches?(call, frame) ? call.args.first(1) : Array(Crystal::ASTNode).new
     end
 
-    private def classify(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Shape?
+    private def classify(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Shape?
       return if depth > MAX_DEPTH
       return classify_variable(node, frame, depth) if node.is_a?(Crystal::Var)
       return generated_name(node, frame) if node.is_a?(Crystal::Call) && TEMPNAME.matches?(node, frame)
@@ -117,13 +117,13 @@ module Ameba::Rule::Security
       Shape::FixedPath if shared_literal?(node)
     end
 
-    private def classify_variable(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Shape?
+    private def classify_variable(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : Shape?
       return if private_directory?(variable.name, frame)
 
-      strongest(frame.assignments(variable.name)) { |assignment| classify(assignment.value, assignment.frame, depth + 1) }
+      strongest(frame.assignments(variable.name)) { |assignment| classify(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def classify_pieces(pieces : Array(Crystal::ASTNode), frame : Flow::Frame, depth : Int32) : Shape?
+    private def classify_pieces(pieces : Array(Crystal::ASTNode), frame : AST::Scope, depth : Int32) : Shape?
       nested = strongest(pieces) { |piece| classify_piece(piece, frame, depth + 1) }
       return nested if nested.try(&.generated_name?)
       return nested if pieces.flat_map { |piece| Flow.pieces(piece) }.any? { |piece| unguessable?(piece, frame, depth) }
@@ -131,13 +131,13 @@ module Ameba::Rule::Security
       pieces.first?.try { |piece| shared_folder?(piece, frame, depth) } ? Shape::FixedPath : nested
     end
 
-    private def classify_piece(piece : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Shape?
+    private def classify_piece(piece : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Shape?
       return if piece.is_a?(Crystal::StringLiteral)
 
       classify(piece, frame, depth)
     end
 
-    private def pieces_of(node : Crystal::ASTNode, frame : Flow::Frame) : Array(Crystal::ASTNode)?
+    private def pieces_of(node : Crystal::ASTNode, frame : AST::Scope) : Array(Crystal::ASTNode)?
       return Flow.pieces(node) if Flow.composed?(node)
       return unless node.is_a?(Crystal::Call)
       return node.args if Support::PathChecks::BUILDERS.matches?(node, frame)
@@ -146,7 +146,7 @@ module Ameba::Rule::Security
       [obj, node.args.first] of Crystal::ASTNode if obj && node.args.size == 1 && node.name.in?(PATH_OPERATORS) && path_value?(obj, frame)
     end
 
-    private def path_value?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def path_value?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call)
       return true if Support::PathChecks::CONSTRUCTORS.matches?(node, frame)
 
@@ -154,16 +154,16 @@ module Ameba::Rule::Security
       !obj.nil? && node.name.in?(PATH_OPERATORS) && path_value?(obj, frame)
     end
 
-    private def unguessable?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def unguessable?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
       return secure_random?(node, frame) if node.is_a?(Crystal::Call)
       return false unless node.is_a?(Crystal::Var)
 
       assignments = frame.assignments(node.name)
-      assignments.any? { |assignment| unguessable?(assignment.value, assignment.frame, depth + 1) }
+      assignments.any? { |assignment| unguessable?(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def secure_random?(call : Crystal::Call, frame : Flow::Frame) : Bool
+    private def secure_random?(call : Crystal::Call, frame : AST::Scope) : Bool
       return true if Flow.constant_named?(call.obj, SECURE_RANDOM, frame)
 
       RANDOM_UUID.matches?(call, frame) && default_random?(call)
@@ -174,7 +174,7 @@ module Ameba::Rule::Security
       call.args.empty? && !named
     end
 
-    private def shared_folder?(node : Crystal::ASTNode, frame : Flow::Frame, depth : Int32) : Bool
+    private def shared_folder?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
       return shared_literal?(node) if node.is_a?(Crystal::StringLiteral)
       return true if node.is_a?(Crystal::Call) && TEMPDIR.matches?(node, frame)
@@ -184,11 +184,11 @@ module Ameba::Rule::Security
       !pieces.nil? && pieces.first?.try { |piece| shared_folder?(piece, frame, depth + 1) } == true
     end
 
-    private def shared_variable?(variable : Crystal::Var, frame : Flow::Frame, depth : Int32) : Bool
+    private def shared_variable?(variable : Crystal::Var, frame : AST::Scope, depth : Int32) : Bool
       return false if private_directory?(variable.name, frame)
 
       assignments = frame.assignments(variable.name)
-      assignments.any? { |assignment| shared_folder?(assignment.value, assignment.frame, depth + 1) }
+      assignments.any? { |assignment| shared_folder?(assignment.value, assignment.scope, depth + 1) }
     end
 
     private def strongest(items : Enumerable, &) : Shape?
@@ -200,7 +200,7 @@ module Ameba::Rule::Security
       result
     end
 
-    private def generated_name(call : Crystal::Call, frame : Flow::Frame) : Shape?
+    private def generated_name(call : Crystal::Call, frame : AST::Scope) : Shape?
       folder = call.named_args.try(&.find { |argument| argument.name == PRIVATE_DIR_ARG }).try(&.value)
       return Shape::GeneratedName unless folder
 
@@ -218,7 +218,7 @@ module Ameba::Rule::Security
       SHARED_FOLDERS.any? { |folder| value == folder || value.starts_with?("#{folder}/") }
     end
 
-    private def private_directory?(name : String, frame : Flow::Frame) : Bool
+    private def private_directory?(name : String, frame : AST::Scope) : Bool
       finder = PrivateDirectoryFinder.new(name, frame)
       frame.unit.node.accept(finder)
       finder.found?
@@ -227,7 +227,7 @@ module Ameba::Rule::Security
     private class PrivateDirectoryFinder < Crystal::Visitor
       getter? found = false
 
-      def initialize(@name : String, @frame : Flow::Frame)
+      def initialize(@name : String, @frame : AST::Scope)
       end
 
       def visit(node : Crystal::Call) : Bool

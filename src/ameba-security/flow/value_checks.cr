@@ -16,11 +16,11 @@ module Ameba::Security::Flow
       call.obj.try { |obj| forms.includes?(obj.to_s) } || call.args.any? { |arg| forms.includes?(arg.to_s) } || false
     end
 
-    def seeds(value : Crystal::ASTNode, frame : Frame) : Set(String)
+    def seeds(value : Crystal::ASTNode, frame : AST::Scope) : Set(String)
       forms = Set{value.to_s}
       return forms unless value.is_a?(Crystal::Var)
 
-      frame.lookup(value.name).try(&.assignments.each { |assignment| forms << assignment.value.to_s })
+      frame.find_variable(value.name).try(&.assignments.each { |assignment| forms << assignment.value.to_s })
       forms
     end
 

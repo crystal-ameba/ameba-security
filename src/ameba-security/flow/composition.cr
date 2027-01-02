@@ -47,7 +47,7 @@ module Ameba::Security::Flow
     end
   end
 
-  def self.opened_pieces(node : Crystal::ASTNode, frame : Frame, depth : Int32 = 0) : Array({Crystal::ASTNode, Frame})
+  def self.opened_pieces(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32 = 0) : Array({Crystal::ASTNode, AST::Scope})
     return parts(node).flat_map { |part| opened_pieces(part, frame, depth) } if composed?(node)
 
     value, value_frame = held_value(node, frame)
@@ -66,15 +66,15 @@ module Ameba::Security::Flow
     call.args + (call.named_args.try(&.map(&.value)) || Array(Crystal::ASTNode).new)
   end
 
-  private def self.held_value(node : Crystal::ASTNode, frame : Frame) : {Crystal::ASTNode, Frame}
+  private def self.held_value(node : Crystal::ASTNode, frame : AST::Scope) : {Crystal::ASTNode, AST::Scope}
     return {frame.constants.resolve(node), frame} unless node.is_a?(Crystal::Var)
 
-    binding = frame.lookup(node.name)
+    binding = frame.find_variable(node.name)
     return {node, frame} unless binding && binding.assignments.size == 1
     return {node, frame} unless binding.kind.local? || binding.overwritten_before?(node)
 
     assignment = binding.assignments.first
-    {assignment.value, assignment.frame}
+    {assignment.value, assignment.scope}
   end
 
   private def self.parts(node : Crystal::ASTNode) : Array(Crystal::ASTNode)

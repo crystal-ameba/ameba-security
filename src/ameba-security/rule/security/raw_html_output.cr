@@ -66,14 +66,14 @@ module Ameba::Rule::Security
 
     private record Finding, piece : Crystal::ASTNode, confidence : Confidence, message : String
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       return unless argument = raw_argument(node, frame)
 
       finding = findings(Flow.pieces(argument), frame).max_by?(&.confidence)
       report(source, finding.piece, finding.message, finding.confidence) if finding
     end
 
-    private def findings(pieces : Array(Crystal::ASTNode), frame : Flow::Frame) : Array(Finding)
+    private def findings(pieces : Array(Crystal::ASTNode), frame : AST::Scope) : Array(Finding)
       pieces.compact_map do |piece|
         if request = request_finding(piece, frame)
           Finding.new(piece, request.confidence, request.direct ? MSG_REQUEST : MSG_MAY)
@@ -83,7 +83,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def raw_argument(call : Crystal::Call, frame : Flow::Frame) : Crystal::ASTNode?
+    private def raw_argument(call : Crystal::Call, frame : AST::Scope) : Crystal::ASTNode?
       return unless call.args.size == 1 && call.block.nil?
 
       argument = call.args.first

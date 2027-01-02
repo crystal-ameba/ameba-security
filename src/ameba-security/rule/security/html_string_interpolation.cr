@@ -83,27 +83,27 @@ module Ameba::Rule::Security
       end
     end
 
-    def test(source, node : Crystal::StringInterpolation, frame : Flow::Frame)
+    def test(source, node : Crystal::StringInterpolation, frame : AST::Scope)
       check(source, node, frame)
     end
 
-    def test(source, node : Crystal::Call, frame : Flow::Frame)
+    def test(source, node : Crystal::Call, frame : AST::Scope)
       check(source, node, frame) if Flow.composed?(node)
     end
 
-    private def check(source : Source, node : Crystal::ASTNode, frame : Flow::Frame) : Nil
+    private def check(source : Source, node : Crystal::ASTNode, frame : AST::Scope) : Nil
       return if nested?(frame)
 
       finding = findings(Flow.pieces(node), frame).max_by?(&.rank)
       report(source, finding.piece, finding.message, finding.confidence) if finding
     end
 
-    private def nested?(frame : Flow::Frame) : Bool
+    private def nested?(frame : AST::Scope) : Bool
       parent = frame.enclosing.last?
       parent.is_a?(Crystal::StringInterpolation) || parent.is_a?(Crystal::RegexLiteral) || (!parent.nil? && Flow.composed?(parent))
     end
 
-    private def findings(pieces : Array(Crystal::ASTNode), frame : Flow::Frame) : Array(Finding)
+    private def findings(pieces : Array(Crystal::ASTNode), frame : AST::Scope) : Array(Finding)
       text = ""
       pieces.compact_map do |piece|
         if piece.is_a?(Crystal::StringLiteral)
@@ -117,7 +117,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def finding_for(piece : Crystal::ASTNode, frame : Flow::Frame, script : Bool) : Finding?
+    private def finding_for(piece : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Finding?
       if request = request_finding(piece, frame, script)
         return Finding.new(piece, request.confidence, request_message(request))
       end

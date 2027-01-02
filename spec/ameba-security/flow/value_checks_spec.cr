@@ -1,6 +1,6 @@
 require "../../spec_helper"
 
-private def checks_for(code : String, plain : Bool = true, &block : Flow::ValueChecks, Crystal::ASTNode, Flow::Frame -> T) : T? forall T
+private def checks_for(code : String, plain : Bool = true, &block : Flow::ValueChecks, Crystal::ASTNode, Ameba::AST::Scope -> T) : T? forall T
   ast = Crystal::Parser.parse(code)
   result = nil
   Flow::Visitor.new(ast) do |node, frame|

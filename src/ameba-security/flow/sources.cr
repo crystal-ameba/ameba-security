@@ -1,17 +1,17 @@
 module Ameba::Security::Flow
   abstract class TaintSource
-    abstract def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+    abstract def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
 
-    def handed_in?(node : Crystal::ASTNode, frame : Frame) : Bool
+    def handed_in?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       false
     end
 
-    def follows_overwrite?(node : Crystal::ASTNode, binding : Binding) : Bool
+    def follows_overwrite?(node : Crystal::ASTNode, binding : AST::Variable) : Bool
       false
     end
 
     # A parameter that is a source until it gets a new value.
-    def parameter?(binding : Binding, frame : Frame) : Bool
+    def parameter?(binding : AST::Variable, frame : AST::Scope) : Bool
       false
     end
   end
@@ -47,40 +47,40 @@ module Ameba::Security::Flow
     BODY_ARGUMENT = "body"
     PARAMS_MEMBER = "params"
 
-    def self.route_name(candidate : Crystal::Annotation, frame : Frame) : String?
+    def self.route_name(candidate : Crystal::Annotation, frame : AST::Scope) : String?
       ROUTE_ANNOTATIONS.each do |prefixes, names|
         found = annotation_name(candidate, prefixes, names, frame)
         return found if found
       end
     end
 
-    def self.annotation_name(candidate : Crystal::Annotation, prefixes : Array(String), names : Array(String), frame : Frame) : String?
+    def self.annotation_name(candidate : Crystal::Annotation, prefixes : Array(String), names : Array(String), frame : AST::Scope) : String?
       names.find { |name| prefixes.any? { |prefix| frame.constants.named?(candidate.path, "#{prefix}::#{name}") } }
     end
 
     def initialize(@extra : CallPatternSet = CallPatternSet.new)
     end
 
-    def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+    def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return true if documented?(node, frame)
 
       chain = chain(node)
       !chain.nil? && carrying?(Roots.kind(chain[0], frame), chain[1]) && !Roots.handed_in?(chain[0], frame)
     end
 
-    def handed_in?(node : Crystal::ASTNode, frame : Frame) : Bool
+    def handed_in?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false if documented?(node, frame)
 
       chain = chain(node)
       !chain.nil? && Roots.handed_in?(chain[0], frame)
     end
 
-    def follows_overwrite?(node : Crystal::ASTNode, binding : Binding) : Bool
+    def follows_overwrite?(node : Crystal::ASTNode, binding : AST::Variable) : Bool
       binding.overwritten_before?(node)
     end
 
-    def parameter?(binding : Binding, frame : Frame) : Bool
-      owner = binding.frame
+    def parameter?(binding : AST::Variable, frame : AST::Scope) : Bool
+      owner = binding.scope
       routes = owner.annotations.select { |candidate| route?(candidate, frame) }
       return false if routes.empty?
 
@@ -91,7 +91,7 @@ module Ameba::Security::Flow
       !arg.nil? && request_parameter?(arg, routes, frame)
     end
 
-    private def documented?(node : Crystal::ASTNode, frame : Frame) : Bool
+    private def documented?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       @extra.matches?(node, frame) || routed_parameter?(node, frame) || declared_name?(node, frame) || form_part_member?(node, frame)
     end
 
@@ -122,47 +122,47 @@ module Ameba::Security::Flow
       end
     end
 
-    private def form_part_member?(node : Crystal::ASTNode, frame : Frame) : Bool
+    private def form_part_member?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && node.name.in?(FORM_PART_MEMBERS)
 
       obj = node.obj
       return false unless obj.is_a?(Crystal::Var)
 
-      binding = frame.lookup(obj.name)
+      binding = frame.find_variable(obj.name)
       return false unless binding && binding.kind.block_parameter?
 
       owner = binding.owner
       !owner.nil? && FORM_PARSE.matches?(owner, frame)
     end
 
-    private def routed_parameter?(node : Crystal::ASTNode, frame : Frame) : Bool
+    private def routed_parameter?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Var)
 
-      binding = frame.lookup(node.name)
+      binding = frame.find_variable(node.name)
       return false unless binding && binding.kind.parameter?
 
       !binding.overwritten_before?(node) && parameter?(binding, frame)
     end
 
-    private def route?(candidate : Crystal::Annotation, frame : Frame) : Bool
+    private def route?(candidate : Crystal::Annotation, frame : AST::Scope) : Bool
       !RequestSource.route_name(candidate, frame).nil?
     end
 
-    private def annotation?(candidate : Crystal::Annotation, prefixes : Array(String), names : Array(String), frame : Frame) : Bool
+    private def annotation?(candidate : Crystal::Annotation, prefixes : Array(String), names : Array(String), frame : AST::Scope) : Bool
       !RequestSource.annotation_name(candidate, prefixes, names, frame).nil?
     end
 
-    private def request_parameter?(arg : Crystal::Arg, routes : Array(Crystal::Annotation), frame : Frame) : Bool
+    private def request_parameter?(arg : Crystal::Arg, routes : Array(Crystal::Annotation), frame : AST::Scope) : Bool
       return true if RequestTypes.text?(arg.restriction)
 
       (mapped?(arg, frame) || named_as_body?(arg, routes, frame)) && !RequestTypes.scalar?(arg.restriction)
     end
 
-    private def named_as_body?(arg : Crystal::Arg, routes : Array(Crystal::Annotation), frame : Frame) : Bool
+    private def named_as_body?(arg : Crystal::Arg, routes : Array(Crystal::Annotation), frame : AST::Scope) : Bool
       routes.any? { |route| body_name(route, frame) == arg.name }
     end
 
-    private def body_name(route : Crystal::Annotation, frame : Frame) : String?
+    private def body_name(route : Crystal::Annotation, frame : AST::Scope) : String?
       return unless annotation?(route, ACTION_CONTROLLER_ROUTE_PREFIXES, ACTION_CONTROLLER_ROUTE_NAMES, frame)
 
       value = route.named_args.try(&.find { |named| named.name == BODY_ARGUMENT }).try(&.value)
@@ -172,19 +172,19 @@ module Ameba::Security::Flow
       end
     end
 
-    private def mapped?(arg : Crystal::Arg, frame : Frame) : Bool
+    private def mapped?(arg : Crystal::Arg, frame : AST::Scope) : Bool
       arg.parsed_annotations.try(&.any? { |candidate| mapping?(candidate, frame) }) || false
     end
 
-    private def mapping?(candidate : Crystal::Annotation, frame : Frame) : Bool
+    private def mapping?(candidate : Crystal::Annotation, frame : AST::Scope) : Bool
       annotation?(candidate, MAPPING_PREFIXES, MAPPING_NAMES, frame)
     end
 
-    private def declared_name?(node : Crystal::ASTNode, frame : Frame) : Bool
+    private def declared_name?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && node.obj.nil? && node.args.empty?
       return false if node.block || node.block_arg || node.named_args.try(&.present?)
 
-      frame.request_declarations.includes?(node.name) && frame.lookup(node.name).nil?
+      frame.request_declarations.includes?(node.name) && frame.find_variable(node.name).nil?
     end
 
     private def chain(node : Crystal::ASTNode, outermost = true) : {Crystal::ASTNode, Array(String)}?
@@ -214,14 +214,14 @@ module Ameba::Security::Flow
     def initialize(@name : String)
     end
 
-    def matches?(node : Crystal::ASTNode, frame : Frame) : Bool
+    def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Var) && node.name == name
 
-      binding = frame.lookup(name)
+      binding = frame.find_variable(name)
       !binding.nil? && binding.kind.parameter? && !binding.overwritten_before?(node)
     end
 
-    def follows_overwrite?(node : Crystal::ASTNode, binding : Binding) : Bool
+    def follows_overwrite?(node : Crystal::ASTNode, binding : AST::Variable) : Bool
       binding.name == name && binding.overwritten_before?(node)
     end
   end

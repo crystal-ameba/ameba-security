@@ -6,7 +6,7 @@ private def entry_of(code : String) : Ameba::Security::Support::FileCalls::Entry
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
     call = node.args.first.as(Crystal::Call)
-    found = Ameba::Security::Support::FileCalls.lookup(call, frame)
+    found = Ameba::Security::Support::FileCalls.find_variable(call, frame)
   end
   found
 end

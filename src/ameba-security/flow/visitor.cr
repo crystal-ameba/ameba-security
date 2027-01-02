@@ -1,6 +1,6 @@
 module Ameba::Security::Flow
   module Listener
-    def on_node(node : Crystal::ASTNode, frame : Frame) : Nil
+    def on_node(node : Crystal::ASTNode, frame : AST::Scope) : Nil
     end
   end
 
@@ -28,9 +28,9 @@ module Ameba::Security::Flow
       Crystal::MacroFor,
     }
 
-    alias Callback = Crystal::ASTNode, Frame ->
+    alias Callback = Crystal::ASTNode, AST::Scope ->
 
-    protected getter definition_frame : Frame?
+    protected getter definition_frame : AST::Scope?
     @preceding_annotations = NO_ANNOTATIONS
     @enclosing : Array(Crystal::ASTNode)
 
@@ -39,14 +39,14 @@ module Ameba::Security::Flow
     end
 
     # The frame of a method that is walked on its own, with its parameters and all its assignments.
-    def self.frame_of(definition : Crystal::Def) : Frame?
+    def self.frame_of(definition : Crystal::Def) : AST::Scope?
       new(definition) { }.definition_frame
     end
 
     def initialize(@ast : Crystal::ASTNode, &@callback : Callback)
       @walk = Walk.new(ConstantTable.deferred(@ast))
       @enclosing = @walk.enclosing
-      @current_scope = Frame.new(@ast)
+      @current_scope = AST::Scope.new(@ast)
       @current_scope.walk = @walk
       @current_scope.enclosing_to = Walk::OPEN
       @ast.accept(self)
@@ -227,7 +227,7 @@ module Ameba::Security::Flow
       @current_scope.enclosing[-2]?.as?(Crystal::Expressions)
     end
 
-    private def within(frame : Frame, &) : Nil
+    private def within(frame : AST::Scope, &) : Nil
       outer = @current_scope
       outer.enclosing_to = frame.enclosing_from = @enclosing.size
       frame.enclosing_to = Walk::OPEN

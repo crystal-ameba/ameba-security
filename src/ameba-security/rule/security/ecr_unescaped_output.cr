@@ -162,7 +162,7 @@ module Ameba::Rule::Security
 
       record Output, expression : Crystal::ASTNode, confidence : Confidence, message : String
 
-      alias Classifier = Crystal::ASTNode, Flow::Frame, Context -> {Confidence, String}?
+      alias Classifier = Crystal::ASTNode, AST::Scope, Context -> {Confidence, String}?
 
       getter outputs = Array(Output).new
       getter? markup = false
@@ -171,7 +171,7 @@ module Ameba::Rule::Security
         @scanner = HtmlScanner.new
       end
 
-      def on_node(node : Crystal::ASTNode, frame : Flow::Frame) : Nil
+      def on_node(node : Crystal::ASTNode, frame : AST::Scope) : Nil
         return unless node.is_a?(Crystal::Call)
 
         if text = literal_text(node)
@@ -182,7 +182,7 @@ module Ameba::Rule::Security
         end
       end
 
-      private def record(expression : Crystal::ASTNode, frame : Flow::Frame) : Nil
+      private def record(expression : Crystal::ASTNode, frame : AST::Scope) : Nil
         finding = @classifier.call(expression, frame, @scanner.context)
         outputs << Output.new(expression, finding[0], finding[1]) if finding
       end
@@ -231,7 +231,7 @@ module Ameba::Rule::Security
       !stem.includes?('.') && markup
     end
 
-    private def confidence_for(expression : Crystal::ASTNode, frame : Flow::Frame, context : Context, declarations : Flow::Declarations) : {Confidence, String}?
+    private def confidence_for(expression : Crystal::ASTNode, frame : AST::Scope, context : Context, declarations : Flow::Declarations) : {Confidence, String}?
       return if declared_number?(expression, frame, declarations)
 
       script = context.script?
@@ -247,7 +247,7 @@ module Ameba::Rule::Security
     end
 
     # Only for the printed value itself: a template prints any type, so nothing shows that this member is another one.
-    private def declared_number?(node : Crystal::ASTNode, frame : Flow::Frame, declarations : Flow::Declarations) : Bool
+    private def declared_number?(node : Crystal::ASTNode, frame : AST::Scope, declarations : Flow::Declarations) : Bool
       return false unless node.is_a?(Crystal::Call) && (receiver = node.obj) && plain_call?(node)
       return node.name.in?(PLAIN_METHODS) && declared_number?(receiver, frame, declarations) unless request_parameters?(receiver, frame)
 
@@ -256,7 +256,7 @@ module Ameba::Rule::Security
     end
 
     # `params` or `env.params`. A variable with this name can hold any object.
-    private def request_parameters?(node : Crystal::ASTNode, frame : Flow::Frame) : Bool
+    private def request_parameters?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && plain_call?(node)
 
       receiver = node.obj

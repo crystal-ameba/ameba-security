@@ -38,7 +38,7 @@ module Ameba::Rule::Security
       @shared_helpers = nil
     end
 
-    def test(source : Source, node : Crystal::ASTNode, frame : Flow::Frame)
+    def test(source : Source, node : Crystal::ASTNode, frame : AST::Scope)
     end
 
     protected def examine(source : Source) : Nil
@@ -113,7 +113,7 @@ module Ameba::Rule::Security
     protected def traced_confidence(
       tracer : Flow::Tracer,
       node : Crystal::ASTNode,
-      frame : Flow::Frame,
+      frame : AST::Scope,
       direct : Confidence = Confidence::High,
     ) : Confidence?
       reach = tracer.reach(node, frame)
