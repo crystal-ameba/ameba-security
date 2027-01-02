@@ -228,7 +228,7 @@ module Ameba::Rule::Security
     private getter folder_tracers : Tracers { tracers(base_names: false) }
 
     def test(source, node : Crystal::Call, scope : AST::Scope)
-      entry = Support::FileCalls.find_variable(node, scope)
+      entry = Support::FileCalls.lookup(node, scope)
       return unless entry && (entry.kind.write? || entry.kind.move?)
 
       tracers = entry.on_directory? ? folder_tracers : file_tracers

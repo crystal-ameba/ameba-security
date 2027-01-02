@@ -125,15 +125,15 @@ module Ameba::Security::Flow
       end
 
       it "does not carry arguments into a call on a constant that is not a type of the standard library" do
-        origin_of("sink(Repository.find_variable(params[\"x\"]))").should be_nil
-        origin_of("sink(REPOSITORY.find_variable(params[\"x\"])[\"f\"])").should be_nil
+        origin_of("sink(Repository.lookup(params[\"x\"]))").should be_nil
+        origin_of("sink(REPOSITORY.lookup(params[\"x\"])[\"f\"])").should be_nil
         origin_of("sink(ENV.fetch(params[\"x\"], \"a\"))").should be_nil
         origin_of("sink(Other::File.read(params[\"x\"]))").should be_nil
       end
 
       it "does not take a project type under a namespace of the standard library for one of its types" do
-        origin_of("sink(HTTP::Repository.find_variable(params[\"x\"]))").should be_nil
-        indirect_of("sink(HTTP::Repository.find_variable(params[\"x\"]))").should eq "params[\"x\"]"
+        origin_of("sink(HTTP::Repository.lookup(params[\"x\"]))").should be_nil
+        indirect_of("sink(HTTP::Repository.lookup(params[\"x\"]))").should eq "params[\"x\"]"
       end
 
       it "carries arguments into a call on an aliased type of the standard library" do
@@ -141,17 +141,17 @@ module Ameba::Security::Flow
       end
 
       it "reports an indirect origin for a call the engine cannot see into" do
-        indirect_of("sink(Repository.find_variable(params[\"x\"]))").should eq "params[\"x\"]"
-        indirect_of("sink(REPOSITORY.find_variable(params[\"x\"])[\"f\"])").should eq "params[\"x\"]"
+        indirect_of("sink(Repository.lookup(params[\"x\"]))").should eq "params[\"x\"]"
+        indirect_of("sink(REPOSITORY.lookup(params[\"x\"])[\"f\"])").should eq "params[\"x\"]"
         indirect_of("sink(helper(params[\"x\"]))").should eq "params[\"x\"]"
-        indirect_of("v = Repository.find_variable(params[\"x\"])\nsink(v)").should eq "params[\"x\"]"
+        indirect_of("v = Repository.lookup(params[\"x\"])\nsink(v)").should eq "params[\"x\"]"
       end
 
       it "reports no indirect origin when the origin is direct or absent" do
         indirect_of("sink(params[\"x\"])").should be_nil
         indirect_of("sink(File.join(params[\"x\"]))").should be_nil
         indirect_of("sink(\"a\")").should be_nil
-        indirect_of("sink(Repository.find_variable(\"a\"))").should be_nil
+        indirect_of("sink(Repository.lookup(\"a\"))").should be_nil
       end
 
       it "follows an argument passed by name like one passed by position" do
@@ -193,7 +193,7 @@ module Ameba::Security::Flow
 
       it "reports an indirect origin for a name that such a call gave a new value" do
         reach_of("a = params[\"x\"]\na = helper(a)\nsink(a)").should eq({"params[\"x\"]", false})
-        reach_of("a = params[\"x\"]\na = Repository.find_variable(a)\na = a.strip\nsink(a)").should eq({"params[\"x\"]", false})
+        reach_of("a = params[\"x\"]\na = Repository.lookup(a)\na = a.strip\nsink(a)").should eq({"params[\"x\"]", false})
         reach_of("a = params[\"x\"]\na = helper(a) if b\nsink(a)").should eq({"params[\"x\"]", true})
       end
 

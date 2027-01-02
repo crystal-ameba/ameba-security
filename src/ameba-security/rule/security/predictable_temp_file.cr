@@ -91,7 +91,7 @@ module Ameba::Rule::Security
     end
 
     private def created_paths(call : Crystal::Call, scope : AST::Scope) : {Array(Crystal::ASTNode), Bool}
-      entry = Support::FileCalls.find_variable(call, scope)
+      entry = Support::FileCalls.lookup(call, scope)
       return {socket_paths(call, scope), false} unless entry
       return {Array(Crystal::ASTNode).new, false} unless creating?(entry)
 

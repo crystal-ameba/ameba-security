@@ -144,7 +144,7 @@ module Ameba::Rule::Security
     end
 
     private def target_of(call : Crystal::Call, scope : AST::Scope) : Target?
-      if entry = Support::FileCalls.find_variable(call, scope)
+      if entry = Support::FileCalls.lookup(call, scope)
         paths = entry.paths(call)
         return if paths.empty?
 
