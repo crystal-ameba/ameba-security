@@ -166,11 +166,6 @@ module Ameba::Security::Flow
         end
       end
 
-      it "drops the request data of an instance variable" do
-        origin_of("def run\n  @a = #{source}\n  @a = \"x\"\n  sink(@a)\nend").should be_nil
-        origin_of("def run\n  @a = #{source}\n  @a = @a.strip\n  sink(@a)\nend").should eq source
-      end
-
       it "drops a value that a sanitizer replaced" do
         origin_of("a = #{source}\na = Process.quote(a)\nsink(a)", sanitizers: %w[Process.quote]).should be_nil
         origin_of("a = #{source}\na = Process.quote(a) if b\nsink(a)", sanitizers: %w[Process.quote]).should eq source

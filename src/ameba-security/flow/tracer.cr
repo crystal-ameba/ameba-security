@@ -141,22 +141,20 @@ module Ameba::Security::Flow
       return node if state.accepts_handed_in? && @sources.any?(&.handed_in?(node, scope))
 
       state = state.deeper
-      name = variable_name(node, scope)
-      return trace_variable(node, name, scope, state) if name
+      return trace_variable(node, scope, state) if node.is_a?(Crystal::Var)
+      return if own_accessor?(node, scope)
       return trace_call(node, scope, state) if node.is_a?(Crystal::Call)
 
       first_origin(children(node), scope, state)
     end
 
-    private def variable_name(node : Crystal::ASTNode, scope : AST::Scope) : String?
-      case node
-      when Crystal::Var, Crystal::InstanceVar then node.name
-      when Crystal::Call                      then scope.accessor_variable(node)
-      end
+    # What an instance variable holds is not followed, through its accessor either.
+    private def own_accessor?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      node.is_a?(Crystal::Call) && !scope.accessor_variable(node).nil?
     end
 
-    private def trace_variable(node : Crystal::ASTNode, name : String, scope : AST::Scope, state : State) : Crystal::ASTNode?
-      variable = scope.find_variable(name)
+    private def trace_variable(node : Crystal::Var, scope : AST::Scope, state : State) : Crystal::ASTNode?
+      variable = scope.find_variable(node.name)
       return unless variable
 
       case variable.kind

@@ -16,7 +16,7 @@ module Ameba::Security::Support::SanitizePolicy
     when Crystal::Path        then namespace?(node, scope) || constant_policy?(node, scope, instance_names, depth)
     when Crystal::Call        then policy?(node.obj, scope, instance_names, depth + 1)
     when Crystal::Var         then variable_policy?(node, scope, instance_names, depth)
-    when Crystal::InstanceVar then variable_policy?(node, scope, instance_names, depth) || node.name.in?(instance_names)
+    when Crystal::InstanceVar then node.name.in?(instance_names)
     else                           false
     end
   end
@@ -30,7 +30,7 @@ module Ameba::Security::Support::SanitizePolicy
     !value.same?(path) && policy?(value, scope, instance_names, depth + 1)
   end
 
-  private def self.variable_policy?(node : Crystal::Var | Crystal::InstanceVar, scope : AST::Scope, instance_names : Set(String), depth : Int32) : Bool
+  private def self.variable_policy?(node : Crystal::Var, scope : AST::Scope, instance_names : Set(String), depth : Int32) : Bool
     assignments = scope.assignments(node.name)
     return false if assignments.empty?
 

@@ -160,7 +160,7 @@ module Ameba::Security::Flow
     def visit(node : Crystal::TypeDeclaration) : Bool
       @enclosing << node
       var = node.var
-      @current_scope.declare(var.name) if var.is_a?(Crystal::Var) || var.is_a?(Crystal::InstanceVar)
+      @current_scope.declare(var.name) if var.is_a?(Crystal::Var)
       node.value.try(&.accept(self))
       false
     end
@@ -181,7 +181,7 @@ module Ameba::Security::Flow
     private def on_scope_end(node)
     end
 
-    # Ameba records the assignment node. The engine reads the value, and an instance variable like a local one.
+    # Ameba records the assignment node. The engine reads the value.
     private def on_assign_end(target, node)
       case node
       when Crystal::Assign   then record_assignment(target, node, node.value, statement_list)
@@ -197,7 +197,7 @@ module Ameba::Security::Flow
     end
 
     private def record_assignment(target : Crystal::ASTNode, node : Crystal::ASTNode, value : Crystal::ASTNode, statements : Crystal::Expressions? = nil) : Nil
-      @current_scope.assign(target.name, node, value, statements) if target.is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
+      @current_scope.assign(target.name, node, value, statements) if target.is_a?(Crystal::Var)
     end
 
     private def visit_targets(targets : Enumerable(Crystal::ASTNode)) : Nil
