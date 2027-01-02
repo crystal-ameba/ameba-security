@@ -445,7 +445,7 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "uses the frame of the assignment" do
+      it "uses the scope of the assignment" do
         expect_no_issues medium, <<-'CRYSTAL'
           dir = "/tmp"
           items.each do

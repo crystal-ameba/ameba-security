@@ -17,8 +17,8 @@ end
 private def bodies(files : Hash(String, String), code : String, call_name : String, path : String = "src/main.cr") : Array(String)
   declarations, ast = lookup(files, code, path)
   found = Array(String).new
-  Flow::Visitor.new(ast) do |node, frame|
-    found = declarations.methods(node, frame).map(&.definition.body.to_s) if node.is_a?(Crystal::Call) && node.name == call_name
+  Flow::Visitor.new(ast) do |node, scope|
+    found = declarations.methods(node, scope).map(&.definition.body.to_s) if node.is_a?(Crystal::Call) && node.name == call_name
   end
   found
 end

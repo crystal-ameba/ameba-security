@@ -103,28 +103,28 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
-    def test(source, node : Crystal::Call, frame : AST::Scope)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
       return unless comparison?(node)
-      return if equality_operator?(frame)
+      return if equality_operator?(scope)
 
       left = node.obj.as(Crystal::ASTNode)
       right = node.args.first
-      return if safely_compared?(left, right, frame)
+      return if safely_compared?(left, right, scope)
 
-      confidence = confidence_for(source, left, right, frame)
-      confidence = Confidence::Medium if confidence.try(&.high?) && csrf_check?(source, left, right, frame)
-      return if confidence.nil? || confidence < min_confidence || Support::BcryptPassword.value?(left, frame, declarations(source))
+      confidence = confidence_for(source, left, right, scope)
+      confidence = Confidence::Medium if confidence.try(&.high?) && csrf_check?(source, left, right, scope)
+      return if confidence.nil? || confidence < min_confidence || Support::BcryptPassword.value?(left, scope, declarations(source))
 
       report(source, node, confidence.high? ? MSG_HIGH : MSG, confidence)
     end
 
     # The holder of the session already has its CSRF token, so the timing tells them nothing new.
-    private def csrf_check?(source, left : Crystal::ASTNode, right : Crystal::ASTNode, frame : AST::Scope) : Bool
-      csrf_named?(left, frame) || csrf_named?(right, frame) || matcher.named?(source.path.to_s, csrf_names)
+    private def csrf_check?(source, left : Crystal::ASTNode, right : Crystal::ASTNode, scope : AST::Scope) : Bool
+      csrf_named?(left, scope) || csrf_named?(right, scope) || matcher.named?(source.path.to_s, csrf_names)
     end
 
-    private def csrf_named?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      through_assignments(node, frame) do |value, _|
+    private def csrf_named?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      through_assignments(node, scope) do |value, _|
         name = final_name(value)
         !name.nil? && matcher.named?(name, csrf_names)
       end
@@ -134,32 +134,32 @@ module Ameba::Rule::Security
       node.name.in?(COMPARISONS) && !node.obj.nil? && node.args.size == 1
     end
 
-    private def equality_operator?(frame : AST::Scope) : Bool
-      scope = frame.root.node
-      scope.is_a?(Crystal::Def) && scope.name == COMPARISON_OPERATOR_DEF
+    private def equality_operator?(scope : AST::Scope) : Bool
+      definition = scope.root.node
+      definition.is_a?(Crystal::Def) && definition.name == COMPARISON_OPERATOR_DEF
     end
 
-    private def safely_compared?(left : Crystal::ASTNode, right : Crystal::ASTNode, frame : AST::Scope) : Bool
-      collector = SafeCallCollector.new(frame)
-      frame.unit.node.accept(collector)
+    private def safely_compared?(left : Crystal::ASTNode, right : Crystal::ASTNode, scope : AST::Scope) : Bool
+      collector = SafeCallCollector.new(scope)
+      scope.unit.node.accept(collector)
       collector.calls.any? do |call|
         first, second = call.args[0]?, call.args[1]?
         next false unless first && second
 
-        (same_value?(left, first, frame) && same_value?(right, second, frame)) ||
-          (same_value?(left, second, frame) && same_value?(right, first, frame))
+        (same_value?(left, first, scope) && same_value?(right, second, scope)) ||
+          (same_value?(left, second, scope) && same_value?(right, first, scope))
       end
     end
 
-    private def same_value?(operand : Crystal::ASTNode, argument : Crystal::ASTNode, frame : AST::Scope) : Bool
-      value_forms(operand, frame).intersects?(value_forms(argument, frame))
+    private def same_value?(operand : Crystal::ASTNode, argument : Crystal::ASTNode, scope : AST::Scope) : Bool
+      value_forms(operand, scope).intersects?(value_forms(argument, scope))
     end
 
-    private def value_forms(node : Crystal::ASTNode, frame : AST::Scope) : Set(String)
+    private def value_forms(node : Crystal::ASTNode, scope : AST::Scope) : Set(String)
       forms = Set{strip_conversion(node.to_s)}
       return forms unless node.is_a?(Crystal::Var)
 
-      frame.find_variable(node.name).try(&.assignments.each { |assignment| forms << strip_conversion(assignment.value.to_s) })
+      scope.find_variable(node.name).try(&.assignments.each { |assignment| forms << strip_conversion(assignment.value.to_s) })
       forms
     end
 
@@ -167,33 +167,33 @@ module Ameba::Rule::Security
       SLICE_SUFFIXES.reduce(text) { |result, suffix| result.chomp(suffix) }
     end
 
-    private def confidence_for(source, left : Crystal::ASTNode, right : Crystal::ASTNode, frame : AST::Scope) : Confidence?
+    private def confidence_for(source, left : Crystal::ASTNode, right : Crystal::ASTNode, scope : AST::Scope) : Confidence?
       return if ignored_operand?(left) || ignored_operand?(right)
-      return if digest?(left, frame) && digest?(right, frame)
+      return if digest?(left, scope) && digest?(right, scope)
 
-      [{left, right}, {right, left}].compact_map { |pair| pair_confidence(source, pair[0], pair[1], frame) }.max?
+      [{left, right}, {right, left}].compact_map { |pair| pair_confidence(source, pair[0], pair[1], scope) }.max?
     end
 
-    private def pair_confidence(source, subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : AST::Scope) : Confidence?
-      return keyed_digest_confidence(other, frame) if keyed_digest?(subject, frame) && !Flow.constant?(other, frame)
-      if confidence = request_against_secret(subject, other, frame)
+    private def pair_confidence(source, subject : Crystal::ASTNode, other : Crystal::ASTNode, scope : AST::Scope) : Confidence?
+      return keyed_digest_confidence(other, scope) if keyed_digest?(subject, scope) && !Flow.constant?(other, scope)
+      if confidence = request_against_secret(subject, other, scope)
         return confidence
       end
-      return Confidence::Medium if plain_digest?(subject, frame) && comparable_with_digest?(other, frame)
-      Confidence::Low if name_only?(source, subject, other, frame)
+      return Confidence::Medium if plain_digest?(subject, scope) && comparable_with_digest?(other, scope)
+      Confidence::Low if name_only?(source, subject, other, scope)
     end
 
     # The sender of the request does not choose the bytes of a digest that is stored with a record.
-    private def keyed_digest_confidence(other : Crystal::ASTNode, frame : AST::Scope) : Confidence
-      stored = through_assignments(other, frame) { |value, scope| stored_member?(value, scope) }
+    private def keyed_digest_confidence(other : Crystal::ASTNode, scope : AST::Scope) : Confidence
+      stored = through_assignments(other, scope) { |value, inner| stored_member?(value, inner) }
       stored ? Confidence::Medium : Confidence::High
     end
 
-    private def stored_member?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
+    private def stored_member?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && node.args.empty? && node.named_args.nil? && node.block.nil?
 
       record = node.obj
-      record.is_a?(Crystal::Var) && frame.assignments(record.name).any? { |assignment| lookup?(assignment.value) }
+      record.is_a?(Crystal::Var) && scope.assignments(record.name).any? { |assignment| lookup?(assignment.value) }
     end
 
     private def lookup?(node : Crystal::ASTNode) : Bool
@@ -203,8 +203,8 @@ module Ameba::Rule::Security
       node.is_a?(Crystal::Call) && node.name.in?(lookup_methods)
     end
 
-    private def name_only?(source, subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : AST::Scope) : Bool
-      secret_named?(subject) && !Flow.constant?(other, frame) && !same_data_field?(subject, other) && !ignored_path?(source)
+    private def name_only?(source, subject : Crystal::ASTNode, other : Crystal::ASTNode, scope : AST::Scope) : Bool
+      secret_named?(subject) && !Flow.constant?(other, scope) && !same_data_field?(subject, other) && !ignored_path?(source)
     end
 
     private def same_data_field?(subject : Crystal::ASTNode, other : Crystal::ASTNode) : Bool
@@ -213,39 +213,39 @@ module Ameba::Rule::Security
       final_name(subject).try(&.downcase) == final_name(other).try(&.downcase)
     end
 
-    private def request_against_secret(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : AST::Scope) : Confidence?
-      reach = tracer.reach(other, frame)
+    private def request_against_secret(subject : Crystal::ASTNode, other : Crystal::ASTNode, scope : AST::Scope) : Confidence?
+      reach = tracer.reach(other, scope)
       return if reach.try { |found| !found.route.through_call? }
-      return unless secret_like?(other, frame) || (reach.nil? && carries_secret?(subject, other, frame))
+      return unless secret_like?(other, scope) || (reach.nil? && carries_secret?(subject, other, scope))
 
-      confidence = traced_confidence(tracer, subject, frame)
-      literal_constant?(other, frame) ? confidence.try(&.lower) : confidence
+      confidence = traced_confidence(tracer, subject, scope)
+      literal_constant?(other, scope) ? confidence.try(&.lower) : confidence
     end
 
     # A text written in the source is a marker far more often than the secret of a deployment.
-    private def literal_constant?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      node.is_a?(Crystal::Path) && frame.constants.resolve(node).is_a?(Crystal::StringLiteral)
+    private def literal_constant?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      node.is_a?(Crystal::Path) && scope.constants.resolve(node).is_a?(Crystal::StringLiteral)
     end
 
-    private def carries_secret?(subject : Crystal::ASTNode, other : Crystal::ASTNode, frame : AST::Scope) : Bool
-      return false if Flow.constant?(other, frame)
+    private def carries_secret?(subject : Crystal::ASTNode, other : Crystal::ASTNode, scope : AST::Scope) : Bool
+      return false if Flow.constant?(other, scope)
 
-      credential_header_value?(subject, frame) || secret_named?(subject)
+      credential_header_value?(subject, scope) || secret_named?(subject)
     end
 
-    private def comparable_with_digest?(other : Crystal::ASTNode, frame : AST::Scope) : Bool
-      return false if Flow.constant?(other, frame)
+    private def comparable_with_digest?(other : Crystal::ASTNode, scope : AST::Scope) : Bool
+      return false if Flow.constant?(other, scope)
 
       name = final_name(other)
       name.nil? || !matcher.named?(name, checksum_names)
     end
 
-    private def secret_like?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      secret_constant?(node) || env_read?(node, frame) || credential_header_value?(node, frame) || secret_named?(node)
+    private def secret_like?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      secret_constant?(node) || env_read?(node, scope) || credential_header_value?(node, scope) || secret_named?(node)
     end
 
-    private def credential_header_value?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      through_assignments(node, frame) { |value, _| credential_header?(value) }
+    private def credential_header_value?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      through_assignments(node, scope) { |value, _| credential_header?(value) }
     end
 
     private def credential_header?(node : Crystal::ASTNode) : Bool
@@ -260,10 +260,10 @@ module Ameba::Rule::Security
       node.is_a?(Crystal::Path) && secret_name?(node.names.last)
     end
 
-    private def env_read?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
+    private def env_read?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && node.name.in?(ENV_READERS)
 
-      Flow.constant_named?(node.obj, ENV_NAME, frame)
+      Flow.constant_named?(node.obj, ENV_NAME, scope)
     end
 
     private def secret_named?(node : Crystal::ASTNode) : Bool
@@ -311,66 +311,66 @@ module Ameba::Rule::Security
       name.tr("-", "_")
     end
 
-    private def digest?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      keyed_digest?(node, frame) || plain_digest?(node, frame)
+    private def digest?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      keyed_digest?(node, scope) || plain_digest?(node, scope)
     end
 
-    private def keyed_digest?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      through_assignments(node, frame) { |value, scope| KEYED_DIGESTS.matches?(unencoded(value, scope), scope) }
+    private def keyed_digest?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      through_assignments(node, scope) { |value, inner| KEYED_DIGESTS.matches?(unencoded(value, inner), inner) }
     end
 
-    private def plain_digest?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      through_assignments(node, frame) { |value, scope| plain_digest_call?(unencoded(value, scope), scope) }
+    private def plain_digest?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      through_assignments(node, scope) { |value, inner| plain_digest_call?(unencoded(value, inner), inner) }
     end
 
-    private def unencoded(node : Crystal::ASTNode, frame : AST::Scope) : Crystal::ASTNode
+    private def unencoded(node : Crystal::ASTNode, scope : AST::Scope) : Crystal::ASTNode
       return node unless node.is_a?(Crystal::Call)
       return node.obj || node if node.name == HEX_STRING
-      return node.args.first? || node if ENCODERS.matches?(node, frame)
+      return node.args.first? || node if ENCODERS.matches?(node, scope)
 
       node
     end
 
-    private def plain_digest_call?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
+    private def plain_digest_call?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call)
-      return false if KEYED_DIGESTS.matches?(node, frame)
+      return false if KEYED_DIGESTS.matches?(node, scope)
 
       obj = node.obj
       return false unless obj
 
       case node.name
-      when .in?(DIGEST_METHODS)    then digest_type?(obj, frame)
-      when .in?(DIGEST_FINALIZERS) then digest_instance?(obj, frame)
+      when .in?(DIGEST_METHODS)    then digest_type?(obj, scope)
+      when .in?(DIGEST_FINALIZERS) then digest_instance?(obj, scope)
       else                              false
       end
     end
 
-    private def digest_instance?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      through_assignments(node, frame) { |value, scope| digest_construction?(value, scope) }
+    private def digest_instance?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      through_assignments(node, scope) { |value, inner| digest_construction?(value, inner) }
     end
 
-    private def digest_construction?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
+    private def digest_construction?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call)
 
       obj = node.obj
       return false unless obj
 
       case node.name
-      when DIGEST_CONSTRUCTOR    then digest_type?(obj, frame)
-      when .in?(DIGEST_UPDATERS) then digest_construction?(obj, frame)
+      when DIGEST_CONSTRUCTOR    then digest_type?(obj, scope)
+      when .in?(DIGEST_UPDATERS) then digest_construction?(obj, scope)
       else                            false
       end
     end
 
-    private def digest_type?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      DIGEST_TYPES.any? { |name| Flow.constant_named?(node, name, frame) }
+    private def digest_type?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      DIGEST_TYPES.any? { |name| Flow.constant_named?(node, name, scope) }
     end
 
-    private def through_assignments(node : Crystal::ASTNode, frame : AST::Scope, & : Crystal::ASTNode, AST::Scope -> Bool) : Bool
-      return true if yield node, frame
+    private def through_assignments(node : Crystal::ASTNode, scope : AST::Scope, & : Crystal::ASTNode, AST::Scope -> Bool) : Bool
+      return true if yield node, scope
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.assignments(node.name)
+      assignments = scope.assignments(node.name)
       assignments.any? { |assignment| yield assignment.value, assignment.scope }
     end
 
@@ -381,11 +381,11 @@ module Ameba::Rule::Security
     private class SafeCallCollector < Crystal::Visitor
       getter calls = Array(Crystal::Call).new
 
-      def initialize(@frame : AST::Scope)
+      def initialize(@scope : AST::Scope)
       end
 
       def visit(node : Crystal::Call)
-        @calls << node if SAFE_CALL.matches?(node, @frame)
+        @calls << node if SAFE_CALL.matches?(node, @scope)
         true
       end
 

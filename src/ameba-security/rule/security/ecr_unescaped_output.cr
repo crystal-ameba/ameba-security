@@ -171,19 +171,19 @@ module Ameba::Rule::Security
         @scanner = HtmlScanner.new
       end
 
-      def on_node(node : Crystal::ASTNode, frame : AST::Scope) : Nil
+      def on_node(node : Crystal::ASTNode, scope : AST::Scope) : Nil
         return unless node.is_a?(Crystal::Call)
 
         if text = literal_text(node)
           @markup ||= MARKUP_PATTERN.matches?(text.scrub)
           @scanner.feed(text)
         elsif expression = output_expression(node)
-          record(expression, frame)
+          record(expression, scope)
         end
       end
 
-      private def record(expression : Crystal::ASTNode, frame : AST::Scope) : Nil
-        finding = @classifier.call(expression, frame, @scanner.context)
+      private def record(expression : Crystal::ASTNode, scope : AST::Scope) : Nil
+        finding = @classifier.call(expression, scope, @scanner.context)
         outputs << Output.new(expression, finding[0], finding[1]) if finding
       end
 
@@ -215,7 +215,7 @@ module Ameba::Rule::Security
       return unless source.ecr?
 
       declarations = declarations(source)
-      collector = Collector.new { |expression, frame, context| confidence_for(expression, frame, context, declarations) }
+      collector = Collector.new { |expression, scope, context| confidence_for(expression, scope, context, declarations) }
       Flow::Visitor.walk(source.ast, collector)
       return unless html_template?(source.path, collector.markup?)
 
@@ -231,36 +231,36 @@ module Ameba::Rule::Security
       !stem.includes?('.') && markup
     end
 
-    private def confidence_for(expression : Crystal::ASTNode, frame : AST::Scope, context : Context, declarations : Flow::Declarations) : {Confidence, String}?
-      return if declared_number?(expression, frame, declarations)
+    private def confidence_for(expression : Crystal::ASTNode, scope : AST::Scope, context : Context, declarations : Flow::Declarations) : {Confidence, String}?
+      return if declared_number?(expression, scope, declarations)
 
       script = context.script?
-      if request = request_finding(expression, frame, script)
+      if request = request_finding(expression, scope, script)
         return {request.confidence, request_message(request)}
       end
-      return if html_safe?(expression, frame, script)
+      return if html_safe?(expression, scope, script)
 
       confidence = unknown_confidence(expression, context)
-      return {confidence, confidence.low? ? MSG_LOW : MSG} unless script && escaped_for_script?(expression, frame)
+      return {confidence, confidence.low? ? MSG_LOW : MSG} unless script && escaped_for_script?(expression, scope)
 
       {confidence.lower || Confidence::Low, MSG_SCRIPT}
     end
 
     # Only for the printed value itself: a template prints any type, so nothing shows that this member is another one.
-    private def declared_number?(node : Crystal::ASTNode, frame : AST::Scope, declarations : Flow::Declarations) : Bool
+    private def declared_number?(node : Crystal::ASTNode, scope : AST::Scope, declarations : Flow::Declarations) : Bool
       return false unless node.is_a?(Crystal::Call) && (receiver = node.obj) && plain_call?(node)
-      return node.name.in?(PLAIN_METHODS) && declared_number?(receiver, frame, declarations) unless request_parameters?(receiver, frame)
+      return node.name.in?(PLAIN_METHODS) && declared_number?(receiver, scope, declarations) unless request_parameters?(receiver, scope)
 
       types = declarations.member_types(node.name)
       types.present? && types.all? { |type| Flow::RequestTypes.plain_scalar?(type) }
     end
 
     # `params` or `env.params`. A variable with this name can hold any object.
-    private def request_parameters?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
+    private def request_parameters?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
       return false unless node.is_a?(Crystal::Call) && plain_call?(node)
 
       receiver = node.obj
-      return node.name == PARAMETERS_MEMBER && Flow::Roots.context?(receiver, frame) if receiver
+      return node.name == PARAMETERS_MEMBER && Flow::Roots.context?(receiver, scope) if receiver
 
       Flow::Roots.name_kind(node.name) == Flow::Roots::Kind::Parameters
     end

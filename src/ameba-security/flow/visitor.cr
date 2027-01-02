@@ -1,6 +1,6 @@
 module Ameba::Security::Flow
   module Listener
-    def on_node(node : Crystal::ASTNode, frame : AST::Scope) : Nil
+    def on_node(node : Crystal::ASTNode, scope : AST::Scope) : Nil
     end
   end
 
@@ -30,17 +30,17 @@ module Ameba::Security::Flow
 
     alias Callback = Crystal::ASTNode, AST::Scope ->
 
-    protected getter definition_frame : AST::Scope?
+    protected getter definition_scope : AST::Scope?
     @preceding_annotations = NO_ANNOTATIONS
     @enclosing : Array(Crystal::ASTNode)
 
     def self.walk(ast : Crystal::ASTNode, listener : Listener) : Nil
-      new(ast) { |node, frame| listener.on_node(node, frame) }
+      new(ast) { |node, scope| listener.on_node(node, scope) }
     end
 
-    # The frame of a method that is walked on its own, with its parameters and all its assignments.
-    def self.frame_of(definition : Crystal::Def) : AST::Scope?
-      new(definition) { }.definition_frame
+    # The scope of a method that is walked on its own, with its parameters and all its assignments.
+    def self.scope_of(definition : Crystal::Def) : AST::Scope?
+      new(definition) { }.definition_scope
     end
 
     def initialize(@ast : Crystal::ASTNode, &@callback : Callback)
@@ -109,12 +109,12 @@ module Ameba::Security::Flow
     def visit(node : Crystal::Def) : Bool
       @callback.call(node, @current_scope)
       @enclosing << node
-      frame = @current_scope.child(node)
-      frame.type_definition = @current_scope.type_definition
+      scope = @current_scope.child(node)
+      scope.type_definition = @current_scope.type_definition
       @walk.annotate(node, @preceding_annotations)
       @preceding_annotations = NO_ANNOTATIONS
-      @definition_frame = frame if node.same?(@ast)
-      within(frame) { node.body.accept(self) }
+      @definition_scope = scope if node.same?(@ast)
+      within(scope) { node.body.accept(self) }
       false
     end
 
@@ -227,14 +227,14 @@ module Ameba::Security::Flow
       @current_scope.enclosing[-2]?.as?(Crystal::Expressions)
     end
 
-    private def within(frame : AST::Scope, &) : Nil
+    private def within(scope : AST::Scope, &) : Nil
       outer = @current_scope
-      outer.enclosing_to = frame.enclosing_from = @enclosing.size
-      frame.enclosing_to = Walk::OPEN
-      @current_scope = frame
+      outer.enclosing_to = scope.enclosing_from = @enclosing.size
+      scope.enclosing_to = Walk::OPEN
+      @current_scope = scope
       yield
       @current_scope = outer
-      frame.enclosing_to = frame.enclosing_from
+      scope.enclosing_to = scope.enclosing_from
       outer.enclosing_to = Walk::OPEN
     end
   end

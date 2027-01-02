@@ -66,30 +66,30 @@ module Ameba::Rule::Security
 
     private record Finding, piece : Crystal::ASTNode, confidence : Confidence, message : String
 
-    def test(source, node : Crystal::Call, frame : AST::Scope)
-      return unless argument = raw_argument(node, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      return unless argument = raw_argument(node, scope)
 
-      finding = findings(Flow.pieces(argument), frame).max_by?(&.confidence)
+      finding = findings(Flow.pieces(argument), scope).max_by?(&.confidence)
       report(source, finding.piece, finding.message, finding.confidence) if finding
     end
 
-    private def findings(pieces : Array(Crystal::ASTNode), frame : AST::Scope) : Array(Finding)
+    private def findings(pieces : Array(Crystal::ASTNode), scope : AST::Scope) : Array(Finding)
       pieces.compact_map do |piece|
-        if request = request_finding(piece, frame)
+        if request = request_finding(piece, scope)
           Finding.new(piece, request.confidence, request.direct ? MSG_REQUEST : MSG_MAY)
-        elsif !html_safe?(piece, frame)
+        elsif !html_safe?(piece, scope)
           text_field?(piece) ? Finding.new(piece, Confidence::Medium, MSG_TEXT) : Finding.new(piece, Confidence::Low, MSG)
         end
       end
     end
 
-    private def raw_argument(call : Crystal::Call, frame : AST::Scope) : Crystal::ASTNode?
+    private def raw_argument(call : Crystal::Call, scope : AST::Scope) : Crystal::ASTNode?
       return unless call.args.size == 1 && call.block.nil?
 
       argument = call.args.first
       return if argument.is_a?(Crystal::Splat)
 
-      argument if raw_helper_call?(call) || SAFE_STRING.matches?(call, frame)
+      argument if raw_helper_call?(call) || SAFE_STRING.matches?(call, scope)
     end
 
     private def raw_helper_call?(call : Crystal::Call) : Bool

@@ -11,30 +11,30 @@ module Ameba::Security::Support
 
     extend self
 
-    def value?(node : Crystal::ASTNode, frame : AST::Scope, declarations : Flow::Declarations, depth : Int32 = 0) : Bool
+    def value?(node : Crystal::ASTNode, scope : AST::Scope, declarations : Flow::Declarations, depth : Int32 = 0) : Bool
       return false if depth > MAX_DEPTH
 
       case node
-      when Crystal::Var  then variable?(node, frame, declarations, depth)
-      when Crystal::Call then CONSTRUCTORS.matches?(node, frame) || returned?(node, frame, declarations)
+      when Crystal::Var  then variable?(node, scope, declarations, depth)
+      when Crystal::Call then CONSTRUCTORS.matches?(node, scope) || returned?(node, scope, declarations)
       else                    false
       end
     end
 
-    private def variable?(node : Crystal::Var, frame : AST::Scope, declarations : Flow::Declarations, depth : Int32) : Bool
-      binding = frame.find_variable(node.name)
-      return false unless binding && binding.kind.local? && binding.assignments.present?
+    private def variable?(node : Crystal::Var, scope : AST::Scope, declarations : Flow::Declarations, depth : Int32) : Bool
+      variable = scope.find_variable(node.name)
+      return false unless variable && variable.kind.local? && variable.assignments.present?
 
-      !Flow::NodeFinder.found_in?(binding.scope.node) { |part| other_value?(part, binding, declarations, depth) }
+      !Flow::NodeFinder.found_in?(variable.scope.node) { |part| other_value?(part, variable, declarations, depth) }
     end
 
     # Asked for the whole scope, because a loop brings a later value back to an earlier line.
-    private def other_value?(node : Crystal::ASTNode, binding : AST::Variable, declarations : Flow::Declarations, depth : Int32) : Bool
+    private def other_value?(node : Crystal::ASTNode, variable : AST::Variable, declarations : Flow::Declarations, depth : Int32) : Bool
       case node
       when Crystal::Assign, Crystal::OpAssign
-        variable_named?(node.target, binding.name) && !value?(node.value, binding.scope, declarations, depth + 1)
-      when Crystal::MultiAssign     then node.targets.any? { |target| variable_named?(target, binding.name) }
-      when Crystal::TypeDeclaration then variable_named?(node.var, binding.name)
+        variable_named?(node.target, variable.name) && !value?(node.value, variable.scope, declarations, depth + 1)
+      when Crystal::MultiAssign     then node.targets.any? { |target| variable_named?(target, variable.name) }
+      when Crystal::TypeDeclaration then variable_named?(node.var, variable.name)
       else                               false
       end
     end
@@ -44,8 +44,8 @@ module Ameba::Security::Support
       node.is_a?(Crystal::Var) && node.name == name
     end
 
-    private def returned?(call : Crystal::Call, frame : AST::Scope, declarations : Flow::Declarations) : Bool
-      methods = declarations.methods(call, frame)
+    private def returned?(call : Crystal::Call, scope : AST::Scope, declarations : Flow::Declarations) : Bool
+      methods = declarations.methods(call, scope)
       methods.present? && methods.all? { |method| returns?(method.definition) }
     end
 

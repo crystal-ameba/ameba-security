@@ -56,8 +56,8 @@ module Ameba::Rule::Security
     KEMAL_ASSIGNER   = "serve_static="
     KEMAL_OPTION     = "dir_listing"
 
-    def test(source, node : Crystal::Call, frame : AST::Scope)
-      if handler_constructor?(node, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      if handler_constructor?(node, scope)
         check_handler(source, node)
       elsif kemal_setting?(node)
         check_kemal(source, node)
@@ -87,8 +87,8 @@ module Ameba::Rule::Security
       key.is_a?(Crystal::StringLiteral) && key.value == KEMAL_OPTION && listing_on?(entry.value)
     end
 
-    private def handler_constructor?(call : Crystal::Call, frame : AST::Scope) : Bool
-      call.name == CONSTRUCTOR && Flow.constant_named?(call.obj, HANDLER_TYPE, frame)
+    private def handler_constructor?(call : Crystal::Call, scope : AST::Scope) : Bool
+      call.name == CONSTRUCTOR && Flow.constant_named?(call.obj, HANDLER_TYPE, scope)
     end
 
     private def kemal_setting?(call : Crystal::Call) : Bool

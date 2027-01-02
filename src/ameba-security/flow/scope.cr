@@ -81,7 +81,7 @@ module Ameba::Security::Flow
     end
   end
 
-  # The class or module around a frame, with the annotations before it.
+  # The class or module around a scope, with the annotations before it.
   class TypeDefinition
     getter node : Crystal::ClassDef | Crystal::ModuleDef
     getter annotations : Array(Crystal::Annotation)

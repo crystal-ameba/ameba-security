@@ -3,10 +3,10 @@ require "../../spec_helper"
 module Ameba::Security::Support
   private def self.written(code : String) : Array(String)
     found = Array(String).new
-    visit_flow(code) do |node, frame|
+    visit_flow(code) do |node, scope|
       next unless node.is_a?(Crystal::Call)
 
-      HeaderWrites.of(node, frame).each { |write| found << "#{write.text(frame)}=#{write.value}" }
+      HeaderWrites.of(node, scope).each { |write| found << "#{write.text(scope)}=#{write.value}" }
     end
     found
   end

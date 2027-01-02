@@ -1,7 +1,7 @@
 require "../../spec_helper"
 
-private SINK = Flow::HelperIndex::Sink.new do |node, frame|
-  guarded = !frame.find_variable("guard").nil?
+private SINK = Flow::HelperIndex::Sink.new do |node, scope|
+  guarded = !scope.find_variable("guard").nil?
   dangerous = node.is_a?(Crystal::Call) && node.name == "danger" && !guarded ? node.args.first? : nil
   [dangerous].compact
 end

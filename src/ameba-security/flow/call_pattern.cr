@@ -20,8 +20,8 @@ module Ameba::Security::Flow
       call_matches?(node, nil)
     end
 
-    def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      call_matches?(node, frame.constants)
+    def matches?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      call_matches?(node, scope.constants)
     end
 
     private def call_matches?(node : Crystal::ASTNode, constants : ConstantTable?) : Bool
@@ -71,8 +71,8 @@ module Ameba::Security::Flow
       any?(&.matches?(node))
     end
 
-    def matches?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      any?(&.matches?(node, frame))
+    def matches?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      any?(&.matches?(node, scope))
     end
   end
 end

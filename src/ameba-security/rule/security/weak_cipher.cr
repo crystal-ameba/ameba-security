@@ -77,10 +77,10 @@ module Ameba::Rule::Security
       def initialize(@rule : WeakCipher, @source : Source)
       end
 
-      def on_node(node : Crystal::ASTNode, frame : AST::Scope) : Nil
-        return unless node.is_a?(Crystal::Call) && CIPHER_CONSTRUCTOR.matches?(node, frame)
+      def on_node(node : Crystal::ASTNode, scope : AST::Scope) : Nil
+        return unless node.is_a?(Crystal::Call) && CIPHER_CONSTRUCTOR.matches?(node, scope)
         return unless argument = name_argument(node)
-        return unless name = literal_names(argument, frame).find { |candidate| @rule.weak?(candidate) }
+        return unless name = literal_names(argument, scope).find { |candidate| @rule.weak?(candidate) }
 
         @rule.report_cipher(@source, node, name)
       end
@@ -90,10 +90,10 @@ module Ameba::Rule::Security
         named ? named.value : call.args.first?
       end
 
-      private def literal_names(argument : Crystal::ASTNode, frame : AST::Scope) : Array(String)
-        case literal = frame.constants.resolve(argument)
+      private def literal_names(argument : Crystal::ASTNode, scope : AST::Scope) : Array(String)
+        case literal = scope.constants.resolve(argument)
         when Crystal::StringLiteral then [literal.value]
-        when Crystal::If            then literal_names(literal.then, frame) + literal_names(literal.else, frame)
+        when Crystal::If            then literal_names(literal.then, scope) + literal_names(literal.else, scope)
         else                             Array(String).new
         end
       end

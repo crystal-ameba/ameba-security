@@ -60,21 +60,21 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter sanitizer_patterns : Flow::CallPatternSet { Flow::CallPatternSet.from_config(SANITIZERS + extra_sanitizers) }
 
-    def test(source, node : Crystal::Call, frame : AST::Scope)
-      return unless full_read?(node, frame)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      return unless full_read?(node, scope)
 
-      if length_checked?(node, frame)
+      if length_checked?(node, scope)
         report(source, node, MSG_CHECKED, Confidence::Low)
       else
         report(source, node, MSG, Confidence::Medium)
       end
     end
 
-    private def full_read?(call : Crystal::Call, frame : AST::Scope) : Bool
-      return request_body?(call.obj, frame) if call.name.in?(FULL_READS)
-      return false unless COPY_CALL.matches?(call, frame)
+    private def full_read?(call : Crystal::Call, scope : AST::Scope) : Bool
+      return request_body?(call.obj, scope) if call.name.in?(FULL_READS)
+      return false unless COPY_CALL.matches?(call, scope)
 
-      unlimited_copy?(call) && request_body?(call.args.first, frame)
+      unlimited_copy?(call) && request_body?(call.args.first, scope)
     end
 
     private def unlimited_copy?(call : Crystal::Call) : Bool
@@ -82,38 +82,38 @@ module Ameba::Rule::Security
       call.args.size == COPY_ARGUMENTS && !limited
     end
 
-    private def request_body?(node : Crystal::ASTNode?, frame : AST::Scope, visited : Set(AST::Variable) = Set(AST::Variable).new) : Bool
+    private def request_body?(node : Crystal::ASTNode?, scope : AST::Scope, visited : Set(AST::Variable) = Set(AST::Variable).new) : Bool
       case node
-      when Crystal::Call                       then request_body_call?(node, frame, visited)
-      when Crystal::Var                        then request_body_variable?(node, frame, visited)
-      when Crystal::Cast, Crystal::NilableCast then request_body?(node.obj, frame, visited)
+      when Crystal::Call                       then request_body_call?(node, scope, visited)
+      when Crystal::Var                        then request_body_variable?(node, scope, visited)
+      when Crystal::Cast, Crystal::NilableCast then request_body?(node.obj, scope, visited)
       else                                          false
       end
     end
 
-    private def request_body_call?(call : Crystal::Call, frame : AST::Scope, visited : Set(AST::Variable)) : Bool
-      return request_body?(call.obj, frame, visited) if call.name.in?(PASS_THROUGH)
+    private def request_body_call?(call : Crystal::Call, scope : AST::Scope, visited : Set(AST::Variable)) : Bool
+      return request_body?(call.obj, scope, visited) if call.name.in?(PASS_THROUGH)
 
       obj = call.obj
-      call.name == BODY_METHOD && !obj.nil? && Flow::Roots.request?(obj, frame)
+      call.name == BODY_METHOD && !obj.nil? && Flow::Roots.request?(obj, scope)
     end
 
-    private def request_body_variable?(variable : Crystal::Var, frame : AST::Scope, visited : Set(AST::Variable)) : Bool
-      return false unless binding = frame.find_variable(variable.name)
-      return false unless visited.add?(binding)
-      return request_body?(binding.owner, frame, visited) if binding.kind.block_parameter?
-      return false if binding.assignments.any? { |assignment| limiter?(assignment.value, assignment.scope) }
+    private def request_body_variable?(var : Crystal::Var, scope : AST::Scope, visited : Set(AST::Variable)) : Bool
+      return false unless variable = scope.find_variable(var.name)
+      return false unless visited.add?(variable)
+      return request_body?(variable.owner, scope, visited) if variable.kind.block_parameter?
+      return false if variable.assignments.any? { |assignment| limiter?(assignment.value, assignment.scope) }
 
-      binding.assignments.any? { |assignment| request_body?(assignment.value, assignment.scope, visited) }
+      variable.assignments.any? { |assignment| request_body?(assignment.value, assignment.scope, visited) }
     end
 
-    private def limiter?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      sanitizer_patterns.matches?(node, frame)
+    private def limiter?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      sanitizer_patterns.matches?(node, scope)
     end
 
-    private def length_checked?(read : Crystal::Call, frame : AST::Scope) : Bool
+    private def length_checked?(read : Crystal::Call, scope : AST::Scope) : Bool
       finder = LengthCheckFinder.new(read)
-      frame.unit.node.accept(finder)
+      scope.unit.node.accept(finder)
       finder.found?
     end
 

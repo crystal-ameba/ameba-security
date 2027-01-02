@@ -3,10 +3,10 @@ require "../../spec_helper"
 private def indirect_of(code : String) : String?
   tracer = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
   result = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    result = tracer.reach(node.args.first, frame).try { |found| found.origin if found.route.through_call? }
+    result = tracer.reach(node.args.first, scope).try { |found| found.origin if found.route.through_call? }
   end
   result.try(&.to_s)
 end
@@ -14,10 +14,10 @@ end
 private def receiver_origin_of(code : String, name : String) : String?
   tracer = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
   origin = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == name
 
-    origin = node.obj.try { |receiver| tracer.origin(receiver, frame) }
+    origin = node.obj.try { |receiver| tracer.origin(receiver, scope) }
   end
   origin.try(&.to_s)
 end
@@ -29,10 +29,10 @@ private def reach_of(
 ) : {String, Bool}?
   tracer = Flow::Tracer.new(sources, Flow::CallPatternSet.new(sanitizers))
   result = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    result = tracer.reach(node.args.first, frame)
+    result = tracer.reach(node.args.first, scope)
   end
   result.try { |reach| {reach.origin.to_s, reach.direct} }
 end
@@ -40,10 +40,10 @@ end
 private def route_of(code : String) : Flow::Tracer::Route?
   tracer = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
   result = nil
-  visit_flow(code) do |node, frame|
+  visit_flow(code) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-    result = tracer.reach(node.args.first, frame).try(&.route)
+    result = tracer.reach(node.args.first, scope).try(&.route)
   end
   result
 end
@@ -51,11 +51,11 @@ end
 private def checked_before?(code : String) : Bool?
   ast = Crystal::Parser.parse(code)
   result = nil
-  Flow::Visitor.new(ast) do |node, frame|
+  Flow::Visitor.new(ast) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
     checks = Flow::ValueChecks.new(ast)
-    result = checks.checked?(checks.seeds(node.args.first, frame), node)
+    result = checks.checked?(checks.seeds(node.args.first, scope), node)
   end
   result
 end
@@ -444,11 +444,11 @@ module Ameba::Security::Flow
       ["x.match(/a/)", "x.match!(/a/)", "x =~ /a/", "x !~ /a/", "x.matches?(/a/)", "/a/.match(x)"].each do |check|
         ast = Crystal::Parser.parse("x = foo\n#{check}\nsink(x)")
         result = nil
-        Flow::Visitor.new(ast) do |node, frame|
+        Flow::Visitor.new(ast) do |node, scope|
           next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
           checks = Flow::ValueChecks.new(ast)
-          result = checks.checked?(checks.seeds(node.args.first, frame))
+          result = checks.checked?(checks.seeds(node.args.first, scope))
         end
         result.should be_true
       end
@@ -476,11 +476,11 @@ module Ameba::Security::Flow
       it "keeps counting every check when no location is given" do
         ast = Crystal::Parser.parse("x = foo\nsink(x)\nx.starts_with?(\"a\")")
         result = nil
-        Flow::Visitor.new(ast) do |node, frame|
+        Flow::Visitor.new(ast) do |node, scope|
           next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
           checks = Flow::ValueChecks.new(ast)
-          result = checks.checked?(checks.seeds(node.args.first, frame))
+          result = checks.checked?(checks.seeds(node.args.first, scope))
         end
         result.should be_true
       end

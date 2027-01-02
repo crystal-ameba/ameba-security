@@ -64,7 +64,7 @@ module Ameba::Security::Flow
         constant_arg?("a = \"x\"\nsink(a)\na = foo").should be_true
       end
 
-      it "resolves assignments in their own frame" do
+      it "resolves assignments in their own scope" do
         constant_arg?("a = \"\"\nitems.each { |i| a = i }\nsink(a)").should be_false
         constant_arg?("a = \"\"\nitems.each { a = \"x\" }\nsink(a)").should be_true
       end

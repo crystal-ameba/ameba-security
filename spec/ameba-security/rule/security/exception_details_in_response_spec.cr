@@ -274,7 +274,7 @@ module Ameba::Rule::Security
           CRYSTAL
       end
 
-      it "does not treat a count of frames as detail" do
+      it "does not treat a count of scopes as detail" do
         expect_no_issues low, <<-CRYSTAL
           def handle(env)
             work

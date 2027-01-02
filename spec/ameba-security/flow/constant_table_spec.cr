@@ -110,12 +110,12 @@ module Ameba::Security::Flow
 end
 
 describe "Flow.constant_named?" do
-  it "answers for a node, a name and a frame" do
+  it "answers for a node, a name and a scope" do
     result = nil
-    visit_flow("alias C = HTTP::Client\nsink(C, Other::C, HTTP::Client)") do |node, frame|
+    visit_flow("alias C = HTTP::Client\nsink(C, Other::C, HTTP::Client)") do |node, scope|
       next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
-      result = node.args.map { |argument| Flow.constant_named?(argument, "HTTP::Client", frame) }
+      result = node.args.map { |argument| Flow.constant_named?(argument, "HTTP::Client", scope) }
     end
     result.should eq [true, false, true]
   end

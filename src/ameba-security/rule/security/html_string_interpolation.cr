@@ -83,27 +83,27 @@ module Ameba::Rule::Security
       end
     end
 
-    def test(source, node : Crystal::StringInterpolation, frame : AST::Scope)
-      check(source, node, frame)
+    def test(source, node : Crystal::StringInterpolation, scope : AST::Scope)
+      check(source, node, scope)
     end
 
-    def test(source, node : Crystal::Call, frame : AST::Scope)
-      check(source, node, frame) if Flow.composed?(node)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      check(source, node, scope) if Flow.composed?(node)
     end
 
-    private def check(source : Source, node : Crystal::ASTNode, frame : AST::Scope) : Nil
-      return if nested?(frame)
+    private def check(source : Source, node : Crystal::ASTNode, scope : AST::Scope) : Nil
+      return if nested?(scope)
 
-      finding = findings(Flow.pieces(node), frame).max_by?(&.rank)
+      finding = findings(Flow.pieces(node), scope).max_by?(&.rank)
       report(source, finding.piece, finding.message, finding.confidence) if finding
     end
 
-    private def nested?(frame : AST::Scope) : Bool
-      parent = frame.enclosing.last?
+    private def nested?(scope : AST::Scope) : Bool
+      parent = scope.enclosing.last?
       parent.is_a?(Crystal::StringInterpolation) || parent.is_a?(Crystal::RegexLiteral) || (!parent.nil? && Flow.composed?(parent))
     end
 
-    private def findings(pieces : Array(Crystal::ASTNode), frame : AST::Scope) : Array(Finding)
+    private def findings(pieces : Array(Crystal::ASTNode), scope : AST::Scope) : Array(Finding)
       text = ""
       pieces.compact_map do |piece|
         if piece.is_a?(Crystal::StringLiteral)
@@ -113,17 +113,17 @@ module Ameba::Rule::Security
 
         tag = last_tag(text)
         text += PLACEHOLDER
-        finding_for(piece, frame, tag.script?) if tag
+        finding_for(piece, scope, tag.script?) if tag
       end
     end
 
-    private def finding_for(piece : Crystal::ASTNode, frame : AST::Scope, script : Bool) : Finding?
-      if request = request_finding(piece, frame, script)
+    private def finding_for(piece : Crystal::ASTNode, scope : AST::Scope, script : Bool) : Finding?
+      if request = request_finding(piece, scope, script)
         return Finding.new(piece, request.confidence, request_message(request))
       end
-      return if html_safe?(piece, frame, script)
+      return if html_safe?(piece, scope, script)
 
-      escaped = script && escaped_for_script?(piece, frame)
+      escaped = script && escaped_for_script?(piece, scope)
       Finding.new(piece, Confidence::Low, escaped ? MSG_SCRIPT : MSG)
     end
 

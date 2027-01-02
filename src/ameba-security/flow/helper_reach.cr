@@ -7,5 +7,5 @@ module Ameba::Security::Flow
     end
   end
 
-  record HelperCall, node : Crystal::Call, frame : AST::Scope
+  record HelperCall, node : Crystal::Call, scope : AST::Scope
 end

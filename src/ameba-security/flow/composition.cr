@@ -47,13 +47,13 @@ module Ameba::Security::Flow
     end
   end
 
-  def self.opened_pieces(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32 = 0) : Array({Crystal::ASTNode, AST::Scope})
-    return parts(node).flat_map { |part| opened_pieces(part, frame, depth) } if composed?(node)
+  def self.opened_pieces(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32 = 0) : Array({Crystal::ASTNode, AST::Scope})
+    return parts(node).flat_map { |part| opened_pieces(part, scope, depth) } if composed?(node)
 
-    value, value_frame = held_value(node, frame)
-    return [{node, frame}] if value.same?(node) || depth == MAX_OPENING_DEPTH
+    value, value_scope = held_value(node, scope)
+    return [{node, scope}] if value.same?(node) || depth == MAX_OPENING_DEPTH
 
-    opened_pieces(value, value_frame, depth + 1)
+    opened_pieces(value, value_scope, depth + 1)
   end
 
   # The parser splits literal text at escapes, line breaks and nested brackets
@@ -66,14 +66,14 @@ module Ameba::Security::Flow
     call.args + (call.named_args.try(&.map(&.value)) || Array(Crystal::ASTNode).new)
   end
 
-  private def self.held_value(node : Crystal::ASTNode, frame : AST::Scope) : {Crystal::ASTNode, AST::Scope}
-    return {frame.constants.resolve(node), frame} unless node.is_a?(Crystal::Var)
+  private def self.held_value(node : Crystal::ASTNode, scope : AST::Scope) : {Crystal::ASTNode, AST::Scope}
+    return {scope.constants.resolve(node), scope} unless node.is_a?(Crystal::Var)
 
-    binding = frame.find_variable(node.name)
-    return {node, frame} unless binding && binding.assignments.size == 1
-    return {node, frame} unless binding.kind.local? || binding.overwritten_before?(node)
+    variable = scope.find_variable(node.name)
+    return {node, scope} unless variable && variable.assignments.size == 1
+    return {node, scope} unless variable.kind.local? || variable.overwritten_before?(node)
 
-    assignment = binding.assignments.first
+    assignment = variable.assignments.first
     {assignment.value, assignment.scope}
   end
 

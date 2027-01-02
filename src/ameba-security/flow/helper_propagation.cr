@@ -22,7 +22,7 @@ module Ameba::Security::Flow
 
     private def adopt(method : HelperMethod, call : HelperCall, reach : HelperReach, depth : Int32) : Nil
       method.parameter_names.each do |name|
-        next if method.places.has_key?(name) || !@flow.reaches?(name, reach.argument, call.frame)
+        next if method.places.has_key?(name) || !@flow.reaches?(name, reach.argument, call.scope)
 
         method.places[name] = HelperPlace.new(reach.path, reach.line, depth)
       end

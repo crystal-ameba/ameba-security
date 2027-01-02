@@ -53,8 +53,8 @@ module Ameba::Security::Flow
       @clean = Array(Int32).new
       @running = false
 
-      def initialize(@binding : AST::Variable)
-        @first = @read = @unchecked = @binding.assignments.size
+      def initialize(@variable : AST::Variable)
+        @first = @read = @unchecked = @variable.assignments.size
       end
 
       def all? : Bool
@@ -76,12 +76,12 @@ module Ameba::Security::Flow
 
       # The last assignment that replaced the old value for `node` with one that the block calls clean.
       def last_clean(node : Crystal::ASTNode, & : AST::Assignment -> Bool) : Int32?
-        known = @clean.find { |index| @binding.assignments[index].replaces?(node) }
+        known = @clean.find { |index| @variable.assignments[index].replaces?(node) }
         return known if known
 
         while @unchecked > 0
           @unchecked -= 1
-          assignment = @binding.assignments[@unchecked]
+          assignment = @variable.assignments[@unchecked]
           next unless yield assignment
 
           @clean << @unchecked
@@ -99,8 +99,8 @@ module Ameba::Security::Flow
         State.new(route, depth + 1, visited, readings)
       end
 
-      def reading(binding : AST::Variable) : Reading
-        readings[binding] ||= Reading.new(binding)
+      def reading(variable : AST::Variable) : Reading
+        readings[variable] ||= Reading.new(variable)
       end
 
       def accepts_handed_in? : Bool
@@ -124,127 +124,127 @@ module Ameba::Security::Flow
     )
     end
 
-    def origin(node : Crystal::ASTNode, frame : AST::Scope) : Crystal::ASTNode?
-      trace(node, frame, State.new(Route::Direct))
+    def origin(node : Crystal::ASTNode, scope : AST::Scope) : Crystal::ASTNode?
+      trace(node, scope, State.new(Route::Direct))
     end
 
-    def reach(node : Crystal::ASTNode, frame : AST::Scope) : Reach?
+    def reach(node : Crystal::ASTNode, scope : AST::Scope) : Reach?
       Route.each do |route|
-        found = trace(node, frame, State.new(route))
+        found = trace(node, scope, State.new(route))
         return Reach.new(found, route) if found
       end
     end
 
-    private def trace(node : Crystal::ASTNode, frame : AST::Scope, state : State) : Crystal::ASTNode?
-      return if state.exhausted? || @sanitizers.matches?(node, frame) || neutral?(node)
-      return node if @sources.any?(&.matches?(node, frame))
-      return node if state.accepts_handed_in? && @sources.any?(&.handed_in?(node, frame))
+    private def trace(node : Crystal::ASTNode, scope : AST::Scope, state : State) : Crystal::ASTNode?
+      return if state.exhausted? || @sanitizers.matches?(node, scope) || neutral?(node)
+      return node if @sources.any?(&.matches?(node, scope))
+      return node if state.accepts_handed_in? && @sources.any?(&.handed_in?(node, scope))
 
       state = state.deeper
-      name = variable_name(node, frame)
-      return trace_variable(node, name, frame, state) if name
-      return trace_call(node, frame, state) if node.is_a?(Crystal::Call)
+      name = variable_name(node, scope)
+      return trace_variable(node, name, scope, state) if name
+      return trace_call(node, scope, state) if node.is_a?(Crystal::Call)
 
-      first_origin(children(node), frame, state)
+      first_origin(children(node), scope, state)
     end
 
-    private def variable_name(node : Crystal::ASTNode, frame : AST::Scope) : String?
+    private def variable_name(node : Crystal::ASTNode, scope : AST::Scope) : String?
       case node
       when Crystal::Var, Crystal::InstanceVar then node.name
-      when Crystal::Call                      then frame.accessor_variable(node)
+      when Crystal::Call                      then scope.accessor_variable(node)
       end
     end
 
-    private def trace_variable(node : Crystal::ASTNode, name : String, frame : AST::Scope, state : State) : Crystal::ASTNode?
-      binding = frame.find_variable(name)
-      return unless binding
+    private def trace_variable(node : Crystal::ASTNode, name : String, scope : AST::Scope, state : State) : Crystal::ASTNode?
+      variable = scope.find_variable(name)
+      return unless variable
 
-      case binding.kind
+      case variable.kind
       in .local?
-        trace_assignments(node, binding, state)
+        trace_assignments(node, variable, state)
       in .block_parameter?
-        trace_block_parameter(binding, state) if state.visited.add?(binding)
+        trace_block_parameter(variable, state) if state.visited.add?(variable)
       in .parameter?
-        trace_parameter(node, binding, frame, state) if @sources.any?(&.follows_overwrite?(node, binding))
+        trace_parameter(node, variable, scope, state) if @sources.any?(&.follows_overwrite?(node, variable))
       end
     end
 
-    private def trace_parameter(node : Crystal::ASTNode, binding : AST::Variable, frame : AST::Scope, state : State) : Crystal::ASTNode?
-      origin = trace_assignments(node, binding, state)
-      return origin if origin || !state.through_call? || last_clean(node, binding, state)
+    private def trace_parameter(node : Crystal::ASTNode, variable : AST::Variable, scope : AST::Scope, state : State) : Crystal::ASTNode?
+      origin = trace_assignments(node, variable, state)
+      return origin if origin || !state.through_call? || last_clean(node, variable, state)
 
-      node if @sources.any?(&.parameter?(binding, frame))
+      node if @sources.any?(&.parameter?(variable, scope))
     end
 
-    private def trace_assignments(node : Crystal::ASTNode, binding : AST::Variable, state : State) : Crystal::ASTNode?
-      reading = state.reading(binding)
+    private def trace_assignments(node : Crystal::ASTNode, variable : AST::Variable, state : State) : Crystal::ASTNode?
+      reading = state.reading(variable)
       return if reading.all?
 
-      reading.each_from(first_readable(node, binding, state)) do |index|
-        assignment = binding.assignments[index]
+      reading.each_from(first_readable(node, variable, state)) do |index|
+        assignment = variable.assignments[index]
         origin = trace(assignment.value, assignment.scope, state)
         return origin if origin
       end
     end
 
     # A new value may hold the old one in a way that the tracer cannot see, so here only a clean one replaces it.
-    private def first_readable(node : Crystal::ASTNode, binding : AST::Variable, state : State) : Int32
-      return binding.first_readable(node) unless state.through_call?
+    private def first_readable(node : Crystal::ASTNode, variable : AST::Variable, state : State) : Int32
+      return variable.first_readable(node) unless state.through_call?
 
-      clean = last_clean(node, binding, state)
-      clean ? binding.first_kept_by(clean) : 0
+      clean = last_clean(node, variable, state)
+      clean ? variable.first_kept_by(clean) : 0
     end
 
-    private def last_clean(node : Crystal::ASTNode, binding : AST::Variable, state : State) : Int32?
-      state.reading(binding).last_clean(node) { |assignment| clean?(assignment.value, assignment.scope) }
+    private def last_clean(node : Crystal::ASTNode, variable : AST::Variable, state : State) : Int32?
+      state.reading(variable).last_clean(node) { |assignment| clean?(assignment.value, assignment.scope) }
     end
 
     # Nothing of an old value is left in it. A variable is not clean, it may hold a list that got the old value.
-    private def clean?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      return true if @sanitizers.matches?(node, frame) || neutral?(node)
+    private def clean?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      return true if @sanitizers.matches?(node, scope) || neutral?(node)
       return false if node.is_a?(Crystal::Var | Crystal::Call)
 
       parts = children(node)
-      parts.empty? ? Flow.constant?(node, frame) : parts.all? { |part| clean?(part, frame) }
+      parts.empty? ? Flow.constant?(node, scope) : parts.all? { |part| clean?(part, scope) }
     end
 
-    private def trace_block_parameter(binding : AST::Variable, state : State) : Crystal::ASTNode?
-      owner = binding.owner
-      return if owner.nil? || state.visited.includes?(binding.scope)
+    private def trace_block_parameter(variable : AST::Variable, state : State) : Crystal::ASTNode?
+      owner = variable.owner
+      return if owner.nil? || state.visited.includes?(variable.scope)
 
-      frame = binding.scope.parent || binding.scope
-      return trace(owner, frame, state) if !owner.name.in?(BLOCK_VALUE_METHODS) || configured?(owner, frame)
+      scope = variable.scope.parent || variable.scope
+      return trace(owner, scope, state) if !owner.name.in?(BLOCK_VALUE_METHODS) || configured?(owner, scope)
 
-      trace_receiver(owner, frame, state) || trace_arguments(owner, frame, state)
+      trace_receiver(owner, scope, state) || trace_arguments(owner, scope, state)
     end
 
-    private def configured?(call : Crystal::Call, frame : AST::Scope) : Bool
-      @sanitizers.matches?(call, frame) || @sources.any?(&.matches?(call, frame))
+    private def configured?(call : Crystal::Call, scope : AST::Scope) : Bool
+      @sanitizers.matches?(call, scope) || @sources.any?(&.matches?(call, scope))
     end
 
-    private def trace_call(call : Crystal::Call, frame : AST::Scope, state : State) : Crystal::ASTNode?
+    private def trace_call(call : Crystal::Call, scope : AST::Scope, state : State) : Crystal::ASTNode?
       block = value_block(call)
-      origin = block ? trace_block(call, block, frame, state) : trace_receiver(call, frame, state)
-      origin || trace_arguments(call, frame, state)
+      origin = block ? trace_block(call, block, scope, state) : trace_receiver(call, scope, state)
+      origin || trace_arguments(call, scope, state)
     end
 
     # The parameters stand for the receiver, which is followed once, after the block.
-    private def trace_block(call : Crystal::Call, block : Crystal::Block, frame : AST::Scope, state : State) : Crystal::ASTNode?
-      inner = frame.child(block)
+    private def trace_block(call : Crystal::Call, block : Crystal::Block, scope : AST::Scope, state : State) : Crystal::ASTNode?
+      inner = scope.child(block)
       state.visited << inner
       origin = trace(block.body, inner, state)
       return origin if origin
 
-      reached = inner.variables.any? { |binding| binding.owner && state.visited.includes?(binding) }
-      trace_receiver(call, frame, state) if reached
+      reached = inner.variables.any? { |variable| variable.owner && state.visited.includes?(variable) }
+      trace_receiver(call, scope, state) if reached
     end
 
-    private def trace_receiver(call : Crystal::Call, frame : AST::Scope, state : State) : Crystal::ASTNode?
-      call.obj.try { |receiver| trace(receiver, frame, state) }
+    private def trace_receiver(call : Crystal::Call, scope : AST::Scope, state : State) : Crystal::ASTNode?
+      call.obj.try { |receiver| trace(receiver, scope, state) }
     end
 
-    private def trace_arguments(call : Crystal::Call, frame : AST::Scope, state : State) : Crystal::ASTNode?
-      first_origin(Flow.argument_values(call), frame, state) if carries_arguments?(call, frame, state)
+    private def trace_arguments(call : Crystal::Call, scope : AST::Scope, state : State) : Crystal::ASTNode?
+      first_origin(Flow.argument_values(call), scope, state) if carries_arguments?(call, scope, state)
     end
 
     private def value_block(call : Crystal::Call) : Crystal::Block?
@@ -278,9 +278,9 @@ module Ameba::Security::Flow
       node.is_a?(Crystal::Call) && node.name.in?(@neutral_methods)
     end
 
-    private def first_origin(nodes : Array(Crystal::ASTNode), frame : AST::Scope, state : State) : Crystal::ASTNode?
+    private def first_origin(nodes : Array(Crystal::ASTNode), scope : AST::Scope, state : State) : Crystal::ASTNode?
       nodes.each do |node|
-        origin = trace(node, frame, state)
+        origin = trace(node, scope, state)
         return origin if origin
       end
     end
@@ -326,17 +326,17 @@ module Ameba::Security::Flow
       node.else.try { |branch| nodes << branch }
     end
 
-    private def carries_arguments?(call : Crystal::Call, frame : AST::Scope, state : State) : Bool
-      return true if call.name.in?(@argument_methods) || stdlib_type?(call.obj, frame)
+    private def carries_arguments?(call : Crystal::Call, scope : AST::Scope, state : State) : Bool
+      return true if call.name.in?(@argument_methods) || stdlib_type?(call.obj, scope)
 
       state.through_call? && !call.name.in?(LOOKUP_METHODS)
     end
 
-    private def stdlib_type?(obj : Crystal::ASTNode?, frame : AST::Scope) : Bool
+    private def stdlib_type?(obj : Crystal::ASTNode?, scope : AST::Scope) : Bool
       obj = obj.name if obj.is_a?(Crystal::Generic) && RequestTypes.text?(obj)
       return false unless obj.is_a?(Crystal::Path)
 
-      names = frame.constants.canonical(obj) || obj.names
+      names = scope.constants.canonical(obj) || obj.names
       STDLIB_TYPES.includes?(names.join("::"))
     end
 

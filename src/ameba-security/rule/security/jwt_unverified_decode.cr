@@ -79,18 +79,18 @@ module Ameba::Rule::Security
     @[YAML::Field(ignore: true)]
     private getter tracer : Flow::Tracer { Flow::Tracer.new(request_sources) }
 
-    def test(source, node : Crystal::Call, frame : AST::Scope)
-      return unless decode?(node, frame)
-      return if declarations(source).methods(node, frame).present?
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      return unless decode?(node, scope)
+      return if declarations(source).methods(node, scope).present?
 
-      message, confidence = finding(source, node, frame)
+      message, confidence = finding(source, node, scope)
       report(source, node, message, confidence) if message
     end
 
-    private def finding(source : Source, call : Crystal::Call, frame : AST::Scope) : {String?, Confidence}
+    private def finding(source : Source, call : Crystal::Call, scope : AST::Scope) : {String?, Confidence}
       case
-      when disabled?(call, VERIFY)   then {MSG_NO_VERIFY, verify_confidence(source, call, frame)}
-      when unsigned?(call, frame)    then {MSG_UNSIGNED, Confidence::High}
+      when disabled?(call, VERIFY)   then {MSG_NO_VERIFY, verify_confidence(source, call, scope)}
+      when unsigned?(call, scope)    then {MSG_UNSIGNED, Confidence::High}
       when !algorithm?(call)         then missing_algorithm(call)
       when variable?(call, VERIFY)   then {MSG_MAY_SKIP, Confidence::Low}
       when disabled?(call, VALIDATE) then {MSG_NO_VALIDATE, Confidence::Low}
@@ -102,8 +102,8 @@ module Ameba::Rule::Security
       splat?(call) ? {MSG_UNKNOWN, Confidence::Low} : {MSG_NO_ALGORITHM, Confidence::High}
     end
 
-    private def decode?(call : Crystal::Call, frame : AST::Scope) : Bool
-      call.name == DECODE && receivers.any? { |receiver| Flow.constant_named?(call.obj, receiver, frame) }
+    private def decode?(call : Crystal::Call, scope : AST::Scope) : Bool
+      call.name == DECODE && receivers.any? { |receiver| Flow.constant_named?(call.obj, receiver, scope) }
     end
 
     private def algorithm?(call : Crystal::Call) : Bool
@@ -118,10 +118,10 @@ module Ameba::Rule::Security
       call.block || call.block_arg ? ALGORITHM_INDEX_WITH_BLOCK : ALGORITHM_INDEX_WITH_KEY
     end
 
-    private def unsigned?(call : Crystal::Call, frame : AST::Scope) : Bool
+    private def unsigned?(call : Crystal::Call, scope : AST::Scope) : Bool
       return false unless argument = algorithm_argument(call)
 
-      receivers.any? { |receiver| Flow.constant_named?(argument, "#{receiver}::#{ALGORITHM_NONE}", frame) }
+      receivers.any? { |receiver| Flow.constant_named?(argument, "#{receiver}::#{ALGORITHM_NONE}", scope) }
     end
 
     private def splat?(call : Crystal::Call) : Bool
@@ -150,12 +150,12 @@ module Ameba::Rule::Security
       call.named_args.try(&.find(&.name.== name))
     end
 
-    private def verify_confidence(source : Source, call : Crystal::Call, frame : AST::Scope) : Confidence
+    private def verify_confidence(source : Source, call : Crystal::Call, scope : AST::Scope) : Confidence
       case
-      when sibling_verifies?(source, call, frame) then Confidence::Low
-      when header_only?(call, frame)              then Confidence::Medium
-      when provider_id_token?(call, frame)        then Confidence::Medium
-      when type_verifies?(source, call, frame)    then Confidence::Medium
+      when sibling_verifies?(source, call, scope) then Confidence::Low
+      when header_only?(call, scope)              then Confidence::Medium
+      when provider_id_token?(call, scope)        then Confidence::Medium
+      when type_verifies?(source, call, scope)    then Confidence::Medium
       else                                             Confidence::High
       end
     end
@@ -163,34 +163,34 @@ module Ameba::Rule::Security
     # The claims are dropped, so nothing can trust them.
     # An `id_token` that did not arrive in the request came from the provider's
     # token endpoint, over a connection to the issuer itself.
-    private def provider_id_token?(call : Crystal::Call, frame : AST::Scope) : Bool
+    private def provider_id_token?(call : Crystal::Call, scope : AST::Scope) : Bool
       token = token_argument(call) || return false
-      id_token?(token, frame, 0) && tracer.reach(token, frame).try(&.direct) != true
+      id_token?(token, scope, 0) && tracer.reach(token, scope).try(&.direct) != true
     end
 
-    private def id_token?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
+    private def id_token?(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
       when Crystal::InstanceVar then node.name.lchop('@') == ID_TOKEN
       when Crystal::Var
-        node.name == ID_TOKEN || frame.assignments(node.name).any? { |assignment| id_token?(assignment.value, assignment.scope, depth + 1) }
-      when Crystal::Call then id_token_read?(node, frame, depth)
+        node.name == ID_TOKEN || scope.assignments(node.name).any? { |assignment| id_token?(assignment.value, assignment.scope, depth + 1) }
+      when Crystal::Call then id_token_read?(node, scope, depth)
       else                    false
       end
     end
 
-    private def id_token_read?(call : Crystal::Call, frame : AST::Scope, depth : Int32) : Bool
+    private def id_token_read?(call : Crystal::Call, scope : AST::Scope, depth : Int32) : Bool
       receiver = call.obj
-      return id_token?(receiver, frame, depth + 1) if receiver && call.name.in?(CONVERSIONS)
+      return id_token?(receiver, scope, depth + 1) if receiver && call.name.in?(CONVERSIONS)
       return call.name == ID_TOKEN unless call.name.in?(INDEX_METHODS)
 
       key = call.args.first?
       (key.is_a?(Crystal::StringLiteral) || key.is_a?(Crystal::SymbolLiteral)) && key.value == ID_TOKEN
     end
 
-    private def header_only?(call : Crystal::Call, frame : AST::Scope) : Bool
-      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
+    private def header_only?(call : Crystal::Call, scope : AST::Scope) : Bool
+      Flow::NodeFinder.found_in?(scope.unit.node) do |node|
         case node
         when Crystal::Call        then node.name == "[]" && node.obj.same?(call) && header_index?(node.args)
         when Crystal::MultiAssign then node.values.size == 1 && node.values.first.same?(call) && unused?(node.targets.first?)
@@ -208,37 +208,37 @@ module Ameba::Rule::Security
       target.is_a?(Crystal::Underscore) || (target.is_a?(Crystal::Var) && target.name.starts_with?(UNUSED_PREFIX))
     end
 
-    private def type_verifies?(source : Source, call : Crystal::Call, frame : AST::Scope) : Bool
+    private def type_verifies?(source : Source, call : Crystal::Call, scope : AST::Scope) : Bool
       collector = DecodeCollector.new
       source.ast.accept(collector)
       type_calls = collector.calls_by_type.find(&.any?(&.same?(call))) || return false
-      type_calls.any? { |other| decode?(other, frame) && surely_verifying?(other, frame) }
+      type_calls.any? { |other| decode?(other, scope) && surely_verifying?(other, scope) }
     end
 
     # The token can be another one, so only a call that names its algorithm counts.
-    private def surely_verifying?(call : Crystal::Call, frame : AST::Scope) : Bool
-      verifying?(call, frame) && !variable?(call, VERIFY) && algorithm_argument(call).is_a?(Crystal::Path)
+    private def surely_verifying?(call : Crystal::Call, scope : AST::Scope) : Bool
+      verifying?(call, scope) && !variable?(call, VERIFY) && algorithm_argument(call).is_a?(Crystal::Path)
     end
 
-    private def sibling_verifies?(source : Source, call : Crystal::Call, frame : AST::Scope) : Bool
+    private def sibling_verifies?(source : Source, call : Crystal::Call, scope : AST::Scope) : Bool
       token = token_argument(call) || return false
-      Flow::NodeFinder.found_in?(frame.unit.node) do |node|
-        node.is_a?(Crystal::Call) && !node.same?(call) && same_token?(token, token_argument(node), frame) &&
-          verifier?(source, node, frame)
+      Flow::NodeFinder.found_in?(scope.unit.node) do |node|
+        node.is_a?(Crystal::Call) && !node.same?(call) && same_token?(token, token_argument(node), scope) &&
+          verifier?(source, node, scope)
       end
     end
 
-    private def verifier?(source : Source, call : Crystal::Call, frame : AST::Scope) : Bool
-      return verifying?(call, frame) if decode?(call, frame)
+    private def verifier?(source : Source, call : Crystal::Call, scope : AST::Scope) : Bool
+      return verifying?(call, scope) if decode?(call, scope)
       return true if call.name == KEY_SET_VALIDATE && !call.obj.nil?
 
-      declarations(source).methods(call, frame).any? { |method| verifies_first_parameter?(method.definition, frame) }
+      declarations(source).methods(call, scope).any? { |method| verifies_first_parameter?(method.definition, scope) }
     end
 
-    private def verifies_first_parameter?(definition : Crystal::Def, frame : AST::Scope) : Bool
+    private def verifies_first_parameter?(definition : Crystal::Def, scope : AST::Scope) : Bool
       parameter = definition.args.first?.try(&.name) || return false
       Flow::NodeFinder.found_in?(definition.body) do |node|
-        node.is_a?(Crystal::Call) && decode?(node, frame) && verifying?(node, frame) &&
+        node.is_a?(Crystal::Call) && decode?(node, scope) && verifying?(node, scope) &&
           token_argument(node).try(&.to_s) == parameter
       end
     end
@@ -247,21 +247,21 @@ module Ameba::Rule::Security
       call.args.first? || named(call, TOKEN).try(&.value)
     end
 
-    private def verifying?(call : Crystal::Call, frame : AST::Scope) : Bool
-      algorithm?(call) && !disabled?(call, VERIFY) && !unsigned?(call, frame)
+    private def verifying?(call : Crystal::Call, scope : AST::Scope) : Bool
+      algorithm?(call) && !disabled?(call, VERIFY) && !unsigned?(call, scope)
     end
 
-    private def same_token?(token : Crystal::ASTNode, other : Crystal::ASTNode?, frame : AST::Scope) : Bool
+    private def same_token?(token : Crystal::ASTNode, other : Crystal::ASTNode?, scope : AST::Scope) : Bool
       return false unless other
 
-      token_forms(token, frame).intersects?(token_forms(other, frame))
+      token_forms(token, scope).intersects?(token_forms(other, scope))
     end
 
-    private def token_forms(node : Crystal::ASTNode, frame : AST::Scope) : Set(String)
+    private def token_forms(node : Crystal::ASTNode, scope : AST::Scope) : Set(String)
       forms = Set{node.to_s}
       return forms unless node.is_a?(Crystal::Var)
 
-      frame.find_variable(node.name).try(&.assignments.each { |assignment| forms << assignment.value.to_s })
+      scope.find_variable(node.name).try(&.assignments.each { |assignment| forms << assignment.value.to_s })
       forms
     end
 

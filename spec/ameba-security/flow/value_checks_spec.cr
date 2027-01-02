@@ -3,21 +3,21 @@ require "../../spec_helper"
 private def checks_for(code : String, plain : Bool = true, &block : Flow::ValueChecks, Crystal::ASTNode, Ameba::AST::Scope -> T) : T? forall T
   ast = Crystal::Parser.parse(code)
   result = nil
-  Flow::Visitor.new(ast) do |node, frame|
+  Flow::Visitor.new(ast) do |node, scope|
     next unless node.is_a?(Crystal::Call) && node.name == "sink"
 
     checks = plain ? Flow::ValueChecks.new(ast) : Flow::ValueChecks.new(ast) { |form| ["#{form}.host"] }
-    result = block.call(checks, node.args.first, frame)
+    result = block.call(checks, node.args.first, scope)
   end
   result
 end
 
 private def seeds_of(code : String) : Array(String)?
-  checks_for(code) { |checks, value, frame| checks.seeds(value, frame).to_a }
+  checks_for(code) { |checks, value, scope| checks.seeds(value, scope).to_a }
 end
 
 private def checked?(code : String, plain : Bool = true) : Bool?
-  checks_for(code, plain) { |checks, value, frame| checks.checked?(checks.seeds(value, frame)) }
+  checks_for(code, plain) { |checks, value, scope| checks.checked?(checks.seeds(value, scope)) }
 end
 
 module Ameba::Security::Flow

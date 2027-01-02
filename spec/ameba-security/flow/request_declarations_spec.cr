@@ -143,10 +143,10 @@ module Ameba::Security::Flow
         origin_of(in_class("  param name : String", "[1].each { sink(name) }")).should eq "name"
       end
 
-      it "gives frames the declarations of their class" do
+      it "gives scopes the declarations of their class" do
         names = Array(Bool).new
-        visit_flow("class A\n  param name : String\n  def run\n    sink\n  end\nend\ndef other\n  sink\nend") do |node, frame|
-          names << frame.request_declarations.includes?("name") if node.is_a?(Crystal::Call) && node.name == "sink"
+        visit_flow("class A\n  param name : String\n  def run\n    sink\n  end\nend\ndef other\n  sink\nend") do |node, scope|
+          names << scope.request_declarations.includes?("name") if node.is_a?(Crystal::Call) && node.name == "sink"
         end
         names.should eq [true, false]
       end

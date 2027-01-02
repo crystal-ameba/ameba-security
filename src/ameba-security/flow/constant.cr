@@ -1,10 +1,10 @@
 module Ameba::Security::Flow
-  def self.constant?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-    Constant.new.check(node, frame, 0)
+  def self.constant?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+    Constant.new.check(node, scope, 0)
   end
 
-  def self.constant_named?(node : Crystal::ASTNode?, name : String, frame : AST::Scope) : Bool
-    frame.constants.named?(node, name)
+  def self.constant_named?(node : Crystal::ASTNode?, name : String, scope : AST::Scope) : Bool
+    scope.constants.named?(node, name)
   end
 
   private class Constant
@@ -17,21 +17,21 @@ module Ameba::Security::Flow
 
     @visited = Set(AST::Variable).new
 
-    def check(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
+    def check(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
-      when Crystal::Var then variable(node, frame, depth)
+      when Crystal::Var then local?(node, scope, depth)
       when Crystal::Call
-        Flow.concatenation?(node) && all?([node.obj.as(Crystal::ASTNode), node.args.first], frame, depth)
+        Flow.concatenation?(node) && all?([node.obj.as(Crystal::ASTNode), node.args.first], scope, depth)
       else
-        LITERALS.any? { |type| type === node } || composite(node, frame, depth)
+        LITERALS.any? { |type| type === node } || composite(node, scope, depth)
       end
     end
 
-    private def composite(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
+    private def composite(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       parts = parts(node)
-      !parts.nil? && all?(parts, frame, depth)
+      !parts.nil? && all?(parts, scope, depth)
     end
 
     private def parts(node : Crystal::ASTNode) : Array(Crystal::ASTNode)?
@@ -45,16 +45,16 @@ module Ameba::Security::Flow
       end
     end
 
-    private def variable(var : Crystal::Var, frame : AST::Scope, depth : Int32) : Bool
-      binding = frame.find_variable(var.name)
-      return false unless binding && binding.kind.local? && binding.assignments.present?
-      return true unless @visited.add?(binding)
+    private def local?(var : Crystal::Var, scope : AST::Scope, depth : Int32) : Bool
+      variable = scope.find_variable(var.name)
+      return false unless variable && variable.kind.local? && variable.assignments.present?
+      return true unless @visited.add?(variable)
 
-      binding.assignments.all? { |assignment| check(assignment.value, assignment.scope, depth + 1) }
+      variable.assignments.all? { |assignment| check(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def all?(nodes : Array(Crystal::ASTNode), frame : AST::Scope, depth : Int32) : Bool
-      nodes.all? { |node| check(node, frame, depth + 1) }
+    private def all?(nodes : Array(Crystal::ASTNode), scope : AST::Scope, depth : Int32) : Bool
+      nodes.all? { |node| check(node, scope, depth + 1) }
     end
   end
 end

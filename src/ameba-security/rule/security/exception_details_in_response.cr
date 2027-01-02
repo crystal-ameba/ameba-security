@@ -98,61 +98,61 @@ module Ameba::Rule::Security
 
     private record Handler, name : String, catch_all : Bool
 
-    def test(source, node : Crystal::Call, frame : AST::Scope)
-      return unless handler = rescue_handler(frame)
-      return if logging?(node, frame)
-      return unless confidence = confidence_of(node, frame, handler)
-      return if frame.ancestors.any? { |ancestor| ancestor.is_a?(Crystal::Call) && confidence_of(ancestor, frame, handler) }
-      return if json_serialisation?(node) && frame.enclosing.last?.is_a?(Crystal::Assign)
+    def test(source, node : Crystal::Call, scope : AST::Scope)
+      return unless handler = rescue_handler(scope)
+      return if logging?(node, scope)
+      return unless confidence = confidence_of(node, scope, handler)
+      return if scope.ancestors.any? { |ancestor| ancestor.is_a?(Crystal::Call) && confidence_of(ancestor, scope, handler) }
+      return if json_serialisation?(node) && scope.enclosing.last?.is_a?(Crystal::Assign)
 
-      if confidence.high? && guarded?(node, frame, handler)
+      if confidence.high? && guarded?(node, scope, handler)
         report(source, node, MSG_GUARDED, Confidence::Medium)
       else
         report(source, node, MESSAGES[confidence], confidence)
       end
     end
 
-    private def confidence_of(call : Crystal::Call, frame : AST::Scope, handler : Handler) : Confidence?
-      return unless kind = sink_kind(call, frame)
+    private def confidence_of(call : Crystal::Call, scope : AST::Scope, handler : Handler) : Confidence?
+      return unless kind = sink_kind(call, scope)
 
-      values = sink_values(call, frame, kind)
+      values = sink_values(call, scope, kind)
       return if values.empty?
-      return backtrace_confidence(kind) if values.any? { |value| reaches?(value, frame, handler, BACKTRACE_METHODS, 0) }
+      return backtrace_confidence(kind) if values.any? { |value| reaches?(value, scope, handler, BACKTRACE_METHODS, 0) }
       return if kind.argument? || !handler.catch_all
 
-      Confidence::Low if values.any? { |value| reaches?(value, frame, handler, MESSAGE_METHODS, 0) }
+      Confidence::Low if values.any? { |value| reaches?(value, scope, handler, MESSAGE_METHODS, 0) }
     end
 
     private def backtrace_confidence(kind : SinkKind) : Confidence
       kind.response? ? Confidence::High : Confidence::Medium
     end
 
-    private def sink_kind(call : Crystal::Call, frame : AST::Scope) : SinkKind?
-      return SinkKind::Response if response_sink?(call, frame)
+    private def sink_kind(call : Crystal::Call, scope : AST::Scope) : SinkKind?
+      return SinkKind::Response if response_sink?(call, scope)
       return SinkKind::Serialised if json_serialisation?(call)
 
       SinkKind::Argument if backtrace_argument(call)
     end
 
-    private def rescue_handler(frame : AST::Scope) : Handler?
-      rescued = frame.ancestors.reverse.find { |node| node.is_a?(Crystal::Rescue) && node.name }
+    private def rescue_handler(scope : AST::Scope) : Handler?
+      rescued = scope.ancestors.reverse.find { |node| node.is_a?(Crystal::Rescue) && node.name }
       return unless rescued.is_a?(Crystal::Rescue)
       return unless name = rescued.name
 
-      Handler.new(name, catch_all?(rescued, frame))
+      Handler.new(name, catch_all?(rescued, scope))
     end
 
-    private def catch_all?(rescued : Crystal::Rescue, frame : AST::Scope) : Bool
+    private def catch_all?(rescued : Crystal::Rescue, scope : AST::Scope) : Bool
       types = rescued.types
       return true if types.nil? || types.empty?
 
-      types.any? { |type| Flow.constant_named?(type, CATCH_ALL_TYPE, frame) }
+      types.any? { |type| Flow.constant_named?(type, CATCH_ALL_TYPE, scope) }
     end
 
-    private def sink_values(call : Crystal::Call, frame : AST::Scope, kind : SinkKind) : Array(Crystal::ASTNode)
+    private def sink_values(call : Crystal::Call, scope : AST::Scope, kind : SinkKind) : Array(Crystal::ASTNode)
       case kind
       in .response?   then Flow.argument_values(call)
-      in .serialised? then json_values(call, frame)
+      in .serialised? then json_values(call, scope)
       in .argument?   then [backtrace_argument(call).as(Crystal::NamedArgument).value] of Crystal::ASTNode
       end
     end
@@ -161,9 +161,9 @@ module Ameba::Rule::Security
       call.named_args.try(&.find { |argument| argument.name == BACKTRACE_ARGUMENT })
     end
 
-    private def json_values(call : Crystal::Call, frame : AST::Scope) : Array(Crystal::ASTNode)
+    private def json_values(call : Crystal::Call, scope : AST::Scope) : Array(Crystal::ASTNode)
       receiver = call.obj
-      return Array(Crystal::ASTNode).new unless receiver && literal_structure?(receiver, frame, 0)
+      return Array(Crystal::ASTNode).new unless receiver && literal_structure?(receiver, scope, 0)
 
       [receiver] of Crystal::ASTNode
     end
@@ -172,67 +172,67 @@ module Ameba::Rule::Security
       call.name == JSON_METHOD && !call.obj.nil?
     end
 
-    private def literal_structure?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
+    private def literal_structure?(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
       return true if node.is_a?(Crystal::HashLiteral | Crystal::NamedTupleLiteral)
       return false unless node.is_a?(Crystal::Var)
 
-      assignments = frame.assignments(node.name)
+      assignments = scope.assignments(node.name)
       assignments.any? { |assignment| literal_structure?(assignment.value, assignment.scope, depth + 1) }
     end
 
-    private def response_sink?(call : Crystal::Call, frame : AST::Scope) : Bool
-      return true if extra_sink_patterns.matches?(call, frame)
+    private def response_sink?(call : Crystal::Call, scope : AST::Scope) : Bool
+      return true if extra_sink_patterns.matches?(call, scope)
 
       receiver = call.obj
       return call.name.in?(RECEIVERLESS_SINKS) if receiver.nil? || self_receiver?(receiver)
-      return call.name.in?(CONTEXT_SINKS) if Flow::Roots.context?(receiver, frame)
+      return call.name.in?(CONTEXT_SINKS) if Flow::Roots.context?(receiver, scope)
 
-      call.name.in?(WRITE_METHODS) && response_output?(receiver, frame)
+      call.name.in?(WRITE_METHODS) && response_output?(receiver, scope)
     end
 
     private def self_receiver?(node : Crystal::ASTNode) : Bool
       node.is_a?(Crystal::Var) && node.name == SELF
     end
 
-    private def response_output?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      return true if Flow::Roots.response?(node, frame)
+    private def response_output?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      return true if Flow::Roots.response?(node, scope)
 
-      node.is_a?(Crystal::Call) && node.name == OUTPUT_NAME && !node.obj.nil? && Flow::Roots.response?(node.obj.as(Crystal::ASTNode), frame)
+      node.is_a?(Crystal::Call) && node.name == OUTPUT_NAME && !node.obj.nil? && Flow::Roots.response?(node.obj.as(Crystal::ASTNode), scope)
     end
 
-    private def logging?(call : Crystal::Call, frame : AST::Scope) : Bool
-      return true if log_call?(call, frame)
+    private def logging?(call : Crystal::Call, scope : AST::Scope) : Bool
+      return true if log_call?(call, scope)
 
-      frame.ancestors.any? { |ancestor| ancestor.is_a?(Crystal::Call) && log_call?(ancestor, frame) }
+      scope.ancestors.any? { |ancestor| ancestor.is_a?(Crystal::Call) && log_call?(ancestor, scope) }
     end
 
-    private def log_call?(call : Crystal::Call, frame : AST::Scope) : Bool
+    private def log_call?(call : Crystal::Call, scope : AST::Scope) : Bool
       receiver = call.obj
       return false unless receiver
 
-      log_value?(receiver, frame, 0) || standard_stream?(receiver, frame) || conventional_logger?(receiver)
+      log_value?(receiver, scope, 0) || standard_stream?(receiver, scope) || conventional_logger?(receiver)
     end
 
-    private def log_value?(node : Crystal::ASTNode, frame : AST::Scope, depth : Int32) : Bool
+    private def log_value?(node : Crystal::ASTNode, scope : AST::Scope, depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
       when Crystal::Path
-        resolved = frame.constants.resolve(node)
-        Flow.constant_named?(node, LOG_TYPE, frame) || (!resolved.same?(node) && log_value?(resolved, frame, depth + 1))
+        resolved = scope.constants.resolve(node)
+        Flow.constant_named?(node, LOG_TYPE, scope) || (!resolved.same?(node) && log_value?(resolved, scope, depth + 1))
       when Crystal::Call
-        node.name == LOG_FACTORY && Flow.constant_named?(node.obj, LOG_TYPE, frame)
+        node.name == LOG_FACTORY && Flow.constant_named?(node.obj, LOG_TYPE, scope)
       when Crystal::Var, Crystal::InstanceVar
-        assignments = frame.assignments(node.name)
+        assignments = scope.assignments(node.name)
         !assignments.empty? && assignments.all? { |assignment| log_value?(assignment.value, assignment.scope, depth + 1) }
       else
         false
       end
     end
 
-    private def standard_stream?(node : Crystal::ASTNode, frame : AST::Scope) : Bool
-      STANDARD_STREAMS.any? { |name| Flow.constant_named?(node, name, frame) }
+    private def standard_stream?(node : Crystal::ASTNode, scope : AST::Scope) : Bool
+      STANDARD_STREAMS.any? { |name| Flow.constant_named?(node, name, scope) }
     end
 
     private def conventional_logger?(node : Crystal::ASTNode) : Bool
@@ -244,7 +244,7 @@ module Ameba::Rule::Security
       end
     end
 
-    private def reaches?(node : Crystal::ASTNode, frame : AST::Scope, handler : Handler, methods : Array(String), depth : Int32) : Bool
+    private def reaches?(node : Crystal::ASTNode, scope : AST::Scope, handler : Handler, methods : Array(String), depth : Int32) : Bool
       return false if depth > MAX_DEPTH
 
       case node
@@ -252,13 +252,13 @@ module Ameba::Rule::Security
         return false if Flow::Tracer.neutral?(node)
         return true if exception_member?(node, handler, methods)
 
-        children(node).any? { |child| reaches?(child, frame, handler, methods, depth + 1) }
+        children(node).any? { |child| reaches?(child, scope, handler, methods, depth + 1) }
       when Crystal::Var
-        variable_reaches?(node, frame, handler, methods, depth)
+        variable_reaches?(node, scope, handler, methods, depth)
       when Crystal::StringInterpolation
-        node.expressions.any? { |piece| interpolated?(piece, handler, methods) || reaches?(piece, frame, handler, methods, depth + 1) }
+        node.expressions.any? { |piece| interpolated?(piece, handler, methods) || reaches?(piece, scope, handler, methods, depth + 1) }
       else
-        children(node).any? { |child| reaches?(child, frame, handler, methods, depth + 1) }
+        children(node).any? { |child| reaches?(child, scope, handler, methods, depth + 1) }
       end
     end
 
@@ -280,10 +280,10 @@ module Ameba::Rule::Security
       end
     end
 
-    private def variable_reaches?(variable : Crystal::Var, frame : AST::Scope, handler : Handler, methods : Array(String), depth : Int32) : Bool
+    private def variable_reaches?(variable : Crystal::Var, scope : AST::Scope, handler : Handler, methods : Array(String), depth : Int32) : Bool
       return false if variable.name == handler.name
 
-      assignments = frame.assignments(variable.name)
+      assignments = scope.assignments(variable.name)
       assignments.any? { |assignment| reaches?(assignment.value, assignment.scope, handler, methods, depth + 1) }
     end
 
@@ -306,10 +306,10 @@ module Ameba::Rule::Security
       end
     end
 
-    private def guarded?(call : Crystal::Call, frame : AST::Scope, handler : Handler) : Bool
-      frame.ancestors.any? do |node|
+    private def guarded?(call : Crystal::Call, scope : AST::Scope, handler : Handler) : Bool
+      scope.ancestors.any? do |node|
         condition = condition_of(node, call)
-        !condition.nil? && !related?(condition, frame, handler)
+        !condition.nil? && !related?(condition, scope, handler)
       end
     end
 
@@ -330,11 +330,11 @@ module Ameba::Rule::Security
       Flow.position(first) <= Flow.position(position) <= Flow.position(last)
     end
 
-    private def related?(condition : Crystal::ASTNode, frame : AST::Scope, handler : Handler) : Bool
+    private def related?(condition : Crystal::ASTNode, scope : AST::Scope, handler : Handler) : Bool
       Flow::NodeFinder.found_in?(condition) do |node|
         case node
-        when Crystal::Var  then node.name == handler.name || !tracer.origin(node, frame).nil?
-        when Crystal::Call then !tracer.origin(node, frame).nil?
+        when Crystal::Var  then node.name == handler.name || !tracer.origin(node, scope).nil?
+        when Crystal::Call then !tracer.origin(node, scope).nil?
         else                    false
         end
       end
