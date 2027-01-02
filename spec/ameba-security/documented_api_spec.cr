@@ -90,7 +90,7 @@ module DocumentedApi
     "UInt32", "UInt64", "UInt128", "Float32", "Float64"
   )
   TOP_LEVEL_API = top_level_api
-  ENUMS         = enum_values("File::Permissions", "Regex::Options", "OpenSSL::SSL::VerifyMode")
+  ENUMS         = enum_values("File::Permissions", "Regex::Options")
 
   COMPILER_BUILT_INS = %w[nil?]
 
@@ -257,10 +257,10 @@ module DocumentedApi
     spec.position ? "#{names} at position #{spec.position}" : names
   end
 
-  def self.enum_problem(label : String, enum_name : String, member : String, value : Int64? = nil) : Problem?
+  def self.enum_problem(label : String, enum_name : String, member : String, value : Int64) : Problem?
     found = ENUMS[enum_name]?.try(&.[]?(member))
     return Problem.new(label, "#{enum_name}::#{member}", "is not a member of #{enum_name}") unless found
-    return if value.nil? || value == found
+    return if value == found
 
     Problem.new(label, "#{enum_name}::#{member}", "is #{found.to_s(8)} in octal, the rule says #{value.to_s(8)}")
   end
@@ -365,10 +365,6 @@ module DocumentedApi
     methods_of(Rules::TimingUnsafeComparison::PASSTHROUGH),
     methods_of(Rules::TimingUnsafeComparison::ENV_READERS, "ENV", false),
     methods_of(Rules::TimingUnsafeComparison::COMPARISON_OPERATOR_DEF),
-    methods_of(Rules::TlsVerificationDisabled::VERIFY_MODE_SETTER, "OpenSSL::SSL::Context"),
-    methods_of(Rules::TlsVerificationDisabled::INSECURE_CALL, "OpenSSL::SSL::Context::Client", false),
-    methods_of(Rules::TlsVerificationDisabled::FROM_HASH, "OpenSSL::SSL::Context::Client", false),
-    methods_of(Rules::TlsVerificationDisabled::COMPARISONS),
     methods_of(Rules::ExceptionDetailsInResponse::BACKTRACE_METHODS, "Exception"),
     methods_of(Rules::ExceptionDetailsInResponse::MESSAGE_METHODS, "Exception"),
     methods_of(Rules::ExceptionDetailsInResponse::WRITE_METHODS, "IO"),
@@ -429,8 +425,6 @@ module DocumentedApi
     types_of(Rules::TimingUnsafeComparison::DIGEST_TYPES),
     types_of(Support::BcryptPassword::TYPE),
     types_of(Support::BcryptPassword::NIL_TYPE),
-    types_of(Rules::TlsVerificationDisabled::CLIENT_CONTEXT),
-    types_of(Rules::TlsVerificationDisabled::SERVER_CONTEXT),
     types_of(Rules::StaticFileHandlerListing::HANDLER_TYPE),
     types_of(Rules::CookieWithoutSecurityFlags::COOKIE_TYPE),
     types_of(Rules::ExceptionDetailsInResponse::CATCH_ALL_TYPE),
@@ -526,12 +520,9 @@ module DocumentedApi
   end
 
   def self.enum_problems : Array(Problem)
-    permission_bits = Rules::SecretFileDefaultPermissions::PERMISSION_BITS.compact_map do |member, value|
+    Rules::SecretFileDefaultPermissions::PERMISSION_BITS.compact_map do |member, value|
       enum_problem("SecretFileDefaultPermissions::PERMISSION_BITS", "File::Permissions", member, value.to_i64)
     end
-    permission_bits + [
-      enum_problem("TlsVerificationDisabled::VERIFY_NONE", "OpenSSL::SSL::VerifyMode", Rules::TlsVerificationDisabled::VERIFY_NONE.split("::").last),
-    ].compact
   end
 
   ARGUMENT_SPECS = argument_specs

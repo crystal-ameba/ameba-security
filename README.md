@@ -52,7 +52,7 @@ Sorted by the number of findings worth acting on. Rules that are on come first. 
 | Rule | What it flags | Default | [Worth acting on](#accuracy) |
 |---|---|---|---|
 | `TimingUnsafeComparison` | Secrets compared with `==` or `!=` | on | 60 of 85 |
-| `TlsVerificationDisabled` | TLS certificate verification turned off | on | 49 of 69 |
+| ~~`TlsVerificationDisabled`~~ | ~~TLS certificate verification turned off~~ | ~~on~~ | ~~49 of 69~~ |
 | `PathTraversal` | File paths built from request data | on | 48 of 82 |
 | `SqlInterpolation` | Values interpolated into SQL strings | on | 23 of 31 |
 | `EcrUnescapedOutput` | Unescaped values printed in HTML templates | on | 23 of 43 |
@@ -98,7 +98,7 @@ A value that passes through a method the rule cannot see into, or that is reques
 
 ## Accuracy
 
-The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 310 of 469 (66%) are.
+The rules table says how often a finding of a rule is worth acting on. Of the findings that are shown by default, 261 of 400 (65%) are.
 
 - Measured on about 13,000 public Crystal projects on GitHub, excluding forks. Two independent AI reviewers read every finding in its code, and a finding counts when both said it is worth acting on.
 - Worth acting on: someone other than the operator can reach the weakness. A value that only an admin can write does not count.
@@ -106,7 +106,7 @@ The rules table says how often a finding of a rule is worth acting on. Of the fi
 - A rule that is off is counted at the confidence that it reports once it is turned on.
 - `rare`: fewer than 10 findings in all projects, too few to judge.
 - Crossed-out rules are not in the total.
-- 30 of the 49 `TlsVerificationDisabled` findings that are worth acting on are in one project, and so are 15 of the 22 of `ShellCommandInterpolation` and 6 of the 9 of `UnsanitizedMarkdown`.
+- 15 of the 22 `ShellCommandInterpolation` findings that are worth acting on are in one project, and so are 6 of the 9 of `UnsanitizedMarkdown`.
 - Not measured: how many weaknesses the rules miss.
 - Left out: copies of the projects used while the rules were written, and three projects that are vulnerable on purpose.
 
