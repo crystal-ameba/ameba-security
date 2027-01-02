@@ -8,10 +8,6 @@ module Ameba::Security::Flow
     @detects : Bool?
     @detects_known = false
 
-    def self.empty : HelperIndex
-      new(Crystal::Nop.new) { Array(Crystal::ASTNode).new }
-    end
-
     def initialize(
       @ast : Crystal::ASTNode,
       @sanitizers : CallPatternSet = CallPatternSet.new,

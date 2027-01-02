@@ -131,10 +131,6 @@ module Ameba::AST
       call unless block.args.size > 1 && call.name.in?(INDEX_METHODS) && block.args.last.name == name
     end
 
-    def values : Array(Crystal::ASTNode)
-      assignments.map(&.value)
-    end
-
     def overwritten_before?(node : Crystal::ASTNode) : Bool
       !first_after_overwrite(node).nil?
     end

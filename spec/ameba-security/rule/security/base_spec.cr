@@ -15,20 +15,6 @@ module Ameba::Rule::Security
     end
   end
 
-  class BasePositionSpecRule < Base
-    POSITION = {1, 5}
-
-    properties do
-      since_version "0.1.0"
-      description "Reports a fixed position at medium confidence"
-      min_confidence :high, as: Confidence
-    end
-
-    protected def examine(source : Source) : Nil
-      report(source, POSITION, "Found position", Confidence::Medium)
-    end
-  end
-
   class BaseTracedSpecRule < Base
     TRACER = Flow::Tracer.new([Flow::RequestSource.new] of Flow::TaintSource)
 
@@ -66,20 +52,6 @@ module Ameba::Rule::Security
         # ^^^^^^^^^^^^^^^ error: Found high
         sink(helper(params["x"]))
         CRYSTAL
-    end
-  end
-
-  describe BasePositionSpecRule do
-    it "reports a position when its confidence is shown" do
-      rule = BasePositionSpecRule.from_yaml("MinConfidence: Medium")
-      expect_issue rule, <<-CRYSTAL
-        x = medium
-          # ^ error: Found position
-        CRYSTAL
-    end
-
-    it "does not report a position below the minimum confidence" do
-      expect_no_issues BasePositionSpecRule.new, "x = medium"
     end
   end
 

@@ -115,9 +115,5 @@ module Ameba::Security::Flow
     it "treats the right side of an overwrite as the parameter" do
       dangerous("def run(cmd)\n  cmd = danger(cmd.strip)\nend", "run(1)").should eq "1"
     end
-
-    it "is empty by default" do
-      HelperIndex.empty.dangerous_argument(Crystal::Parser.parse("run(1)").as(Crystal::Call)).should be_nil
-    end
   end
 end
