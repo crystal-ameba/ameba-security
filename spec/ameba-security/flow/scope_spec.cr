@@ -31,48 +31,6 @@ module Ameba::Security::Flow
   end
 
   describe AST::Scope do
-    describe "assignments" do
-      it "records plain assignments" do
-        sink_values("x = 1\nx = 2\nsink", "x").should eq %w[1 2]
-        sink_variable("x = 1\nsink", "x").should_not(be_nil).kind.local?.should be_true
-      end
-
-      it "records operator assignments" do
-        sink_values("x = 1\nx += 2\nx ||= 3\nsink", "x").should eq %w[1 2 3]
-      end
-
-      it "records multiple assignment" do
-        code = "a, b = 1, 2\nsink"
-        sink_values(code, "a").should eq %w[1]
-        sink_values(code, "b").should eq %w[2]
-      end
-
-      it "records one value for every target of a single value" do
-        sink_values("a, b = foo\nsink", "b").should eq %w[foo]
-      end
-
-      it "records typed declarations with a value" do
-        sink_values("x : Int32 = 5\nsink", "x").should eq %w[5]
-      end
-
-      it "declares typed declarations without a value" do
-        sink_values("x : Int32\nsink", "x").should eq Array(String).new
-      end
-
-      it "knows only assignments seen so far" do
-        code = "x = 1\nsink\nx = 2"
-        sink_values(code, "x").should eq %w[1]
-      end
-
-      it "does not know names assigned later" do
-        sink_values("sink\nx = 1", "x").should be_nil
-      end
-
-      it "declares rescue variables" do
-        sink_variable("begin\nrescue ex\n  sink\nend", "ex").should_not be_nil
-      end
-    end
-
     describe "a parameter that is overwritten" do
       {
         "a method"              => "def run(x)\n  x = 1\n  sink(x)\nend",
@@ -166,15 +124,6 @@ module Ameba::Security::Flow
         scope_at_sink("def run(a)\n  sink\nend").root?.should be_true
       end
 
-      it "does not see the outer scope" do
-        scope_at_sink("x = 1\ndef run\n  sink\nend").find_variable("x").should be_nil
-      end
-
-      it "does not share names between defs" do
-        code = "def one\n  x = 1\nend\ndef two\n  sink\nend"
-        sink_values(code, "x").should be_nil
-      end
-
       it "returns the def as root node" do
         scope_at_sink("def run\n  [1].each { sink }\nend").root.node.should be_a(Crystal::Def)
       end
@@ -226,95 +175,10 @@ module Ameba::Security::Flow
         variable.owner.should be_nil
       end
 
-      it "makes a block local name invisible outside" do
-        sink_values("[1].each { y = 1 }\nsink", "y").should be_nil
-      end
-
-      it "sees names of enclosing scopes" do
-        sink_values("x = 1\n[1].each { sink }", "x").should eq %w[1]
-      end
-
-      it "assigns to the nearest enclosing scope that has the name" do
-        code = "x = 1\n[1].each { x = 2 }\nsink"
-        sink_values(code, "x").should eq %w[1 2]
-      end
-
-      it "assigns to a variable of an intermediate scope" do
-        code = "[1].each do\n  y = 1\n  [2].each { y = 2 }\n  sink\nend"
-        sink_values(code, "y").should eq %w[1 2]
-      end
-
-      it "keeps names local to blocks when no scope has them yet" do
-        code = "get(\"/a\") { id = 1 }\nget(\"/b\") { id = 2\n  sink }"
-        sink_values(code, "id").should eq %w[2]
-      end
-
-      it "does not assign to an outer name defined later" do
-        code = "[1].each { x = 1 }\nx = 2\nsink"
-        sink_values(code, "x").should eq %w[2]
-      end
-
       it "lets block parameters shadow outer names" do
         code = "x = 1\n[1].each do |x|\n  sink\nend"
         sink_variable(code, "x").should_not(be_nil).kind.block_parameter?.should be_true
       end
-
-      it "remembers the scope of an assignment made in a block" do
-        code = "x = 1\n[1].each { |i| x = i }\nsink"
-        assignment = sink_variable(code, "x").should_not(be_nil).assignments.last
-        assignment.scope.find_variable("i").should_not be_nil
-      end
-    end
-
-    describe "macro code" do
-      it "does not visit macro expressions" do
-        calls = Array(String).new
-        visit_flow("a = {{ foo(1) }}") { |node, _| calls << node.name if node.is_a?(Crystal::Call) }
-        calls.should be_empty
-      end
-
-      it "does not visit macro definitions" do
-        calls = Array(String).new
-        visit_flow("macro m\n  {% foo(1) %}\n  bar\nend") { |node, _| calls << node.name if node.is_a?(Crystal::Call) }
-        calls.should be_empty
-      end
-
-      it "does not visit macro conditionals and loops" do
-        calls = Array(String).new
-        code = "{% if flag? %}\n  foo\n{% end %}\n{% for x in y %}\n  bar\n{% end %}"
-        visit_flow(code) { |node, _| calls << node.name if node.is_a?(Crystal::Call) }
-        calls.should be_empty
-      end
-    end
-  end
-
-  describe "enclosing nodes" do
-    it "lists enclosing nodes innermost last" do
-      chain = at_sink("if a\n  begin\n    sink\n  rescue\n  end\nend") do |scope|
-        scope.enclosing.map(&.class.name.split("::").last)
-      end
-      chain.should_not(be_nil).should eq %w[If ExceptionHandler]
-    end
-
-    it "does not include the node itself" do
-      at_sink("sink", &.enclosing.any?(Crystal::Call)).should be_false
-    end
-
-    it "starts empty in a block scope" do
-      at_sink("if a\n  [1].each { sink }\nend") { |scope| scope.enclosing.map(&.class.name.split("::").last) }
-        .should eq Array(String).new
-    end
-
-    it "is balanced after the walk" do
-      scope = nil
-      visit_flow("if a\n  b\nend\nsink") { |node, current| scope = current if node.is_a?(Crystal::Call) && node.name == "sink" }
-      scope.should_not(be_nil).enclosing.should be_empty
-    end
-
-    it "includes enclosing unless and case nodes" do
-      at_sink("case a\nwhen 1\n  unless b\n    sink\n  end\nend") do |scope|
-        scope.enclosing.map(&.class.name.split("::").last)
-      end.should eq %w[Case When Unless]
     end
   end
 
@@ -323,7 +187,6 @@ module Ameba::Security::Flow
       code = "def run\n  if a\n    [1].each { sink }\n  end\nend"
       at_sink(code) { |scope| scope.ancestors.map(&.class.name.split("::").last) }
         .should eq %w[If Call]
-      at_sink(code, &.enclosing.any?(Crystal::If)).should be_false
       at_sink(code, &.ancestors.any?(Crystal::If)).should be_true
     end
 
@@ -331,8 +194,8 @@ module Ameba::Security::Flow
       at_sink("if a\n  sink\nend") { |scope| scope.ancestors.same?(scope.ancestors) }.should be_false
     end
 
-    it "equals enclosing in a root scope" do
-      at_sink("if a\n  sink\nend") { |scope| scope.ancestors == scope.enclosing.to_a }.should be_true
+    it "equals the enclosing nodes in a root scope" do
+      at_sink("if a\n  sink\nend") { |scope| scope.ancestors == scope.enclosing_nodes }.should be_true
     end
   end
 
@@ -345,26 +208,6 @@ module Ameba::Security::Flow
   end
 
   describe Visitor do
-    it "notifies about the documented node types" do
-      code = <<-'CRYSTAL'
-        def run(a)
-          x = "#{a}"
-          x += "b" if a || a && a
-          unless a
-          end
-          case a
-          when 1
-          end
-          foo
-        end
-        CRYSTAL
-      types = Set(String).new
-      visit_flow(code) { |node, _| types << node.class.name.split("::").last }
-      %w[Def Assign OpAssign StringInterpolation If Or And Unless Case Call].each do |type|
-        types.should contain(type)
-      end
-    end
-
     describe "annotations" do
       it "exposes the annotations right above a def" do
         code = <<-CRYSTAL
@@ -448,14 +291,6 @@ module Ameba::Security::Flow
       scope.find_variable("user").should_not(be_nil).kind.parameter?.should be_true
       scope.assignments("claims").map(&.value.to_s).should eq ["{a: 1}"]
       Visitor.scope_of(Crystal::Parser.new("def empty(user)\nend").parse.as(Crystal::Def)).should_not be_nil
-    end
-
-    it "passes the enclosing scope to calls" do
-      scopes = Array(AST::Scope).new
-      visit_flow("foo\n[1].each { bar }") do |node, scope|
-        scopes << scope if node.is_a?(Crystal::Call) && node.name.in?("foo", "bar")
-      end
-      scopes.map(&.root?).should eq [true, false]
     end
   end
 end

@@ -104,7 +104,7 @@ module Ameba::Rule::Security
 
     private def report_builder(source : Source, node : Crystal::Call, scope : AST::Scope) : Nil
       return unless builder?(node, scope)
-      return if scope.enclosing.any? { |outer| builder?(outer, scope) }
+      return if scope.enclosing_nodes.any? { |outer| builder?(outer, scope) }
       return if sink_in_scope?(scope)
 
       found = finding(tracer, node, Confidence::Medium, nil, scope)

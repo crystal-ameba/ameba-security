@@ -31,11 +31,7 @@ module Ameba::Security::Flow
 
   # What the scopes of one walk share.
   class Walk
-    # The end of the enclosing nodes of the scope that is visited.
-    OPEN = -1
-
     getter constants : ConstantTable
-    getter enclosing = Array(Crystal::ASTNode).new(32)
     private getter statement_lists : Hash(UInt64, StatementList) { Hash(UInt64, StatementList).new }
     private getter annotations : Hash(UInt64, Array(Crystal::Annotation)) { Hash(UInt64, Array(Crystal::Annotation)).new }
     private getter answers : Hash(UInt64, Hash(UInt64, {Int32, Int32?})) { Hash(UInt64, Hash(UInt64, {Int32, Int32?})).new }
@@ -61,26 +57,6 @@ module Ameba::Security::Flow
     end
   end
 
-  # The nodes around the visited one inside one scope: a part of the stack of the walk.
-  struct Enclosing
-    include Indexable(Crystal::ASTNode)
-
-    NONE = Array(Crystal::ASTNode).new
-
-    getter size : Int32
-
-    def initialize(@nodes : Array(Crystal::ASTNode) = NONE, @from = 0, @size = 0)
-    end
-
-    def unsafe_fetch(index : Int) : Crystal::ASTNode
-      @nodes[@from + index]
-    end
-
-    def [](range : Range) : Array(Crystal::ASTNode)
-      to_a[range]
-    end
-  end
-
   # The class or module around a scope, with the annotations before it.
   class TypeDefinition
     getter node : Crystal::ClassDef | Crystal::ModuleDef
@@ -94,9 +70,6 @@ end
 # What the engine reads and `AST::Scope` does not have.
 module Ameba::AST
   class Assignment
-    # The assigned value. `node` is the whole assignment.
-    property! value : Crystal::ASTNode
-
     # An assignment that is one statement of a list always runs before the later ones. `statements` is that list.
     property statements : Crystal::Expressions?
 
@@ -150,7 +123,7 @@ module Ameba::AST
 
     # Assignments are only added, so the next question about a node looks at the new ones.
     private def first_after_overwrite(node : Crystal::ASTNode) : Int32?
-      answers = scope.walk.try(&.answers(self)) || Hash(UInt64, {Int32, Int32?}).new
+      answers = scope.walk.answers(self)
       checked, first = answers[node.object_id]? || {0, nil}
       overwrite = (checked...assignments.size).reverse_each.find { |index| assignments[index].replaces?(node) }
       first = first_kept_by(overwrite) if overwrite
@@ -161,28 +134,20 @@ module Ameba::AST
 
   class Scope
     protected setter outer_scope : Scope?
-    property walk : Security::Flow::Walk?
-    # Where the enclosing nodes of this scope start and end in the stack of the walk. The end is open while the scope is visited.
-    property enclosing_from = 0
-    property enclosing_to = 0
     setter type_definition : Security::Flow::TypeDefinition?
 
-    # The nodes around the visited one, inside this scope.
-    def enclosing : Security::Flow::Enclosing
-      nodes = @walk.try(&.enclosing)
-      return Security::Flow::Enclosing.new unless nodes
-
-      to = @enclosing_to == Security::Flow::Walk::OPEN ? nodes.size : @enclosing_to
-      Security::Flow::Enclosing.new(nodes, @enclosing_from, to - @enclosing_from)
+    # The top scope of a walk makes it. The other scopes find it there.
+    getter walk : Security::Flow::Walk do
+      outer_scope.try(&.walk) || Security::Flow::Walk.new(Security::Flow::ConstantTable.deferred(node))
     end
 
     # The annotations before a method.
     def annotations : Array(Crystal::Annotation)
-      @walk.try(&.annotations(node)) || Security::Flow::NO_ANNOTATIONS
+      walk.annotations(node)
     end
 
     def statement_list(list : Crystal::Expressions) : Security::Flow::StatementList
-      @walk.try(&.statement_list(list)) || Security::Flow::StatementList.new(list)
+      walk.statement_list(list)
     end
 
     def argument?(variable : Variable) : Bool
@@ -198,7 +163,7 @@ module Ameba::AST
     end
 
     def constants : Security::Flow::ConstantTable
-      @walk.try(&.constants) || Security::Flow::ConstantTable.empty
+      walk.constants
     end
 
     def with_type_definition(definition : Security::Flow::TypeDefinition, &) : Nil
@@ -208,11 +173,10 @@ module Ameba::AST
       @type_definition = outer
     end
 
-    # The child is not added to `inner_scopes`, which nothing here reads.
+    # A scope for following a block. It is not added to `inner_scopes`.
     def child(node : Crystal::ASTNode) : Scope
       scope = Scope.new(node)
       scope.outer_scope = self
-      scope.walk = @walk
       scope
     end
 
@@ -222,7 +186,7 @@ module Ameba::AST
     end
 
     def ancestors : Array(Crystal::ASTNode)
-      parent.try(&.ancestors.concat(enclosing)) || enclosing.to_a
+      root.enclosing_nodes
     end
 
     def root? : Bool
@@ -246,19 +210,6 @@ module Ameba::AST
 
     def assignments(name : String) : Array(Assignment)
       find_variable(name).try(&.assignments) || Array(Assignment).new
-    end
-
-    def declare(name : String) : Variable
-      variables.find(&.name.==(name)) || add_variable(Crystal::Var.new(name))
-    end
-
-    def assign(name : String, node : Crystal::ASTNode, value : Crystal::ASTNode, statements : Crystal::Expressions? = nil) : Variable
-      variable = find_variable(name) || declare(name)
-      variable.assign(node, self)
-      assignment = variable.assignments.last
-      assignment.value = value
-      assignment.statements = statements
-      variable
     end
   end
 end

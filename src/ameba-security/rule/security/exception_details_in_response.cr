@@ -103,7 +103,7 @@ module Ameba::Rule::Security
       return if logging?(node, scope)
       return unless confidence = confidence_of(node, scope, handler)
       return if scope.ancestors.any? { |ancestor| ancestor.is_a?(Crystal::Call) && confidence_of(ancestor, scope, handler) }
-      return if json_serialisation?(node) && scope.enclosing.last?.is_a?(Crystal::Assign)
+      return if json_serialisation?(node) && scope.enclosing_nodes.last?.is_a?(Crystal::Assign)
 
       if confidence.high? && guarded?(node, scope, handler)
         report(source, node, MSG_GUARDED, Confidence::Medium)

@@ -80,7 +80,7 @@ module Ameba::Rule::Security
       return if unknown_arguments?(call) || clearing?(call) || sent_in_request?(call, scope)
 
       missing = FLAG_POSITIONS.keys.select { |flag| unset?(call, flag) }
-      missing -= flags_set_later(scope) if scope.enclosing.last?.is_a?(Crystal::Assign)
+      missing -= flags_set_later(scope) if scope.enclosing_nodes.last?.is_a?(Crystal::Assign)
       report_missing(source, call, missing, argument(call, NAME_ARGUMENT, NAME_POSITION), scope)
     end
 
@@ -112,7 +112,7 @@ module Ameba::Rule::Security
 
     # A cookie in a request is one the program sends as a client, so the flags do not apply.
     private def sent_in_request?(call : Crystal::Call, scope : AST::Scope) : Bool
-      parents = scope.enclosing
+      parents = scope.enclosing_nodes
       holder = parents.last?
       holder = parents[-2]? if holder.is_a?(Crystal::ArrayLiteral)
 
@@ -151,7 +151,7 @@ module Ameba::Rule::Security
     end
 
     private def flags_set_later(scope : AST::Scope) : Array(String)
-      assign = scope.enclosing.last?
+      assign = scope.enclosing_nodes.last?
       return Array(String).new unless assign.is_a?(Crystal::Assign)
 
       finder = SetterFinder.new(assign.target.to_s)
